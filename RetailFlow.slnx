@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/src/Shared/">
+    <Project Path="src/Shared/RetailFlow.SharedKernel/RetailFlow.SharedKernel.csproj" />
+    <Project Path="src/Shared/RetailFlow.Coordination/RetailFlow.Coordination.csproj" />
+    <Project Path="src/Shared/RetailFlow.Contracts/RetailFlow.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/RetailFlow.Sales/RetailFlow.Sales.csproj" />
+    <Project Path="src/Modules/RetailFlow.StockLedger/RetailFlow.StockLedger.csproj" />
+    <Project Path="src/Modules/RetailFlow.Fiscal/RetailFlow.Fiscal.csproj" />
+  </Folder>
+  <Folder Name="/src/Platform/">
+    <Project Path="src/Platform/RetailFlow.Platform/RetailFlow.Platform.csproj" />
+  </Folder>
+  <Folder Name="/src/Hosts/">
+    <Project Path="src/Hosts/RetailFlow.Api/RetailFlow.Api.csproj" />
+    <Project Path="src/Hosts/RetailFlow.Workers/RetailFlow.Workers.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RetailFlow.UnitTests/RetailFlow.UnitTests.csproj" />
+    <Project Path="tests/RetailFlow.IntegrationTests/RetailFlow.IntegrationTests.csproj" />
+    <Project Path="tests/RetailFlow.ArchitectureTests/RetailFlow.ArchitectureTests.csproj" />
+    <Project Path="tests/RetailFlow.ChaosTests/RetailFlow.ChaosTests.csproj" />
+    <Project Path="tests/RetailFlow.PerformanceTests/RetailFlow.PerformanceTests.csproj" />
+  </Folder>
+</Solution>

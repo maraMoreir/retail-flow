@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="NetArchTest.Rules" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- References every layer so it can assert the dependency graph between them. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Sales\RetailFlow.Sales.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StockLedger\RetailFlow.StockLedger.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
+    <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\RetailFlow.Api\RetailFlow.Api.csproj" />
+  </ItemGroup>
+
+</Project>
