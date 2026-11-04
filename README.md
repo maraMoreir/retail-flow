@@ -108,23 +108,35 @@ including the bad ones.
 
 ```
 src/
-  RetailFlow.Api              HTTP entry point, auth, health checks, error handling
-  RetailFlow.Application      use cases, pipeline behaviours
-  RetailFlow.Domain           Sales · Inventory · Fiscal · Notification
-  RetailFlow.Infrastructure   persistence, messaging, external integrations
-  RetailFlow.Reporting        read model
-  RetailFlow.Worker           background consumers
-  RetailFlow.Shared           value objects, Result, cross-cutting primitives
+  Shared/
+    RetailFlow.SharedKernel      value objects + identity: Money, BusinessDate, TransactionKey
+    RetailFlow.Coordination      the three pillars, as code:
+                                   Partitioning/         NumberRange, ParameterScope
+                                   Idempotency/          IdempotencyKey, IIdempotencyStore
+                                   EventualConsistency/  OutboxMessage, IOutbox, IInbox
+    RetailFlow.Contracts         versioned integration events
+  Modules/                       one assembly each, own schema, no cross-references
+    RetailFlow.Sales
+    RetailFlow.StockLedger
+    RetailFlow.Fiscal            referenced by no module - reached by event
+    RetailFlow.Returns · Cashier · Payments · StoreCatalog · ErpIntegration
+  Platform/
+    RetailFlow.Platform          persistence, messaging, resilience. Knows no module.
+  Hosts/                         composition roots - the only place that knows every module
+    RetailFlow.Api
+    RetailFlow.Workers
+    RetailFlow.StoreEdge         runs inside the store (skeleton)
+    RetailFlow.ErpConnector      anticorruption layer host (skeleton)
 tests/
-  RetailFlow.UnitTests
-  RetailFlow.IntegrationTests
-  RetailFlow.ArchitectureTests   enforces module boundaries at build time
-  RetailFlow.ContractTests       one per ERP adapter
-  RetailFlow.ChaosTests          offline, SEFAZ down, ERP down, compensation paths
+  RetailFlow.UnitTests           58 tests
+  RetailFlow.ArchitectureTests   9 tests enforcing the dependency graph at build time
+  RetailFlow.IntegrationTests    through PgBouncer, via Testcontainers
+  RetailFlow.ChaosTests          resilience under dependency failure
   RetailFlow.PerformanceTests
 docs/
   ARCHITECTURE.md
-  ADRs/
+  ADRs/                          30 decision records
+  DesignDocs/                    C4 model + reference schema
 ```
 
 ---
@@ -141,6 +153,10 @@ Code never lands on `main` directly: it goes through a pull request from `dev` i
 `staging` for homologation first.
 
 ---
+
+## Roadmap
+
+Phase by phase, from skeleton to a complete POS: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
 ## License
 
