@@ -26,7 +26,8 @@ public class ModuleDependencyTests
 
     private const string Hosts = "RetailFlow.Api";
     private static readonly string[] AllModules =
-        ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal"];
+        ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal", "RetailFlow.Returns",
+         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration"];
 
     [Fact]
     public void SharedKernel_DependsOnNothing()
@@ -72,28 +73,54 @@ public class ModuleDependencyTests
         Assert.True(result.IsSuccessful, Describe(result));
     }
 
-    [Fact]
-    public void Modules_DoNotDependOnEachOther()
+    /// <summary>
+    /// The allowed module-to-module edges, exactly as drawn in ADR-0022. Anything not
+    /// listed is forbidden. Sales orchestrates the leaves; Returns sits above Sales because
+    /// a return without a sale does not exist - the one deliberate upward-facing edge.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> AllowedModuleEdges = new()
     {
-        // Each module owns its own schema and exposes one public surface. Cross-module
-        // reads go through that surface or an event - never a type reference, and never
-        // a JOIN across schemas.
-        foreach (var (assembly, self) in new[]
-                 {
-                     (Sales, "RetailFlow.Sales"),
-                     (StockLedger, "RetailFlow.StockLedger"),
-                     (Fiscal, "RetailFlow.Fiscal"),
-                 })
-        {
-            var others = AllModules.Where(m => m != self).ToArray();
+        ["RetailFlow.Returns"] = ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Payments", "RetailFlow.Cashier"],
+        ["RetailFlow.Sales"] = ["RetailFlow.StoreCatalog", "RetailFlow.Cashier", "RetailFlow.StockLedger", "RetailFlow.Payments"],
+        ["RetailFlow.StoreCatalog"] = [],
+        ["RetailFlow.Cashier"] = [],
+        ["RetailFlow.Payments"] = [],
+        ["RetailFlow.StockLedger"] = [],
+        ["RetailFlow.Fiscal"] = [],
+        ["RetailFlow.ErpIntegration"] = [],
+    };
 
-            var result = Types.InAssembly(assembly)
+    [Fact]
+    public void ModuleEdges_FollowTheDependencyGraph()
+    {
+        // Each module owns its own schema and exposes one public surface. A reference that
+        // is not in the graph is a boundary violation, caught here instead of in review.
+        var modules = AllowedModuleEdges.Keys.ToArray();
+
+        foreach (var (module, allowed) in AllowedModuleEdges)
+        {
+            var forbidden = modules.Where(m => m != module && !allowed.Contains(m)).ToArray();
+
+            var result = Types.InAssembly(Assembly.Load(module))
                 .Should()
-                .NotHaveDependencyOnAny(others)
+                .NotHaveDependencyOnAny(forbidden)
                 .GetResult();
 
-            Assert.True(result.IsSuccessful, $"{self}: {Describe(result)}");
+            Assert.True(result.IsSuccessful, $"{module}: {Describe(result)}");
         }
+    }
+
+    [Fact]
+    public void ErpIntegration_ReferencesNoDomainModule()
+    {
+        // Touches everything, references nothing: it talks to the domain only through
+        // events. That is what keeps any one ERP's model from reaching the domain.
+        var result = Types.InAssembly(Assembly.Load("RetailFlow.ErpIntegration"))
+            .Should()
+            .NotHaveDependencyOnAny(AllowedModuleEdges.Keys.Where(m => m != "RetailFlow.ErpIntegration").ToArray())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, Describe(result));
     }
 
     [Fact]
@@ -102,9 +129,9 @@ public class ModuleDependencyTests
         // The counterintuitive one, and the reason it holds: Fiscal serves both Sales and
         // Returns. If it depended on Sales, a return would have to go through a sale just
         // to issue a document. So it takes a neutral request and is reached by event.
-        foreach (var (assembly, name) in new[] { (Sales, "Sales"), (StockLedger, "StockLedger") })
+        foreach (var name in AllModules.Where(m => m != "RetailFlow.Fiscal"))
         {
-            var result = Types.InAssembly(assembly)
+            var result = Types.InAssembly(Assembly.Load(name))
                 .Should()
                 .NotHaveDependencyOn("RetailFlow.Fiscal")
                 .GetResult();
@@ -148,7 +175,7 @@ public class ModuleDependencyTests
     {
         // A module describes behaviour; Platform decides how it is stored and transported.
         // Without this, swapping the broker or the ORM becomes a change inside the domain.
-        foreach (var assembly in new[] { Sales, StockLedger, Fiscal })
+        foreach (var assembly in AllModules.Select(Assembly.Load))
         {
             var result = Types.InAssembly(assembly)
                 .Should()
