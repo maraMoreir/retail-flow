@@ -1,7 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Polly.CircuitBreaker;
-using RetailFlow.Infrastructure.Resilience;
+using RetailFlow.Platform.Resilience;
 
 namespace RetailFlow.ChaosTests;
 

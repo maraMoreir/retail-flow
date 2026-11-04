@@ -14,7 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\RetailFlow.Infrastructure\RetailFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
   </ItemGroup>
 
 </Project>

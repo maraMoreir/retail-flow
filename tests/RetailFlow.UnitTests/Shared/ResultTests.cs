@@ -1,4 +1,4 @@
-using RetailFlow.Shared.Results;
+using RetailFlow.SharedKernel.Results;
 
 namespace RetailFlow.UnitTests.Shared;
 

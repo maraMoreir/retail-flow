@@ -1,4 +1,4 @@
-using RetailFlow.Domain.Common;
+using RetailFlow.SharedKernel;
 
 namespace RetailFlow.UnitTests.Domain;
 

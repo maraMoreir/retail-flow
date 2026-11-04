@@ -10,7 +10,7 @@ namespace RetailFlow.IntegrationTests;
 /// Boots the real RetailFlow.Api host - Wolverine, EF Core, the Postgres-backed
 /// transactional outbox/inbox, JWT auth, health checks, all of it - against real,
 /// disposable Postgres/RabbitMQ/Redis containers. No mocks: this is what actually
-/// proves the RetailFlow.Infrastructure wiring works end to end, not just that it
+/// proves the RetailFlow.Platform wiring works end to end, not just that it
 /// compiles.
 /// </summary>
 public sealed class HealthCheckTests : IAsyncLifetime

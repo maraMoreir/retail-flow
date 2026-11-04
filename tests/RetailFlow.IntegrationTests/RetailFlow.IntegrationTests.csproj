@@ -16,10 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\RetailFlow.Api\RetailFlow.Api.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Infrastructure\RetailFlow.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Application\RetailFlow.Application.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Shared\RetailFlow.Shared.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\RetailFlow.Api\RetailFlow.Api.csproj" />
+    <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
   </ItemGroup>
 
 </Project>

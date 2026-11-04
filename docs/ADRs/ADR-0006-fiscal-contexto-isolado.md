@@ -38,7 +38,7 @@ Partir o contexto fiscal em dois deployables, por **quem está esperando**.
 
 | Componente | Responsabilidade |
 |---|---|
-| Number Range Allocator | Arrenda faixas por loja e série; registra o que foi concedido |
+| Number Range Allocator | Arrenda faixas **por dispositivo** e série; registra o que foi concedido |
 | NF-e Builder | Entrada, transferência, devolução, venda B2B — ninguém esperando |
 | Status Monitor | Consulta disponibilidade da SEFAZ por UF, alimenta a decisão do Edge |
 | Reconciliation Job | Resolve documentos em estado indeterminado |
@@ -51,7 +51,21 @@ São Paulo.
 **Prazos são configuração por UF.** Janela de cancelamento da NFC-e e prazo de transmissão
 de contingência variam por estado e mudam. Nunca constantes no código.
 
-## Por quê
+### Granularidade do arrendamento: por dispositivo, não por loja
+
+A faixa é arrendada a um `device_id` ([ADR-0026](ADR-0026-identidade-do-edge.md)), não a
+uma loja. Hoje isso não muda nada — há um dispositivo por loja, o Store Edge.
+
+O motivo é outro: faixas disjuntas por dispositivo são o que torna possível, mais tarde,
+um terminal emitir sozinho quando o Edge cair, **sem nenhuma coordenação**. Sem recurso
+compartilhado não há split-brain, e split-brain em numeração fiscal produz nota
+duplicada — problema fiscal, não bug.
+
+A implementação dessa tolerância a falha fica para quando o Edge existir. O que não podia
+esperar é a granularidade: retrofit do modelo de numeração em loja ativa significa partir
+faixas já em uso, decidir o destino dos números consumidos e reconciliar com os registros
+de inutilização, sem emitir duplicidade. É a migração mais dolorosa deste sistema, e custa
+uma coluna evitá-la.
 
 **Por que o Reconciliation Job é obrigatório.** Quando um envio dá timeout, não sabemos se
 a SEFAZ autorizou. Reenviar cegamente produz duplicidade (`cStat 204` — duplicidade de
