@@ -119,14 +119,17 @@ src/
     RetailFlow.Sales
     RetailFlow.StockLedger
     RetailFlow.Fiscal            referenced by no module - reached by event
+    RetailFlow.Returns · Cashier · Payments · StoreCatalog · ErpIntegration
   Platform/
     RetailFlow.Platform          persistence, messaging, resilience. Knows no module.
   Hosts/                         composition roots - the only place that knows every module
     RetailFlow.Api
     RetailFlow.Workers
+    RetailFlow.StoreEdge         runs inside the store (skeleton)
+    RetailFlow.ErpConnector      anticorruption layer host (skeleton)
 tests/
-  RetailFlow.UnitTests           50 tests
-  RetailFlow.ArchitectureTests   8 tests enforcing the dependency graph at build time
+  RetailFlow.UnitTests           58 tests
+  RetailFlow.ArchitectureTests   9 tests enforcing the dependency graph at build time
   RetailFlow.IntegrationTests    through PgBouncer, via Testcontainers
   RetailFlow.ChaosTests          resilience under dependency failure
   RetailFlow.PerformanceTests
@@ -150,6 +153,10 @@ Code never lands on `main` directly: it goes through a pull request from `dev` i
 `staging` for homologation first.
 
 ---
+
+## Roadmap
+
+Phase by phase, from skeleton to a complete POS: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
 ## License
 
