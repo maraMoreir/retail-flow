@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+    <ProjectReference Include="..\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
+    <ProjectReference Include="..\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
+    <ProjectReference Include="..\RetailFlow.StockLedger\RetailFlow.StockLedger.csproj" />
+    <ProjectReference Include="..\RetailFlow.Payments\RetailFlow.Payments.csproj" />
+  </ItemGroup>
+
+</Project>

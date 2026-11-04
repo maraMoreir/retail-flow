@@ -1,0 +1,150 @@
+# Cronograma — do esqueleto ao PDV completo
+
+> Estado em 2026-11-04. Estimativas para **uma pessoa em tempo integral**; são ordens de
+> grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
+> destrava a seguinte.
+
+## Onde estamos
+
+| | Existe | Falta |
+|---|---|---|
+| Estrutura de módulos do C4 | 10 de 10 módulos, 4 hosts | Gateway, Admin |
+| Primitivas dos três pilares | `NumberRange`, `ParameterResolver`, `IdempotencyKey`, `IOutbox`/`IInbox` | implementações em Postgres |
+| Identidade de negócio | `BusinessDate`, `TransactionKey`, `DeviceId`, `LegalReference` | uso no schema |
+| Comportamento de venda | — | **tudo**: não existe agregado `Sale` |
+| Emissão fiscal | — | **tudo** |
+| Testes | 58 unitários, 9 de arquitetura, 2 de chaos | contrato, offline, integração sem Docker |
+
+O que existe é fundação verificável. O que falta é o produto.
+
+---
+
+## Fase 1 — Venda na nuvem · 3 a 4 semanas
+
+O primeiro fluxo de ponta a ponta, sem loja e sem fiscal ainda.
+
+- [ ] Agregado `Sale` com itens, totais, arredondamento e invariantes (ADR-0016)
+- [ ] Agregado `CashSession`: venda sem sessão aberta é rejeitada pelo domínio (ADR-0018)
+- [ ] `Payments`: registro com `TefReference` (NSU + id do concentrador)
+- [ ] `StockLedger`: movimento append-only gerado pela venda (ADR-0007)
+- [ ] `IIdempotencyStore` em Postgres, na mesma transação do efeito (ADR-0004)
+- [ ] Outbox do **Wolverine** — já está na stack; não implementar tabela própria (ADR-0003)
+- [ ] Schema: `business_date` como chave de partição e chave natural da transação
+- [ ] `POST /sales` com `Idempotency-Key`
+
+**Pronto quando:** uma venda repetida com a mesma chave não duplica venda, pagamento nem movimento.
+
+## Fase 2 — Resolução no balcão · 4 a 6 semanas · **maior risco**
+
+Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve offline.
+
+- [ ] Regras de preço e promoção com vigência, incluindo **promoção de cesta** (combo, leve-3-pague-2)
+- [ ] **Motor tributário**: CFOP, CST/CSOSN, ICMS, ICMS-ST/FCP, PIS/COFINS por item
+- [ ] **IBS/CBS** (LC 214/2025) — campos novos na NFC-e a partir de 2026
+- [ ] Contexto da resolução gravado na linha da venda (`pricing_context` + composição fiscal)
+- [ ] Toda regra tributária carrega `LegalReference` (URN LexML) — ver seção de base legal
+
+**Pronto quando:** um carrinho real produz, offline e de forma reproduzível, os valores que a NFC-e exige.
+
+> Sem esta fase **não é possível emitir NFC-e válida**. É o maior bloqueio do projeto.
+
+## Fase 3 — Fiscal · 5 a 7 semanas
+
+- [ ] `Fiscal.Core` compartilhado: montagem do XML NFC-e e assinatura com A1
+- [ ] Cliente SEFAZ em **homologação**: autorização, consulta, cancelamento, inutilização
+- [ ] Contingência offline `tpEmis=9` com histerese (ADR-0006)
+- [ ] Reconciliação de estado indeterminado — consultar a chave antes de reemitir
+- [ ] Faixas de numeração arrendadas por dispositivo (já modelado em `NumberRange`)
+- [ ] Guarda de XML por 5 anos em object storage
+- [ ] Prazos fiscais por UF como configuração
+
+**Pronto quando:** uma venda recebe `cStat 100` na homologação, e com a SEFAZ bloqueada cai para `tpEmis=9` e transmite depois.
+
+## Fase 4 — Store Edge · 6 a 8 semanas
+
+- [ ] SQLite local com prefixo por módulo e cifragem em repouso (ADR-0029, ADR-0027)
+- [ ] API local idêntica online e offline; **carrinho no caixa**, não no Edge
+- [ ] Réplica de catálogo e preço por delta; outbox local com saída por estado
+- [ ] Sincronização automática com a nuvem
+- [ ] Concentrador TEF e camada de periféricos (impressora ESC/POS, DANFE com QR, balança, gaveta)
+- [ ] Terminal de emergência: vende com o Edge morto usando sub-faixa própria
+- [ ] Floor limit de cartão offline
+
+**Pronto quando:** com a rede derrubada de verdade, a loja vende, emite em contingência e reconcilia ao voltar.
+
+## Fase 5 — ERP Connector · 4 a 6 semanas
+
+- [ ] `Capability Resolver` e estratégias FullSnapshot / Delta / Push (ADR-0024)
+- [ ] Modelo canônico versionado (ADR-0028)
+- [ ] Primeiro adaptador, De-Para explícito, reconciliação diária, fila de divergência
+- [ ] Testes de contrato com respostas reais gravadas (ADR-0030)
+- [ ] **Segundo adaptador** — o teste real da camada de anticorrupção
+
+## Fase 6 — Frota e operação · 4 a 5 semanas
+
+- [ ] `DeviceManagement`: enrollment, identidade do dispositivo, revogação (ADR-0026)
+- [ ] Contrato versionado Edge ↔ Cloud e canal `/device/recovery` (ADR-0023)
+- [ ] Atualização por anéis, snapshot do SQLite e rollback (ADR-0025)
+- [ ] Ciclo de vida do certificado A1 (ADR-0019)
+- [ ] Admin de operação de negócio; API Gateway com rate limit por loja
+- [ ] Telemetria OTLP com SLI de negócio (ADR-0013)
+
+## Fase 7 — Completar o varejo · 3 a 4 semanas
+
+- [ ] Devolução e troca com nota de devolução e quarentena (ADR-0017)
+- [ ] Auditoria de vendas e fechamento do dia (batch EOD além do trickle)
+- [ ] LGPD: réplica de cliente sob demanda, expurgo por categoria
+- [ ] Testes offline e chaos da lista do ADR-0030; integração através do PgBouncer
+
+---
+
+## Total
+
+**29 a 40 semanas** — sete a dez meses para uma pessoa. As fases 2 e 3 concentram o risco:
+são as que dependem de regra fiscal correta, e regra fiscal errada é passivo, não bug.
+
+Para portfólio, o corte de maior retorno é **Fase 1 + núcleo da 2 + núcleo da 3**: uma venda
+com imposto calculado e NFC-e autorizada na homologação, mais a queda para contingência.
+Isso transforma os ADRs de documento em decisões que sustentaram um sistema funcionando.
+
+---
+
+## Base legal das regras: o repositório `ctresb-leis`
+
+Avaliado em 2026-11-04: [leoparreira21/ctresb-leis](https://github.com/leoparreira21/ctresb-leis),
+legislação brasileira em Markdown com cabeçalho YAML (tipo, número, data, situação, URN LexML).
+Licença MIT no código; os textos são atos oficiais, sem proteção autoral (Lei 9.610/98, art. 8º, I).
+
+### Serve como
+
+**Referência rastreável**, não como fonte das regras calculáveis. Cada regra do motor
+tributário e de retenção aponta para a norma por `LegalReference` (URN LexML), e o repositório
+permite abrir o texto. Presentes e utilizáveis:
+
+| Norma | Uso no PDV |
+|---|---|
+| LC 87/1996 (Lei Kandir) | base do ICMS |
+| LC 123/2006 (Simples Nacional) | regime tributário → CSOSN |
+| Lei 12.741/2012 | tributos aproximados no cupom |
+| Lei 8.078/1990 (CDC) e Lei 10.962/2004 | informação e afixação de preço |
+| Lei 13.709/2018 (LGPD) | regras de retenção do ADR-0027 |
+
+### Não serve como fonte das regras, por quatro motivos
+
+1. **LC 214/2025 está incompleta** — o arquivo tem 1,9 KB, só o cabeçalho. É a lei do IBS/CBS
+   que a NFC-e passa a carregar.
+2. **Faltam as normas que de fato definem o cálculo.** A pasta de convênios do CONFAZ tem
+   **um** arquivo; não há Ajustes SINIEF (o da NFC-e é o 19/2016). O RICMS/SP (Decreto
+   45.490/2000) não está entre os 392 decretos paulistas de 2000.
+3. **Parte do que o PDV precisa não é lei**: Manual de Orientação do Contribuinte, Notas
+   Técnicas (códigos `cStat`, layout do XML), tabelas NCM/CEST, alíquotas por UF.
+4. **Texto corrido, não regra estruturada.** Transformar "alíquota de X% nas operações com Y"
+   em regra executável exige interpretação tributária — e o próprio repositório avisa que os
+   textos não substituem o Diário Oficial e vêm de OCR.
+
+### Recomendação
+
+Usar o **URN** como chave da base legal — não o repositório. O URN é o padrão (resolvido em
+`normas.leg.br`), o repositório o adota, e uma regra continua rastreável mesmo quando uma cópia
+específica está incompleta. As regras em si vêm de fonte tributária estruturada (tabela fiscal
+mantida por contador ou serviço de conteúdo fiscal), com cada linha citando seu URN.

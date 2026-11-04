@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+  </ItemGroup>
+
+</Project>
