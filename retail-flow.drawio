@@ -1,6 +1,6 @@
-<mxfile host="Electron" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/29.5.2 Chrome/142.0.7444.265 Electron/39.6.1 Safari/537.36" version="29.5.2" pages="16">
+<mxfile host="Electron" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/29.5.2 Chrome/142.0.7444.265 Electron/39.6.1 Safari/537.36" pages="16">
   <diagram name="00 Visão Geral" id="G5FfMA2sO6NSXVe8SjTU">
-    <mxGraphModel dx="1717" dy="1043" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
+    <mxGraphModel dx="1585" dy="963" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -133,7 +133,7 @@
     </mxGraphModel>
   </diagram>
   <diagram name="02 Containers" id="3HY03tE_v2XWcNiqXjyu">
-    <mxGraphModel dx="2575" dy="1565" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
+    <mxGraphModel dx="1489" dy="894" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -691,7 +691,7 @@
     </mxGraphModel>
   </diagram>
   <diagram name="06 Ciclo de Vida do Dispositivo" id="idRU-gYy9-ZQBv5qeEQB">
-    <mxGraphModel dx="1895" dy="1138" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
+    <mxGraphModel grid="1" page="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -1522,102 +1522,102 @@
     </mxGraphModel>
   </diagram>
   <diagram name="15 Hardware e Pagamento na Loja" id="foHYI4Ezug9QKspMQAsA">
-    <mxGraphModel dx="1717" dy="1043" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
+    <mxGraphModel dx="1609" dy="978" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" background="#F2F2F2" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="hwn1" value="Hardware e pagamento na loja — a camada que mais gera chamado de campo" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#1F4E79;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" vertex="1" parent="1">
-          <mxGeometry x="40" y="20" width="1574" height="44" as="geometry" />
+        <mxCell id="hwn1" parent="1" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#1F4E79;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" value="Hardware e pagamento na loja — a camada que mais gera chamado de campo" vertex="1">
+          <mxGeometry height="44" width="1574" x="40" y="20" as="geometry" />
         </mxCell>
-        <mxCell id="hwn2" value="PAGAMENTO — como realmente funciona no Brasil" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" vertex="1" parent="1">
-          <mxGeometry x="60" y="90" width="1534" height="32" as="geometry" />
+        <mxCell id="hwn2" parent="1" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" value="PAGAMENTO — como realmente funciona no Brasil" vertex="1">
+          <mxGeometry height="32" width="1534" x="60" y="90" as="geometry" />
         </mxCell>
-        <mxCell id="hwn3" value="&lt;b&gt;Pinpad&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[hardware]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Só lê cartão e senha, cifrado.&lt;br&gt;Sem processamento próprio&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="80" y="140" width="240" height="85" as="geometry" />
+        <mxCell id="hwn3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Pinpad&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[hardware]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Só lê cartão e senha, cifrado.&lt;br&gt;Sem processamento próprio&lt;/span&gt;" vertex="1">
+          <mxGeometry height="85" width="240" x="80" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="hwn4" value="&lt;b&gt;Concentrador TEF&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[SiTef · PayGo — SOFTWARE NA LOJA]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Multiplexa bandeiras e adquirentes.&lt;br&gt;Instalação, configuração e falhas próprias&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#1F4E79;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="390" y="140" width="330" height="85" as="geometry" />
+        <mxCell id="hwn4" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#1F4E79;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Concentrador TEF&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[SiTef · PayGo — SOFTWARE NA LOJA]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Multiplexa bandeiras e adquirentes.&lt;br&gt;Instalação, configuração e falhas próprias&lt;/span&gt;" vertex="1">
+          <mxGeometry height="85" width="330" x="390" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="hwn5" value="&lt;b&gt;Store Edge&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;TEF Adapter&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="790" y="140" width="200" height="85" as="geometry" />
+        <mxCell id="hwn5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Store Edge&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;TEF Adapter&lt;/span&gt;" vertex="1">
+          <mxGeometry height="85" width="200" x="790" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="hwn6" value="&lt;b&gt;Adquirente&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[externo]&lt;/i&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1060" y="140" width="200" height="85" as="geometry" />
+        <mxCell id="hwn6" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Adquirente&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[externo]&lt;/i&gt;" vertex="1">
+          <mxGeometry height="85" width="200" x="1060" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="hwe7" value="serial/USB" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A1A1A;strokeWidth=2;fontSize=10;" edge="1" parent="1" source="hwn3" target="hwn4">
+        <mxCell id="hwe7" edge="1" parent="1" source="hwn3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A1A1A;strokeWidth=2;fontSize=10;" target="hwn4" value="serial/USB">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="hwe8" value="requisição" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A1A1A;strokeWidth=2;fontSize=10;" edge="1" parent="1" source="hwn5" target="hwn4">
+        <mxCell id="hwe8" edge="1" parent="1" source="hwn5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1A1A1A;strokeWidth=2;fontSize=10;" target="hwn4" value="requisição">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="hwe9" value="TCP/IP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=8 8;strokeColor=#1F6FB2;strokeWidth=3;fontSize=10;" edge="1" parent="1" source="hwn4" target="hwn6">
+        <mxCell id="hwe9" edge="1" parent="1" source="hwn4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;dashPattern=8 8;strokeColor=#1F6FB2;strokeWidth=3;fontSize=10;" target="hwn6" value="TCP/IP">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="hwn10" value="&lt;b&gt;O que o desenho dizia antes:&lt;/b&gt; &quot;Pinpad / TEF [SDK adquirente]&quot; — errado. Não se integra o SDK do adquirente: integra-se um concentrador, que é &lt;b&gt;mais um software instalado na loja&lt;/b&gt;. Isso acrescenta uma dependência local que pode impedir uma venda, e ela estava desenhada do lado de fora, como se fosse um terceiro na internet.&lt;br&gt;&lt;br&gt;&lt;b&gt;Consequência no modelo:&lt;/b&gt; existem DOIS identificadores, não um — o NSU do adquirente e o id de transação do concentrador. É o segundo que se apresenta para estornar. payments.transactions só tem acquirer_nsu, então a compensação do ADR-0016 não teria com o que cancelar." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1300" y="140" width="294" height="190" as="geometry" />
+        <mxCell id="hwn10" parent="1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" value="&lt;b&gt;O que o desenho dizia antes:&lt;/b&gt; &quot;Pinpad / TEF [SDK adquirente]&quot; — errado. Não se integra o SDK do adquirente: integra-se um concentrador, que é &lt;b&gt;mais um software instalado na loja&lt;/b&gt;. Isso acrescenta uma dependência local que pode impedir uma venda, e ela estava desenhada do lado de fora, como se fosse um terceiro na internet.&lt;br&gt;&lt;br&gt;&lt;b&gt;Consequência no modelo:&lt;/b&gt; existem DOIS identificadores, não um — o NSU do adquirente e o id de transação do concentrador. É o segundo que se apresenta para estornar. payments.transactions só tem acquirer_nsu, então a compensação do ADR-0016 não teria com o que cancelar." vertex="1">
+          <mxGeometry height="190" width="294" x="1300" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="hwn11" value="&lt;b&gt;Floor limit&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[regra do adquirente]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Teto de valor para cartão offline. Acima dele: recusar ou exigir autorização.&lt;br&gt;Hoje nada no desenho conhece esse limite — é risco financeiro direto. Ver página 09&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#7D4E8C;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="80" y="245" width="1180" height="70" as="geometry" />
+        <mxCell id="hwn11" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#7D4E8C;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Floor limit&lt;/b&gt;&lt;br&gt;&lt;i style=&quot;font-size:10px&quot;&gt;[regra do adquirente]&lt;/i&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;Teto de valor para cartão offline. Acima dele: recusar ou exigir autorização.&lt;br&gt;Hoje nada no desenho conhece esse limite — é risco financeiro direto. Ver página 09&lt;/span&gt;" vertex="1">
+          <mxGeometry height="70" width="1180" x="80" y="245" as="geometry" />
         </mxCell>
-        <mxCell id="hwn12" value="PERIFÉRICOS — pertencem ao caixa, não ao Edge" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" vertex="1" parent="1">
-          <mxGeometry x="60" y="340" width="740" height="32" as="geometry" />
+        <mxCell id="hwn12" parent="1" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" value="PERIFÉRICOS — pertencem ao caixa, não ao Edge" vertex="1">
+          <mxGeometry height="32" width="740" x="60" y="340" as="geometry" />
         </mxCell>
-        <mxCell id="hwn13" value="&lt;b&gt;Impressora&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;variantes de ESC/POS&lt;br&gt;DANFE com QR Code&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="80" y="385" width="220" height="75" as="geometry" />
+        <mxCell id="hwn13" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Impressora&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;variantes de ESC/POS&lt;br&gt;DANFE com QR Code&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="80" y="385" as="geometry" />
         </mxCell>
-        <mxCell id="hwn14" value="&lt;b&gt;Balança&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;item por peso&lt;br&gt;subsistema próprio em supermercado&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="320" y="385" width="220" height="75" as="geometry" />
+        <mxCell id="hwn14" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Balança&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;item por peso&lt;br&gt;subsistema próprio em supermercado&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="320" y="385" as="geometry" />
         </mxCell>
-        <mxCell id="hwn15" value="&lt;b&gt;Leitor&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;código de barras · QR&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="560" y="385" width="220" height="75" as="geometry" />
+        <mxCell id="hwn15" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Leitor&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;código de barras · QR&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="560" y="385" as="geometry" />
         </mxCell>
-        <mxCell id="hwn16" value="&lt;b&gt;Gaveta&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;abertura por comando da impressora&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="80" y="470" width="220" height="75" as="geometry" />
+        <mxCell id="hwn16" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Gaveta&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;abertura por comando da impressora&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="80" y="470" as="geometry" />
         </mxCell>
-        <mxCell id="hwn17" value="&lt;b&gt;Display de cliente&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;exigência em parte das UFs&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="320" y="470" width="220" height="75" as="geometry" />
+        <mxCell id="hwn17" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Display de cliente&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;exigência em parte das UFs&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="320" y="470" as="geometry" />
         </mxCell>
-        <mxCell id="hwn18" value="&lt;b&gt;Camada de abstração&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;padrão OPOS / UnifiedPOS&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#2E6B5E;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="560" y="470" width="220" height="75" as="geometry" />
+        <mxCell id="hwn18" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFF8E1;strokeColor=#2E6B5E;strokeWidth=3;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Camada de abstração&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;padrão OPOS / UnifiedPOS&lt;/span&gt;" vertex="1">
+          <mxGeometry height="75" width="220" x="560" y="470" as="geometry" />
         </mxCell>
-        <mxCell id="hwn19" value="&lt;b&gt;Por que pertencem ao caixa:&lt;/b&gt; impressora, gaveta e pinpad são fisicamente cabeados ao terminal. Se a camada de abstração morasse no Edge, nenhum caixa imprimiria sem ele — e isso inviabilizaria o terminal de emergência da página 13.&lt;br&gt;&lt;br&gt;Em PDV de produção, &lt;b&gt;integração de periférico é a maior fonte de chamado de campo&lt;/b&gt;, acima de bug de domínio. O desenho atual resumia tudo a &quot;periféricos&quot; dentro de uma caixa." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="80" y="555" width="720" height="95" as="geometry" />
+        <mxCell id="hwn19" parent="1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" value="&lt;b&gt;Por que pertencem ao caixa:&lt;/b&gt; impressora, gaveta e pinpad são fisicamente cabeados ao terminal. Se a camada de abstração morasse no Edge, nenhum caixa imprimiria sem ele — e isso inviabilizaria o terminal de emergência da página 13.&lt;br&gt;&lt;br&gt;Em PDV de produção, &lt;b&gt;integração de periférico é a maior fonte de chamado de campo&lt;/b&gt;, acima de bug de domínio. O desenho atual resumia tudo a &quot;periféricos&quot; dentro de uma caixa." vertex="1">
+          <mxGeometry height="95" width="720" x="80" y="555" as="geometry" />
         </mxCell>
-        <mxCell id="hwn20" value="FORMATOS DE PDV — o terminal não tem uma forma só" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" vertex="1" parent="1">
-          <mxGeometry x="850" y="340" width="744" height="32" as="geometry" />
+        <mxCell id="hwn20" parent="1" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#4A5568;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" value="FORMATOS DE PDV — o terminal não tem uma forma só" vertex="1">
+          <mxGeometry height="32" width="744" x="850" y="340" as="geometry" />
         </mxCell>
-        <mxCell id="hwn21" value="&lt;b&gt;Caixa fixo&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;banco local · emite · periféricos completos&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="385" width="500" height="58" as="geometry" />
+        <mxCell id="hwn21" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Caixa fixo&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;banco local · emite · periféricos completos&lt;/span&gt;" vertex="1">
+          <mxGeometry height="58" width="500" x="870" y="385" as="geometry" />
         </mxCell>
-        <mxCell id="hwn22" value="full" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1390" y="385" width="204" height="58" as="geometry" />
+        <mxCell id="hwn22" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="full" vertex="1">
+          <mxGeometry height="58" width="204" x="1390" y="385" as="geometry" />
         </mxCell>
-        <mxCell id="hwn23" value="&lt;b&gt;Thin client&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;sem banco local · depende do servidor&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="451" width="500" height="58" as="geometry" />
+        <mxCell id="hwn23" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Thin client&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;sem banco local · depende do servidor&lt;/span&gt;" vertex="1">
+          <mxGeometry height="58" width="500" x="870" y="451" as="geometry" />
         </mxCell>
-        <mxCell id="hwn24" value="reduzido" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1390" y="451" width="204" height="58" as="geometry" />
+        <mxCell id="hwn24" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="reduzido" vertex="1">
+          <mxGeometry height="58" width="204" x="1390" y="451" as="geometry" />
         </mxCell>
-        <mxCell id="hwn25" value="&lt;b&gt;Handheld / mobile&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;fila de atendimento · venda assistida&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="517" width="500" height="58" as="geometry" />
+        <mxCell id="hwn25" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Handheld / mobile&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;fila de atendimento · venda assistida&lt;/span&gt;" vertex="1">
+          <mxGeometry height="58" width="500" x="870" y="517" as="geometry" />
         </mxCell>
-        <mxCell id="hwn26" value="reduzido" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1390" y="517" width="204" height="58" as="geometry" />
+        <mxCell id="hwn26" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="reduzido" vertex="1">
+          <mxGeometry height="58" width="204" x="1390" y="517" as="geometry" />
         </mxCell>
-        <mxCell id="hwn27" value="&lt;b&gt;Autoatendimento&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;sem operador · exige supervisão remota&lt;/span&gt;" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="583" width="500" height="58" as="geometry" />
+        <mxCell id="hwn27" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#FFFFFF;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="&lt;b&gt;Autoatendimento&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:10px&quot;&gt;sem operador · exige supervisão remota&lt;/span&gt;" vertex="1">
+          <mxGeometry height="58" width="500" x="870" y="583" as="geometry" />
         </mxCell>
-        <mxCell id="hwn28" value="especial" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1390" y="583" width="204" height="58" as="geometry" />
+        <mxCell id="hwn28" parent="1" style="rounded=1;whiteSpace=wrap;html=1;shadow=1;fillColor=#EDEFF2;strokeColor=#4A5568;align=center;verticalAlign=middle;fontSize=11;" value="especial" vertex="1">
+          <mxGeometry height="58" width="204" x="1390" y="583" as="geometry" />
         </mxCell>
-        <mxCell id="hwn29" value="Cada formato tem capacidade offline diferente, e isso precisa estar declarado — um thin client não vende sozinho por definição. O desenho atual assume uma forma única de PDV." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="655" width="724" height="50" as="geometry" />
+        <mxCell id="hwn29" parent="1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" value="Cada formato tem capacidade offline diferente, e isso precisa estar declarado — um thin client não vende sozinho por definição. O desenho atual assume uma forma única de PDV." vertex="1">
+          <mxGeometry height="50" width="724" x="870" y="655" as="geometry" />
         </mxCell>
-        <mxCell id="hwn30" value="PERMISSÃO DE OPERADOR — hoje é um uuid sem semântica" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#7D4E8C;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" vertex="1" parent="1">
-          <mxGeometry x="60" y="725" width="1534" height="32" as="geometry" />
+        <mxCell id="hwn30" parent="1" style="text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontStyle=1;labelBackgroundColor=none;fillColor=#7D4E8C;fontColor=#FFFFFF;strokeColor=none;textShadow=0;fontSize=16;" value="PERMISSÃO DE OPERADOR — hoje é um uuid sem semântica" vertex="1">
+          <mxGeometry height="32" width="1534" x="60" y="725" as="geometry" />
         </mxCell>
-        <mxCell id="hwn31" value="Existem campos &lt;b&gt;authorized_by&lt;/b&gt; em devolução e em movimento de caixa, mas não existe modelo de permissão. PDV de produção tem granularidade: quem dá desconto acima de X%, quem cancela, quem abre gaveta sem venda, quem faz sangria, quem autoriza devolução acima de um valor. E o escopo disso é hierárquico — ver página 11.&lt;br&gt;&lt;br&gt;Sem modelo, cada regra dessas vira um &lt;b&gt;if&lt;/b&gt; na tela do caixa, que é exatamente onde ela não deve estar: a invariante precisa ser do domínio, como a sessão de caixa obrigatória do ADR-0018." style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="60" y="770" width="1534" height="105" as="geometry" />
+        <mxCell id="hwn31" parent="1" style="text;strokeColor=none;fillColor=none;align=left;verticalAlign=top;spacingLeft=4;spacingRight=4;overflow=hidden;rotatable=0;whiteSpace=wrap;html=1;fontSize=11;" value="Existem campos &lt;b&gt;authorized_by&lt;/b&gt; em devolução e em movimento de caixa, mas não existe modelo de permissão. PDV de produção tem granularidade: quem dá desconto acima de X%, quem cancela, quem abre gaveta sem venda, quem faz sangria, quem autoriza devolução acima de um valor. E o escopo disso é hierárquico — ver página 11.&lt;br&gt;&lt;br&gt;Sem modelo, cada regra dessas vira um &lt;b&gt;if&lt;/b&gt; na tela do caixa, que é exatamente onde ela não deve estar: a invariante precisa ser do domínio, como a sessão de caixa obrigatória do ADR-0018." vertex="1">
+          <mxGeometry height="105" width="1534" x="60" y="770" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
