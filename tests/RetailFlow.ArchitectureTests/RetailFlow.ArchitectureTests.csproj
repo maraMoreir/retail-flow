@@ -14,13 +14,19 @@
 
   <!-- References every layer so it can assert the dependency graph between them. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\src\RetailFlow.Domain\RetailFlow.Domain.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Application\RetailFlow.Application.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Infrastructure\RetailFlow.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Reporting\RetailFlow.Reporting.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Shared\RetailFlow.Shared.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Api\RetailFlow.Api.csproj" />
-    <ProjectReference Include="..\..\src\RetailFlow.Worker\RetailFlow.Worker.csproj" />
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+    <ProjectReference Include="..\..\src\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Sales\RetailFlow.Sales.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StockLedger\RetailFlow.StockLedger.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
+    <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\RetailFlow.Api\RetailFlow.Api.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Returns\RetailFlow.Returns.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.ErpIntegration\RetailFlow.ErpIntegration.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,951 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>RetailFlow C4</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: cabeçalho + navegação por nível C4; diagrama em tela pontilhada à esquerda, painel de detalhe fixo à direita */
+:root{
+  --bg:#F4F5F7; --surface:#FFFFFF; --canvas:#FAFBFC; --ink:#151922; --muted:#5B6371;
+  --line:#CBD1DA; --faint:#E3E6EB; --accent:#2D58CF; --accent-soft:#E7EDFB;
+  --ext:#ECEEF1; --ext-ink:#384150;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0F1216; --surface:#171B21; --canvas:#13161B; --ink:#E7EAEF; --muted:#9AA2AF;
+  --line:#3A414C; --faint:#232831; --accent:#86A3F4; --accent-soft:#1C2540;
+  --ext:#21262E; --ext-ink:#C4CAD4; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0F1216; --surface:#171B21; --canvas:#13161B; --ink:#E7EAEF; --muted:#9AA2AF;
+  --line:#3A414C; --faint:#232831; --accent:#86A3F4; --accent-soft:#1C2540;
+  --ext:#21262E; --ext-ink:#C4CAD4; color-scheme:dark }
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px 48px}
+.wrap{max-width:1440px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+header.top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 24px;border-bottom:1px solid var(--line);padding-bottom:14px}
+.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.brand h1{font-size:20px;font-weight:700;letter-spacing:-.01em;margin:0}
+.brand span{font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.tobe{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+
+nav.views{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center}
+.ngroup{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.ngroup .gl{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-right:6px}
+.nb{background:none;border:1px solid transparent;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:13px;color:var(--muted);display:flex;gap:6px;align-items:baseline}
+.nb b{font-family:var(--mono);font-weight:500;font-size:10.5px;color:var(--muted)}
+.nb:hover{color:var(--ink);background:var(--surface)}
+.nb[aria-current="page"]{color:var(--ink);background:var(--surface);border-color:var(--line);font-weight:500}
+.nb[aria-current="page"] b{color:var(--accent)}
+
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+@media (max-width:1100px){main{grid-template-columns:minmax(0,1fr)}}
+.col{min-width:0;display:flex;flex-direction:column;gap:14px}
+
+.crumbs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-family:var(--mono);font-size:11.5px;color:var(--muted)}
+.crumbs button{background:none;border:0;padding:0;cursor:pointer;color:var(--muted);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line)}
+.crumbs button:hover{color:var(--accent)}
+.crumbs .cur{color:var(--ink)}
+.vhead h2{font-size:22px;margin:2px 0 4px;letter-spacing:-.01em;text-wrap:balance}
+.vhead p{margin:0;color:var(--muted);max-width:75ch}
+
+.board{background:var(--canvas);border:1px solid var(--line);border-radius:10px;overflow-x:auto;
+  background-image:radial-gradient(var(--faint) 1px,transparent 1.2px);background-size:18px 18px;padding:14px}
+.sizer{position:relative}
+.stage{position:absolute;left:0;top:0;transform-origin:0 0}
+.stage svg{position:absolute;inset:0;overflow:visible}
+
+.grp{position:absolute;border:1.2px dashed var(--line);border-radius:12px;pointer-events:none}
+.grp .gl{position:absolute;left:12px;bottom:6px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+.grp .gl i{font-style:normal;font-family:var(--mono);font-weight:400;font-size:10.5px;margin-left:6px}
+.cap{position:absolute;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+
+.node{position:absolute;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;
+  text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:1px;overflow:hidden;
+  transition:opacity .18s,box-shadow .18s,border-color .18s}
+.node:hover{border-color:var(--muted)}
+.node .tg{font-family:var(--mono);font-size:9.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .nm{font-size:12.5px;font-weight:600;line-height:1.25}
+.node .ds{font-size:10.5px;color:var(--muted);line-height:1.35;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.node.key{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.node.k-ext{background:var(--ext);border-color:transparent}
+.node.k-ext .nm{color:var(--ext-ink)}
+.node.k-system .nm{font-size:16px}
+.node.k-system .ds{font-size:11.5px}
+.node.k-person{align-items:center;text-align:center;border-radius:28px}
+.node.k-person .head{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--muted);margin-bottom:3px}
+.node.k-db{border-radius:8px 8px 8px 8px;border-top-width:3px;border-top-style:double}
+.node.k-queue{border-left-width:3px;border-left-style:double;border-right-width:3px;border-right-style:double}
+.node.k-port{align-items:center;justify-content:center}
+.node.k-port .nm{font-family:var(--mono);font-weight:500;font-size:11px}
+.node.k-frame{background:transparent;border:1px dashed var(--line);justify-content:flex-start;padding-top:5px}
+.node.k-frame .nm{font-family:var(--mono);font-weight:500;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+
+.stage.sel .node:not(.on){opacity:.32}
+.stage.sel .node.on{opacity:1}
+.node.picked{outline:2px solid var(--ink);outline-offset:2px}
+
+path.e{fill:none;stroke:var(--muted);stroke-width:1.4;transition:opacity .18s,stroke-width .18s}
+path.e.a{stroke:var(--accent);stroke-dasharray:6 5}
+path.e.f{opacity:.45;stroke-width:1}
+.stage.sel path.e{opacity:.1}
+.stage.sel path.e.hi{opacity:1;stroke-width:2.2}
+.stage.sel path.e.hi:not(.a){stroke:var(--ink)}
+.el{position:absolute;transform:translate(-50%,-50%);font-size:10.5px;line-height:1.3;color:var(--muted);background:var(--canvas);
+  padding:1px 5px;border-radius:4px;white-space:pre;text-align:center;pointer-events:none;transition:opacity .18s}
+.el.a{color:var(--accent)}
+.stage.sel .el{opacity:.15}
+.stage.sel .el.hi{opacity:1;color:var(--ink)}
+
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:4px 28px}
+.note{border-top:1px solid var(--line);padding-top:10px;min-width:0}
+.note h4{margin:0 0 4px;font-size:13px}
+.note p{margin:0;color:var(--muted);font-size:13px;max-width:70ch}
+
+aside.panel{position:sticky;top:max(16px,env(safe-area-inset-top,0px));background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+@media (max-width:1100px){aside.panel{position:static}}
+.panel .eyebrow{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.panel h3{margin:0;font-size:18px;line-height:1.25;text-wrap:balance}
+.panel .tech{font-family:var(--mono);font-size:11.5px;color:var(--accent)}
+.panel p{margin:0;font-size:13.5px}
+.panel p.more{color:var(--muted)}
+.rel{display:flex;flex-direction:column;gap:2px}
+.rel h5{margin:6px 0 2px;font-size:11px;font-family:var(--mono);font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.rel button{display:grid;grid-template-columns:16px 1fr;gap:6px;text-align:left;background:none;border:0;border-radius:6px;padding:5px 6px;cursor:pointer;font-size:13px}
+.rel button:hover{background:var(--bg)}
+.rel button span.ar{font-family:var(--mono);color:var(--muted)}
+.rel button em{font-style:normal;color:var(--muted);font-size:12px;display:block}
+.drill{align-self:flex-start;background:var(--ink);color:var(--surface);border:0;border-radius:6px;padding:8px 12px;cursor:pointer;font-size:13px;font-weight:500}
+.drill:hover{background:var(--accent)}
+.clear{align-self:flex-start;background:none;border:0;padding:0;color:var(--muted);font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.legend{display:grid;grid-template-columns:44px 1fr;gap:6px 10px;align-items:center;font-size:12.5px;color:var(--muted)}
+.legend .sw{height:22px;border-radius:5px;border:1px solid var(--line);background:var(--surface)}
+.legend .sw.key{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.legend .sw.ext{background:var(--ext);border-color:transparent}
+.legend .sw.grp{border-style:dashed;background:transparent}
+.hint{font-size:12.5px;color:var(--muted);border-top:1px solid var(--faint);padding-top:10px}
+table.caps{border-collapse:collapse;font-size:12px;width:100%}
+table.caps th,table.caps td{border-bottom:1px solid var(--faint);padding:4px 4px;text-align:left}
+table.caps th{font-family:var(--mono);font-weight:500;font-size:10.5px;color:var(--muted)}
+
+/* visão geral */
+.ov{display:flex;flex-direction:column;gap:28px;max-width:1100px}
+.ov .lead h2{font-size:30px;margin:0 0 6px;letter-spacing:-.02em;text-wrap:balance}
+.ov .lead p{margin:0;color:var(--muted);font-size:15px;max-width:68ch}
+.ov h3{font-size:12px;font-family:var(--mono);font-weight:500;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.lv{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.lv:hover{border-color:var(--accent)}
+.lv .n{font-family:var(--mono);font-size:11px;color:var(--accent)}
+.lv b{font-size:15px}
+.lv span{font-size:13px;color:var(--muted)}
+.lv.off{cursor:default;background:transparent;border-style:dashed}
+.lv.off:hover{border-color:var(--line)}
+.prem{display:grid;grid-template-columns:120px 1fr;gap:0;border-top:1px solid var(--line)}
+.prem div{padding:9px 0;border-bottom:1px solid var(--faint);font-size:13.5px}
+.prem .k{font-family:var(--mono);font-size:11.5px;color:var(--muted);padding-top:11px}
+.prem .k.r{color:var(--accent)}
+@media (max-width:520px){.prem{grid-template-columns:1fr}.prem .k{border-bottom:0;padding-bottom:0}}
+.comp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:2px 28px}
+.comp button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;background:none;border:0;border-top:1px solid var(--line);padding:10px 0;text-align:left;cursor:pointer}
+.comp button b{font-size:14px}
+.comp button span{font-size:13px;color:var(--muted)}
+.comp button:hover b{color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><h1>RetailFlow</h1><span>PDV offline conectado ao ERP</span></div>
+    <div class="tobe">Arquitetura TO BE · Modelo C4</div>
+  </header>
+  <nav class="views" id="nav" aria-label="Vistas"></nav>
+  <div id="overview" hidden></div>
+  <main id="main" hidden>
+    <div class="col">
+      <div class="vhead">
+        <div class="crumbs" id="crumbs"></div>
+        <h2 id="vtitle"></h2>
+        <p id="vlead"></p>
+      </div>
+      <div class="board" id="board"><div class="sizer" id="sizer"><div class="stage" id="stage"></div></div></div>
+      <div class="notes" id="notes"></div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </main>
+</div>
+
+<script>
+const KIND = {
+  person:"Pessoa", system:"Sistema", ext:"Sistema externo", container:"Container", db:"Armazenamento",
+  queue:"Fila", comp:"Componente", port:"Porta", frame:"Grupo", step:"Etapa", rule:"Regra", secret:"Segredo"
+};
+function tagOf(n){
+  if(n.kind==="person") return "";
+  const k = KIND[n.kind]||"";
+  return "[" + k + (n.tech ? ": " + n.tech : "") + "]";
+}
+
+const VIEWS = {
+/* ───────────── NÍVEL 1 ───────────── */
+contexto:{
+  group:"c4", num:"1", nav:"Contexto", title:"Contexto do sistema",
+  crumbs:["contexto"],
+  lead:"Uma caixa só para o RetailFlow, quem usa e com quem ele conversa. Este nível não mostra tecnologia: mostra a fronteira.",
+  how:"Nível 1 do C4. Responde à pergunta: onde termina o RetailFlow e onde começa o resto do mundo? Pessoas à esquerda, sistemas de terceiros à direita. Clique no RetailFlow POS para abrir o nível 2.",
+  W:1120,H:500,
+  nodes:[
+    {id:"op",kind:"person",x:40,y:60,w:170,h:90,name:"Operador de Caixa",s:"Registra itens e recebe",desc:"Registra os itens, recebe o pagamento e entrega o cupom ao cliente."},
+    {id:"ger",kind:"person",x:40,y:215,w:170,h:90,name:"Gerente de Loja",s:"Autoriza e confere",desc:"Autoriza exceções (desconto, cancelamento, sangria) e confere o fechamento do caixa."},
+    {id:"adm",kind:"person",x:40,y:370,w:170,h:90,name:"Administrador da Rede",s:"Configura a rede",desc:"Configura lojas, dispositivos e a integração com o ERP de cada cliente."},
+    {id:"rf",kind:"system",key:1,drill:"containers",x:400,y:190,w:300,h:140,name:"RetailFlow POS",
+      s:"Ponto de venda multi-loja com operação offline, emissão fiscal e integração com o ERP do cliente",
+      desc:"Ponto de venda multi-loja com operação offline, emissão fiscal própria e integração com o ERP do cliente.",
+      more:"Não cadastra produto, não define preço e não é dono do saldo: isso é do ERP. Captura a venda, emite o documento fiscal, controla o caixa e devolve o resultado. A garantia que o ERP não dá: a loja vende mesmo com o link caído."},
+    {id:"erp",kind:"ext",x:860,y:30,w:220,h:100,name:"ERP do Cliente",tech:"SAP, Protheus, Sankhya…",s:"Dono do catálogo, preço e estoque",
+      desc:"Dono do catálogo, do preço e do estoque. O PDV replica esses dados e devolve vendas, devoluções, movimentos e fechamento.",
+      more:"O ERP também cai. Por isso a venda nunca depende dele em tempo real (Restrição 2)."},
+    {id:"sefaz",kind:"ext",x:860,y:170,w:220,h:70,name:"SEFAZ",s:"Autoriza NFC-e e NF-e por UF",desc:"Autoriza NFC-e e NF-e. Há um ambiente por UF.",
+      more:"Terceiro lento e instável: nunca fica no caminho síncrono da cloud (Restrição 1)."},
+    {id:"adq",kind:"ext",x:860,y:275,w:220,h:70,name:"Adquirente",s:"Autoriza cartão e Pix",desc:"Autoriza pagamentos com cartão e Pix.",
+      more:"Assim como a SEFAZ, é um terceiro que pode ficar lento ou fora do ar."},
+    {id:"mail",kind:"ext",x:860,y:385,w:220,h:70,name:"Provedor de e-mail / SMS",s:"Envia cupom ao cliente",desc:"Envia o cupom digital ao cliente."}
+  ],
+  edges:[
+    {f:"op",t:"rf",l:"opera o caixa"},
+    {f:"ger",t:"rf",l:"autoriza e confere"},
+    {f:"adm",t:"rf",l:"configura lojas e integração"},
+    {f:"erp",t:"rf",l:"catálogo, preço,\nestoque, clientes",a:1,off:-14,lt:.3},
+    {f:"rf",t:"erp",l:"vendas, devoluções,\nmovimentos, fechamento",a:1,off:-14,lt:.3},
+    {f:"rf",t:"sefaz",l:"autoriza documento fiscal"},
+    {f:"rf",t:"adq",l:"captura pagamento"},
+    {f:"rf",t:"mail",l:"envia cupom",a:1}
+  ],
+  notes:[
+    {h:"A fronteira do produto",p:"O RetailFlow captura, emite, controla o caixa e reporta. Catálogo, preço e estoque chegam prontos do ERP e nunca são editados aqui."},
+    {h:"Por que as setas para o ERP são tracejadas",p:"Toda conversa com o ERP é assíncrona. Se o ERP cair, a loja continua vendendo e o resultado é enviado quando ele voltar."}
+  ]
+},
+
+/* ───────────── NÍVEL 2 ───────────── */
+containers:{
+  group:"c4", num:"2", nav:"Containers", title:"Containers",
+  crumbs:["contexto","containers"],
+  lead:"O que roda na loja, o que roda na cloud e como as partes conversam. Cada caixa é algo que se implanta e opera separadamente.",
+  how:"Nível 2 do C4. Abre a caixa do RetailFlow e mostra aplicações, bancos e filas com sua tecnologia. As áreas tracejadas mostram onde cada coisa roda. O Store Edge e o ErpConnector têm nível 3: clique neles para abrir.",
+  W:1120,H:750,
+  groups:[
+    {x:20,y:110,w:360,h:350,l:"Loja física",s:"replicada em cada unidade"},
+    {x:410,y:110,w:520,h:625,l:"Cloud",s:"backend do produto"}
+  ],
+  nodes:[
+    {id:"pos",kind:"container",x:40,y:150,w:150,h:64,name:"POS App",tech:".NET 10 / PWA",s:"Tela de caixa",
+      desc:"Tela do caixa. Fala só com o Store Edge da própria loja e com os periféricos ligados ao terminal."},
+    {id:"tef",kind:"container",x:210,y:150,w:150,h:64,name:"Concentrador TEF",tech:"SiTef / PayGo",s:"Pinpad + software na loja",
+      desc:"Software instalado na loja que multiplexa bandeiras e adquirentes. O pinpad só lê o cartão; quem conversa com o adquirente é o concentrador."},
+    {id:"edge",kind:"container",key:1,drill:"store-edge",x:40,y:245,w:320,h:90,name:"Store Edge",tech:".NET 10 Worker + Minimal API",
+      s:"Fila local · réplica de catálogo e preço\nemissão NFC-e · contingência · sessão de caixa",
+      desc:"O servidor da loja. Mantém a réplica do ERP, monta a venda, emite NFC-e, decide a contingência e guarda tudo que ainda não chegou à cloud.",
+      more:"É o container que garante a Premissa 1: a loja continua vendendo com o link caído."},
+    {id:"sqlite",kind:"db",x:40,y:365,w:150,h:70,name:"Banco local",tech:"SQLite",s:"Vendas pendentes · outbox\nfaixa de numeração · réplica",
+      desc:"Vendas pendentes, outbox local, faixa de numeração fiscal e réplica dos dados do ERP."},
+    {id:"cert",kind:"secret",x:210,y:365,w:150,h:70,name:"Certificado A1",tech:"repositório do SO",s:"Assina a NFC-e na loja",
+      desc:"Fica na loja porque a contingência offline exige assinar localmente.",
+      more:"Se o link caiu, um assinador na cloud também está inalcançável."},
+    {id:"adq",kind:"ext",x:210,y:20,w:150,h:56,name:"Adquirente",desc:"Autoriza cartão e Pix."},
+    {id:"sefaz",kind:"ext",x:945,y:60,w:160,h:56,name:"SEFAZ",tech:"por UF",desc:"Autoriza documentos fiscais. Recebe NFC-e da loja e NF-e da cloud."},
+    {id:"gw",kind:"container",x:430,y:150,w:230,h:60,name:"API Gateway",tech:"YARP",s:"AuthN/Z · rate limit por loja",
+      desc:"Porta de entrada da cloud. Autentica dispositivos e usuários e limita a taxa por loja."},
+    {id:"admin",kind:"container",x:680,y:150,w:230,h:60,name:"RetailFlow.Admin",tech:"Blazor Server",s:"Operação de negócio",
+      desc:"Interface de operação: lojas, dispositivos, integração e fila de divergências."},
+    {id:"api",kind:"container",x:430,y:245,w:230,h:80,name:"RetailFlow.Api",tech:"ASP.NET Core Minimal API",s:"Sales · Returns · Cashier · Payments\nStoreCatalog (réplica) · Devices",
+      desc:"Monólito modular com os módulos de negócio: venda, devolução, caixa, pagamentos, réplica de catálogo e dispositivos."},
+    {id:"fiscal",kind:"container",x:680,y:245,w:230,h:80,name:"RetailFlow.Fiscal",tech:"ASP.NET Core + Worker",s:"NF-e de devolução · faixas\nreconciliação · guarda de XML",
+      desc:"Emite NF-e de devolução, arrenda faixas de numeração às lojas, reconcilia com a SEFAZ e guarda o XML."},
+    {id:"redis",kind:"db",x:430,y:360,w:110,h:60,name:"Redis",tech:"cache",desc:"Cache de preço replicado e reservas."},
+    {id:"pgb",kind:"container",x:555,y:360,w:230,h:60,name:"PgBouncer",tech:"transaction pooling",s:"Pool por workload",
+      desc:"Pool de conexões por workload, para que um serviço não esgote o banco dos outros."},
+    {id:"obj",kind:"db",x:800,y:360,w:110,h:60,name:"Object Storage",tech:"XML 5 anos",
+      desc:"XML fiscal guardado por 5 anos e arquivos de sincronização com ERPs."},
+    {id:"pg",kind:"db",x:430,y:455,w:230,h:64,name:"PostgreSQL",tech:"primary + réplicas",s:"Schema por módulo · particionado",
+      desc:"Estado atual de cada módulo, em schemas separados e tabelas particionadas. Inclui a tabela de outbox.",
+      more:"Sem Event Sourcing (Premissa 2): o estado vive aqui; eventos servem só para integração."},
+    {id:"erpc",kind:"container",key:1,drill:"erp-connector",x:680,y:455,w:230,h:70,name:"RetailFlow.ErpConnector",tech:"ASP.NET Core + Worker",s:"Anticorrupção · modelo canônico\nadaptador por ERP · De-Para",
+      desc:"Camada de anticorrupção multi-ERP: um adaptador por ERP, modelo canônico, De-Para e reconciliação.",
+      more:"É o componente mais complexo e o único que muda a cada cliente novo. Isolá-lo impede que o modelo de um ERP vaze para dentro do domínio do PDV."},
+    {id:"relay",kind:"container",x:430,y:560,w:230,h:60,name:"RetailFlow.OutboxRelay",tech:".NET Worker",s:"Publica outbox no broker",
+      desc:"Lê a outbox gravada na mesma transação do negócio e publica no RabbitMQ."},
+    {id:"mq",kind:"queue",x:680,y:560,w:230,h:60,name:"RabbitMQ",tech:"quorum queues",s:"DLX e retry por consumidor",
+      desc:"Broker de eventos de integração. Cada consumidor tem fila de retry e dead-letter próprias."},
+    {id:"otel",kind:"container",x:430,y:655,w:230,h:60,name:"OTel Collector",tech:"OTLP",s:"Grafana · Tempo · Loki · Mimir",
+      desc:"Recebe traces, logs e métricas de todos os containers (e do buffer de telemetria das lojas) e envia para a stack Grafana."},
+    {id:"workers",kind:"container",x:680,y:655,w:230,h:60,name:"RetailFlow.Workers",tech:".NET Worker",s:"Projeções · notificação · auditoria",
+      desc:"Consome eventos para projeções, notificações (cupom por e-mail/SMS) e auditoria."},
+    {id:"erpa",kind:"ext",x:945,y:420,w:160,h:56,name:"ERP Cliente A",tech:"SAP · REST / IDoc",desc:"Cliente com SAP, integrado por REST e IDoc."},
+    {id:"erpb",kind:"ext",x:945,y:500,w:160,h:56,name:"ERP Cliente B",tech:"Protheus · REST / SOAP",desc:"Cliente com Protheus, integrado por REST e SOAP."},
+    {id:"erpcc",kind:"ext",x:945,y:580,w:160,h:56,name:"ERP Cliente C",tech:"Sankhya · SFTP",desc:"Cliente com Sankhya ou outro ERP, integrado por arquivo em SFTP."}
+  ],
+  edges:[
+    {f:"pos",t:"edge",l:"HTTP local"},
+    {f:"pos",t:"tef",l:"serial/USB",nl:1},
+    {f:"tef",t:"adq",l:"captura"},
+    {f:"edge",t:"sqlite",l:"persiste",nl:1},
+    {f:"edge",t:"cert",l:"assina",nl:1},
+    {f:"edge",t:"gw",l:"sincroniza vendas\nIdempotency-Key",a:1,lt:.62},
+    {f:"edge",t:"sefaz",l:"NFC-e assinada localmente · timeout curto",via:[[395,290],[395,88]],lp:[660,88]},
+    {f:"admin",t:"gw",l:"usa",nl:1},
+    {f:"gw",t:"api",l:"roteia",nl:1},
+    {f:"gw",t:"fiscal",l:"roteia",nl:1},
+    {f:"api",t:"redis",l:"cache",nl:1},
+    {f:"api",t:"pgb",l:"SQL",nl:1},
+    {f:"fiscal",t:"pgb",l:"SQL",nl:1},
+    {f:"fiscal",t:"obj",l:"guarda XML",nl:1},
+    {f:"fiscal",t:"sefaz",l:"NF-e · cancelamento\ninutilização · consulta",via:[[1025,285]],lp:[1025,200]},
+    {f:"erpc",t:"pgb",l:"SQL",nl:1},
+    {f:"pgb",t:"pg",l:"conexões",nl:1},
+    {f:"relay",t:"pg",l:"lê outbox",nl:1},
+    {f:"relay",t:"mq",l:"publica",a:1},
+    {f:"mq",t:"erpc",l:"consome vendas",a:1},
+    {f:"mq",t:"workers",l:"consome",a:1},
+    {f:"erpc",t:"erpa",l:"pull catálogo/preço/estoque · push vendas",a:1,nl:1},
+    {f:"erpc",t:"erpb",l:"pull catálogo/preço/estoque\npush vendas",a:1,lt:.62},
+    {f:"erpc",t:"erpcc",l:"pull catálogo/preço/estoque · push vendas",a:1,nl:1}
+  ],
+  notes:[
+    {h:"Duas emissões fiscais, em lugares diferentes",p:"A NFC-e da venda nasce e é assinada na loja, porque precisa sair mesmo offline. A NF-e de devolução nasce na cloud, onde não há pressa de balcão."},
+    {h:"Outbox nos dois lados",p:"Na loja, a outbox no SQLite segura vendas até a cloud confirmar. Na cloud, a outbox no PostgreSQL é gravada na mesma transação do negócio e publicada pelo OutboxRelay."},
+    {h:"Por que o ErpConnector é separado",p:"É o único container que muda a cada cliente novo. Separado, um adaptador ruim não derruba a venda, e o domínio do PDV não conhece formato de nenhum ERP."}
+  ]
+},
+
+/* ───────────── NÍVEL 3 · STORE EDGE ───────────── */
+"store-edge":{
+  group:"c4", num:"3", nav:"Store Edge", title:"Componentes do Store Edge",
+  crumbs:["contexto","containers","store-edge"],
+  lead:"O que mantém a loja vendendo offline: réplica do ERP, emissão local, contingência e uma outbox que só esvazia quando a cloud confirma.",
+  how:"Nível 3 do C4. Mostra os blocos internos de um container e suas responsabilidades. Componentes em destaque são os que decidem se a loja para ou continua vendendo.",
+  W:1120,H:570,
+  groups:[{x:200,y:30,w:720,h:520,l:"Store Edge",s:".NET 10"}],
+  nodes:[
+    {id:"pos",kind:"container",x:20,y:78,w:160,h:64,name:"POS App",tech:".NET 10 / PWA",desc:"Tela do caixa. Usa só a Local API."},
+    {id:"api",kind:"comp",x:240,y:70,w:200,h:80,name:"Local API",tech:"Minimal API",s:"Contrato único do POS,\nidêntico online e offline",
+      desc:"Contrato único do POS. É o mesmo com o link no ar ou caído, então o caixa não precisa saber em que modo está."},
+    {id:"sale",kind:"comp",x:470,y:70,w:200,h:80,name:"Sale Session Service",s:"Monta a venda e aplica\npreço e desconto da réplica",
+      desc:"Monta a venda, aplica preço e desconto vindos da réplica, aciona o TEF e a emissão da NFC-e e grava o resultado na outbox."},
+    {id:"cashier",kind:"comp",x:700,y:70,w:200,h:80,name:"Cashier Session Service",s:"Abertura, sangria, suprimento,\nfechamento com conferência cega",
+      desc:"Abertura, sangria, suprimento e fechamento com conferência cega. Cada movimento vai para a outbox."},
+    {id:"catalog",kind:"comp",x:240,y:185,w:200,h:80,name:"Catalog & Price Replica",tech:"SQLite + memória",s:"Réplica do ERP.\nNunca cadastra, só consome",
+      desc:"Réplica de catálogo, preço e estoque com vigência. Nunca é fonte da verdade.",
+      more:"O Edge precisa desses dados localmente para vender offline, mas quem manda neles é o ERP (Premissa 3)."},
+    {id:"nfce",kind:"comp",x:470,y:185,w:200,h:80,name:"NFC-e Emitter",s:"Monta XML, assina, transmite",
+      desc:"Monta o XML da NFC-e, pede número à faixa local, assina com o certificado e entrega ao Contingency Controller."},
+    {id:"tefa",kind:"comp",x:700,y:185,w:200,h:80,name:"TEF Adapter",s:"Fala com o concentrador local.\nIdempotente por NSU",
+      desc:"Conversa com o concentrador TEF da loja. É idempotente por NSU + id do concentrador, para que uma repetição não cobre duas vezes."},
+    {id:"nr",kind:"comp",x:240,y:300,w:200,h:80,name:"Number Range Store",s:"Faixa arrendada por série",
+      desc:"Guarda a faixa de numeração fiscal arrendada pela cloud para cada série. Permite numerar notas sem consultar ninguém."},
+    {id:"signer",kind:"comp",key:1,x:470,y:300,w:200,h:80,name:"Signer",tech:"Certificado A1",s:"Repositório protegido do SO",
+      desc:"Assina o XML com o certificado A1 guardado no repositório protegido do sistema operacional."},
+    {id:"cont",kind:"comp",key:1,x:700,y:300,w:200,h:80,name:"Contingency Controller",s:"Decide tpEmis: 1 normal · 9 offline\ncom histerese, não oscila",
+      desc:"Decide se a nota sai normal (tpEmis=1) ou em contingência offline (tpEmis=9).",
+      more:"cStat 108/109, erro de rede ou estouro do timeout curto trocam para contingência. A histerese evita ficar alternando. O cupom sai assinado, entra na outbox e é transmitido quando o serviço volta, dentro do prazo da UF."},
+    {id:"outbox",kind:"db",x:240,y:415,w:200,h:80,name:"Local Outbox",tech:"SQLite",s:"Vendas e notas pendentes",
+      desc:"Vendas, movimentos de caixa e notas que ainda não foram confirmados pela cloud ou pela SEFAZ."},
+    {id:"sync",kind:"comp",x:470,y:415,w:200,h:80,name:"Cloud Sync Worker",s:"Envia outbox, puxa deltas\ne novas faixas",
+      desc:"Envia a outbox para a cloud, puxa deltas de catálogo e preço e busca novas faixas de numeração."},
+    {id:"tel",kind:"comp",x:700,y:415,w:200,h:80,name:"Telemetry Buffer",s:"Emite quando online",
+      desc:"Acumula telemetria enquanto a loja está offline e envia por OTLP quando a conexão volta."},
+    {id:"sefaz",kind:"ext",x:960,y:312,w:140,h:56,name:"SEFAZ",desc:"Autoriza a NFC-e quando a loja está online."},
+    {id:"gw",kind:"container",x:960,y:440,w:140,h:56,name:"API Gateway",tech:"cloud",desc:"Porta de entrada da cloud."}
+  ],
+  edges:[
+    {f:"pos",t:"api",l:"HTTP local",nl:1},
+    {f:"api",t:"sale",l:"venda",nl:1},
+    {f:"api",t:"cashier",l:"caixa",via:[[340,56],[800,56]],nl:1},
+    {f:"sale",t:"catalog",l:"consulta preço",nl:1},
+    {f:"sale",t:"nfce",l:"emite",nl:1},
+    {f:"sale",t:"tefa",l:"cobra",nl:1},
+    {f:"sale",t:"outbox",l:"grava venda",via:[[455,110],[455,455]],nl:1},
+    {f:"nfce",t:"nr",l:"pede número",nl:1},
+    {f:"nfce",t:"signer",l:"assina",nl:1},
+    {f:"nfce",t:"cont",l:"entrega nota",nl:1},
+    {f:"cont",t:"sefaz",l:"online"},
+    {f:"cont",t:"outbox",l:"offline: tpEmis=9",a:1,via:[[800,388],[330,388]],lp:[770,397]},
+    {f:"cashier",t:"outbox",l:"grava movimento",via:[[685,110],[685,405],[290,405]],nl:1},
+    {f:"outbox",t:"sync",l:"lê pendentes",nl:1},
+    {f:"sync",t:"gw",l:"HTTPS",a:1,via:[[570,530],[1030,530]],lp:[880,530]},
+    {f:"sync",t:"catalog",l:"delta de catálogo e preço",a:1,via:[[570,510],[222,510],[222,225]],nl:1},
+    {f:"sync",t:"nr",l:"nova faixa",a:1,via:[[555,518],[212,518],[212,340]],nl:1},
+    {f:"tel",t:"gw",l:"OTLP",a:1}
+  ],
+  notes:[
+    {h:"O componente que decide se a loja para",p:"O Contingency Controller observa a SEFAZ. Erro de rede, cStat 108/109 ou timeout trocam a emissão para offline; o cupom é assinado aqui, vai para a outbox e é transmitido quando o serviço volta."},
+    {h:"Réplica, não cadastro",p:"Catálogo, preço e estoque chegam do ERP pela cloud. O Edge mantém uma cópia com vigência para vender offline, mas nunca é a fonte da verdade."}
+  ]
+},
+
+/* ───────────── NÍVEL 3 · ERP CONNECTOR ───────────── */
+"erp-connector":{
+  group:"c4", num:"3", nav:"ERP Connector", title:"Componentes do ERP Connector",
+  crumbs:["contexto","containers","erp-connector"],
+  lead:"Camada de anticorrupção multi-ERP organizada por capacidade (ADR-0024). Cada adaptador implementa só o que o seu ERP sabe fazer.",
+  how:"Nível 3 do C4. Leia da esquerda para a direita: o orquestrador agenda, o resolver monta o pipeline uma vez na subida, as estratégias usam as portas e os adaptadores implementam as portas que o ERP suporta.",
+  W:1120,H:600,
+  groups:[{x:200,y:30,w:750,h:470,l:"RetailFlow.ErpConnector",s:"ASP.NET Core + Worker"}],
+  caps:[{x:220,y:46,t:"Núcleo"},{x:405,y:46,t:"Estratégias"},{x:770,y:46,t:"Adaptadores"}],
+  nodes:[
+    {id:"mq",kind:"queue",x:20,y:75,w:150,h:60,name:"RabbitMQ",tech:"eventos de venda",desc:"Entrega os eventos de venda publicados pela cloud."},
+    {id:"pg",kind:"db",x:20,y:420,w:150,h:70,name:"PostgreSQL",tech:"schema erp",s:"De-Para · watermark\ndivergências",desc:"Schema do conector: De-Para, marcas d’água por entidade e divergências."},
+    {id:"adminx",kind:"container",x:745,y:530,w:170,h:56,name:"Admin",tech:"Blazor",desc:"Onde a operação trata a fila de divergências."},
+    {id:"orch",kind:"comp",x:220,y:70,w:160,h:70,name:"Sync Orchestrator",s:"Agenda ciclos por cliente\ne por entidade",
+      desc:"Agenda ciclos de sincronização por cliente e por entidade e reage a eventos de venda."},
+    {id:"res",kind:"comp",key:1,x:220,y:170,w:160,h:86,name:"Capability Resolver",tech:"na inicialização",s:"Lê as capacidades e monta\num pipeline concreto",
+      desc:"Na subida, lê as capacidades declaradas do cliente e monta um pipeline concreto. Depois disso, nenhum if de capacidade no código.",
+      more:"Se virasse if (caps.Pricing.Delta) em cada chamada, a exceção seria trocada por condicionais espalhadas. E uma configuração inválida falha na inicialização, não às 3h da manhã no meio de um ciclo."},
+    {id:"canon",kind:"comp",key:1,x:220,y:286,w:160,h:76,name:"Canonical Model",tech:"versionado",s:"Domínio do PDV,\nnão a união dos ERPs",
+      desc:"O formato que o PDV entende. Toda estratégia entrega dados nele; nenhum formato de ERP passa daqui.",
+      more:"É o domínio do PDV, não a soma dos campos de todos os ERPs. Não existe campo Extras para esconder o que não cabe."},
+    {id:"full",kind:"comp",x:405,y:70,w:160,h:70,name:"FullSnapshotStrategy",s:"Substitui tudo.\nJanela de manutenção",desc:"Busca a base inteira e substitui a réplica. Roda em janela de manutenção."},
+    {id:"delta",kind:"comp",x:405,y:170,w:160,h:70,name:"DeltaStrategy",s:"Marca d’água por entidade.\nRetomável",desc:"Busca só o que mudou desde a última marca d’água de cada entidade. Se cair no meio, retoma de onde parou."},
+    {id:"push",kind:"comp",x:405,y:270,w:160,h:70,name:"PushEndpointStrategy",s:"O ERP empurra.\nNós expomos o endpoint",desc:"Para ERPs que empurram dados: o conector expõe um endpoint e recebe."},
+    {id:"portas",kind:"frame",x:578,y:58,w:144,h:296,name:"Portas segregadas",
+      desc:"Quatro interfaces pequenas em vez de uma porta com sete métodos. Cada adaptador implementa só as que o ERP suporta.",
+      more:"Com uma porta fixa, os adaptadores lançariam NotSupportedException e o orquestrador só descobriria o que funciona chamando. Capacidade ausente é decisão de produto, não erro."},
+    {id:"pcat",kind:"port",x:590,y:82,w:120,h:50,name:"ICatalogProvider",desc:"Porta de leitura de catálogo."},
+    {id:"pprice",kind:"port",x:590,y:152,w:120,h:50,name:"IPriceProvider",desc:"Porta de leitura de preço. O Protheus não a implementa: o preço vem junto do catálogo."},
+    {id:"pstock",kind:"port",x:590,y:222,w:120,h:50,name:"IStockProvider",desc:"Porta de leitura de estoque. O Sankhya não a implementa: não expõe estoque."},
+    {id:"psales",kind:"port",x:590,y:292,w:120,h:50,name:"ISalesPublisher",desc:"Porta de escrita de vendas no ERP."},
+    {id:"sap",kind:"comp",x:770,y:70,w:160,h:90,name:"SAP Adapter",tech:"REST / IDoc",s:"Catálogo: Delta\nPreço: Delta\nEstoque: Delta",desc:"Implementa as quatro portas, todas por delta."},
+    {id:"prot",kind:"comp",x:770,y:180,w:160,h:90,name:"Protheus Adapter",tech:"REST / SOAP",s:"Catálogo: Delta\nPreço: junto do catálogo\nEstoque: FullSnapshot",desc:"O preço chega dentro do catálogo, então não implementa IPriceProvider. Estoque só por carga completa."},
+    {id:"sank",kind:"comp",x:770,y:290,w:160,h:90,name:"Sankhya Adapter",tech:"arquivo em SFTP",s:"Catálogo: FullSnapshot\nPreço: Push\nEstoque: não expõe",desc:"Catálogo por arquivo completo, preço empurrado pelo ERP e nenhuma porta de estoque."},
+    {id:"erpa",kind:"ext",x:980,y:90,w:125,h:50,name:"ERP Cliente A",tech:"SAP",desc:"SAP do cliente A."},
+    {id:"erpb",kind:"ext",x:980,y:200,w:125,h:50,name:"ERP Cliente B",tech:"Protheus",desc:"Protheus do cliente B."},
+    {id:"erpcc",kind:"ext",x:980,y:310,w:125,h:50,name:"ERP Cliente C",tech:"Sankhya",desc:"Sankhya do cliente C."},
+    {id:"map",kind:"comp",x:220,y:410,w:220,h:66,name:"Mapping Store (De-Para)",s:"Código do ERP ↔ id interno",
+      desc:"Traduz o código do ERP para o id interno.",more:"Sem inferência: se falta o mapa, o registro é rejeitado e vai para a fila de divergência."},
+    {id:"rec",kind:"comp",key:1,x:465,y:410,w:220,h:66,name:"Reconciliation Report",tech:"diário",s:"Confronto PDV × ERP",
+      desc:"Todo dia confronta o que o PDV vendeu com o que o ERP registrou."},
+    {id:"div",kind:"queue",x:710,y:410,w:220,h:66,name:"Divergence Queue",s:"Rejeitado pelo ERP,\ncom dono e SLA",
+      desc:"Tudo que o ERP rejeitou ou que não bateu na reconciliação, com dono e prazo."}
+  ],
+  edges:[
+    {f:"mq",t:"orch",l:"SaleCompleted.v1",a:1},
+    {f:"orch",t:"res",l:"pede pipeline",nl:1},
+    {f:"res",t:"full",l:"resolve",nl:1},
+    {f:"res",t:"delta",l:"resolve"},
+    {f:"res",t:"push",l:"resolve",nl:1},
+    {f:"full",t:"portas",l:"chama",nl:1},
+    {f:"delta",t:"portas",l:"chama",nl:1},
+    {f:"push",t:"portas",l:"chama",nl:1},
+    {f:"sap",t:"pcat",l:"implementa",nl:1,fa:1},
+    {f:"sap",t:"pprice",l:"implementa",nl:1,fa:1},
+    {f:"sap",t:"pstock",l:"implementa",nl:1,fa:1},
+    {f:"sap",t:"psales",l:"implementa",nl:1,fa:1},
+    {f:"prot",t:"pcat",l:"implementa",nl:1,fa:1},
+    {f:"prot",t:"pstock",l:"implementa",nl:1,fa:1},
+    {f:"prot",t:"psales",l:"implementa",nl:1,fa:1},
+    {f:"sank",t:"pcat",l:"implementa",nl:1,fa:1},
+    {f:"sank",t:"pprice",l:"implementa",nl:1,fa:1},
+    {f:"sank",t:"psales",l:"implementa",nl:1,fa:1},
+    {f:"sap",t:"erpa",l:"REST / IDoc",a:1,nl:1},
+    {f:"prot",t:"erpb",l:"REST / SOAP",a:1,nl:1},
+    {f:"sank",t:"erpcc",l:"SFTP",a:1,nl:1},
+    {f:"map",t:"pg",l:"De-Para",nl:1},
+    {f:"rec",t:"pg",l:"lê e grava",via:[[575,393],[95,393]],nl:1},
+    {f:"rec",t:"div",l:"diverge"},
+    {f:"div",t:"adminx",l:"tratamento",nl:1}
+  ],
+  matrix:true,
+  notes:[
+    {h:"Por que capacidade e não uma porta de sete métodos",p:"O Protheus manda preço junto do catálogo; o Sankhya empurra preço e não expõe estoque. Uma interface única obrigaria adaptadores a lançar NotSupportedException."},
+    {h:"A resolução acontece uma vez, na subida",p:"O pipeline é montado na inicialização. Nenhum if de capacidade em tempo de execução, e configuração inválida falha antes de o primeiro ciclo rodar."}
+  ]
+},
+
+/* ───────────── COMPLEMENTARES ───────────── */
+modulos:{
+  group:"x", nav:"Módulos", title:"Dependência entre módulos",
+  crumbs:["containers","modulos"],
+  lead:"Como os módulos do RetailFlow.Api se referenciam (ADR-0022). A seta aponta para quem é referenciado.",
+  how:"Visão complementar: zoom no código do RetailFlow.Api, organizado em camadas. Um módulo só referencia camadas abaixo dele. Tudo que não aparece aqui conversa por evento.",
+  W:1120,H:490,
+  caps:[{x:40,y:46,t:"Camada 3 · topo"},{x:40,y:156,t:"Camada 2 · orquestração"},{x:40,y:252,t:"Camada 1 · folhas"},{x:40,y:418,t:"Camada 0 · base"}],
+  nodes:[
+    {id:"ret",kind:"comp",x:760,y:40,w:180,h:56,name:"Returns",s:"Devolução e troca",desc:"Devolução e troca.",
+      more:"Returns → Sales é a única dependência discutível. Dá para inverter via DIP, mas devolução sem venda não existe: o acoplamento é real. Revisitar se Returns virar serviço próprio."},
+    {id:"sales",kind:"comp",key:1,x:380,y:150,w:160,h:56,name:"Sales",s:"Orquestra a venda",desc:"Orquestra a venda usando as folhas abaixo."},
+    {id:"cat",kind:"comp",x:40,y:270,w:150,h:56,name:"StoreCatalog",s:"réplica do ERP",desc:"Réplica do catálogo e preço do ERP."},
+    {id:"cash",kind:"comp",x:210,y:270,w:150,h:56,name:"Cashier",s:"sessão de caixa",desc:"Sessão de caixa."},
+    {id:"pay",kind:"comp",x:380,y:270,w:150,h:56,name:"Payments",s:"ref. opaca",desc:"Pagamentos. Outros módulos guardam só uma referência opaca."},
+    {id:"stock",kind:"comp",x:550,y:270,w:150,h:56,name:"StockLedger",s:"ref. opaca",desc:"Movimentos de estoque. Outros módulos guardam só uma referência opaca."},
+    {id:"fis",kind:"comp",key:1,x:720,y:270,w:150,h:56,name:"Fiscal",s:"ninguém o referencia",desc:"Emissão de documentos. Ninguém o referencia.",
+      more:"Atende Sales e Returns. Se dependesse de Sale, uma devolução teria de passar por Sales para emitir nota. Recebe um pedido neutro e é alcançado por evento."},
+    {id:"erpi",kind:"comp",key:1,x:890,y:270,w:150,h:56,name:"ErpIntegration",s:"só eventos",desc:"Lê venda, devolução e caixa; escreve catálogo, preço e estoque. Não referencia nenhum deles.",
+      more:"Conversa só por evento: grava o lote em object storage e publica um ponteiro. É isso que mantém a anticorrupção honesta."},
+    {id:"sk",kind:"comp",x:470,y:410,w:180,h:56,name:"SharedKernel",s:"Money · StoreId · Cpf",desc:"Tipos de valor compartilhados: Money, StoreId, Cpf."},
+    {id:"ctr",kind:"comp",x:720,y:410,w:180,h:56,name:"Contracts",s:"eventos versionados",desc:"Contratos de eventos versionados."}
+  ],
+  edges:[
+    {f:"ret",t:"sales",l:"referencia",nl:1},
+    {f:"ret",t:"stock",l:"referencia",nl:1},
+    {f:"ret",t:"pay",l:"referencia",nl:1},
+    {f:"ret",t:"cash",l:"referencia",via:[[285,112]],nl:1},
+    {f:"sales",t:"cat",l:"referencia",nl:1},
+    {f:"sales",t:"cash",l:"referencia",nl:1},
+    {f:"sales",t:"pay",l:"referencia",nl:1},
+    {f:"sales",t:"stock",l:"referencia",nl:1},
+    {f:"cat",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"cash",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"pay",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"stock",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"fis",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"erpi",t:"sk",l:"usa",nl:1,fa:1},
+    {f:"erpi",t:"ctr",l:"usa",nl:1},
+    {f:"ctr",t:"sk",l:"usa",nl:1}
+  ],
+  notes:[
+    {h:"Regras que produzem este grafo",p:"Um assembly por módulo, para que internal tenha efeito e ciclo seja erro de compilação. Referência entre módulos por id, nunca por tipo. Evento é o padrão; referência direta só quando precisa ser síncrona e na mesma transação."},
+    {h:"A dependência discutível",p:"Returns → Sales. Inverter seria cerimônia escondendo uma relação verdadeira: devolução sem venda não existe."}
+  ]
+},
+
+dispositivo:{
+  group:"x", nav:"Dispositivo", title:"Ciclo de vida do dispositivo",
+  crumbs:["containers","dispositivo"],
+  lead:"Enrollment, contrato de API e atualização do Store Edge (ADR-0023, 0025 e 0026).",
+  how:"Visão complementar sobre implantação e operação do Store Edge. São três fluxos que se apoiam: a identidade do dispositivo, a compatibilidade de contrato e a entrega de novas versões.",
+  W:1120,H:460,
+  caps:[{x:20,y:20,t:"1 · Enrollment — a identidade é do dispositivo"},{x:20,y:180,t:"2 · Contrato — versão do contrato ≠ versão do Edge"},{x:20,y:350,t:"3 · Atualização — a cloud decide o alvo"}],
+  nodes:[
+    {id:"adm",kind:"step",x:20,y:40,w:190,h:70,name:"Admin",s:"Token de uso único,\nvalidade curta, ligado à loja",desc:"Gera um token de uso único, com validade curta e ligado à loja."},
+    {id:"edk",kind:"step",key:1,x:250,y:40,w:200,h:70,name:"Edge",s:"Gera par de chaves localmente",desc:"Gera o par de chaves na própria máquina. A chave privada nunca sai dela."},
+    {id:"dm",kind:"step",x:490,y:40,w:190,h:70,name:"DeviceManagement",s:"Registra e devolve DeviceId",desc:"Registra o dispositivo e devolve o DeviceId."},
+    {id:"tok",kind:"step",x:720,y:40,w:190,h:70,name:"Access token",tech:"vida curta",s:"Renovado provando posse\nda chave privada",desc:"Token de vida curta, renovado provando posse da chave privada."},
+    {id:"opn",kind:"step",x:950,y:40,w:150,h:70,name:"Operação",s:"status: active",desc:"Dispositivo ativo.",
+      more:"Revogar é uma linha no banco: status = revoked. O dispositivo para de sincronizar na próxima tentativa, sem precisar alcançá-lo. As vendas já sincronizadas continuam atribuídas a ele."},
+    {id:"ev",kind:"step",x:20,y:200,w:200,h:76,name:"Edge v5.3",s:"X-Contract-Version: 2\nX-Client-Version: 5.3.0",desc:"Cada requisição declara a versão do contrato e a versão do cliente, separadamente."},
+    {id:"cl",kind:"step",x:300,y:200,w:220,h:76,name:"Cloud",s:"Adapters v1 e v2;\no domínio conhece um modelo",desc:"Um adaptador por versão de contrato aceita. O domínio só conhece um modelo."},
+    {id:"u426",kind:"step",x:600,y:200,w:200,h:76,name:"426 Upgrade Required",s:"Contrato fora da janela;\ndevolve minContractVersion",desc:"Resposta para contrato fora da janela de suporte. Informa a versão mínima."},
+    {id:"rec",kind:"step",key:1,x:880,y:200,w:220,h:76,name:"GET /device/recovery",tech:"sem versão, congelado",s:"Único caminho de volta",
+      desc:"Endpoint que nunca muda e nunca é versionado. É o único caminho de volta para uma loja atrasada.",
+      more:"Loja 6 meses offline volta falando contrato v1, já descontinuado. É rejeitada justamente na sincronização por onde receberia a atualização. Sem este endpoint, só visita presencial resolve."},
+    {id:"r0",kind:"step",x:20,y:370,w:150,h:66,name:"Anel 0",tech:"interno",s:"mín. 1 dia",desc:"Dispositivos internos. Permanência mínima de 1 dia."},
+    {id:"r1",kind:"step",x:190,y:370,w:150,h:66,name:"Anel 1",tech:"piloto",s:"mín. 3 dias",desc:"Lojas piloto acordadas. Permanência mínima de 3 dias."},
+    {id:"r2",kind:"step",x:360,y:370,w:150,h:66,name:"Anel 2",tech:"~10% da frota",s:"mín. 3 dias",desc:"Cerca de 10% da frota. Permanência mínima de 3 dias."},
+    {id:"r3",kind:"step",x:530,y:370,w:150,h:66,name:"Anel 3",tech:"restante",s:"toda a frota",desc:"O restante da frota."},
+    {id:"sig",kind:"step",x:740,y:370,w:170,h:66,name:"Assinatura + checksum",s:"Valida o pacote",desc:"O Edge valida assinatura e checksum do pacote antes de qualquer coisa."},
+    {id:"stg",kind:"step",x:930,y:370,w:170,h:66,name:"Staging + health check",s:"Exercita emissão de teste",desc:"Instala em staging e roda um health check que exercita uma emissão de teste.",
+      more:"Migrações são forward-only e o Edge tira snapshot do SQLite antes de migrar. Se já houve venda depois do snapshot, o rollback é proibido: o dispositivo fica em failed e escala para uma pessoa. Perder venda é pior que ficar parado."}
+  ],
+  edges:[
+    {f:"adm",t:"edk",l:"token"},
+    {f:"edk",t:"dm",l:"chave pública"},
+    {f:"dm",t:"tok",l:"emite",nl:1},
+    {f:"tok",t:"opn",l:"autoriza",nl:1},
+    {f:"ev",t:"cl",l:"compatível"},
+    {f:"cl",t:"u426",l:"incompatível"},
+    {f:"u426",t:"rec",l:"aponta",nl:1},
+    {f:"rec",t:"ev",l:"ponteiro de atualização",a:1,via:[[990,300],[120,300]],lp:[550,300]},
+    {f:"r0",t:"r1",l:"promove",nl:1},
+    {f:"r1",t:"r2",l:"promove",nl:1},
+    {f:"r2",t:"r3",l:"promove",nl:1},
+    {f:"sig",t:"stg",l:"instala",nl:1}
+  ],
+  notes:[
+    {h:"Janela de suporte do contrato",p:"Permanência somada dos anéis + período máximo plausível de loja offline + margem. Mudar a cadência de rollout obriga a revisar o ADR-0023: são a mesma decisão."},
+    {h:"Atualização nunca bloqueia venda",p:"Loja offline fica com a atualização pendente e aplica quando conseguir. Vender vem antes de atualizar."}
+  ]
+},
+
+dados:{
+  group:"x", nav:"Dados pessoais", title:"Dados pessoais e retenção",
+  crumbs:["containers","dados"],
+  lead:"Onde o dado pessoal passa, sob qual base legal e por quanto tempo fica: LGPD × obrigação fiscal (ADR-0027).",
+  how:"Visão complementar sobre dados. O mesmo CPF pode estar em dois regimes com regras opostas. A cor de destaque marca as regras que mais causam erro.",
+  W:1120,H:550,
+  caps:[{x:20,y:20,t:"Fluxo do dado"},{x:20,y:282,t:"Os dois regimes"},{x:20,y:432,t:"Retenção no SQLite · por categoria, nunca por idade única"}],
+  nodes:[
+    {id:"erp",kind:"ext",x:20,y:40,w:200,h:70,name:"ERP do cliente",s:"Cadastro completo de clientes",desc:"Tem o cadastro completo de clientes."},
+    {id:"cl",kind:"step",x:300,y:40,w:220,h:70,name:"Cloud",s:"Réplica: nome · documento",desc:"Réplica de cliente só com nome e documento."},
+    {id:"ed",kind:"step",key:1,x:600,y:40,w:220,h:70,name:"Store Edge",s:"Réplica mínima, sob demanda",desc:"Recebe sob demanda só o cliente da venda em curso. Não é um dump do cadastro."},
+    {id:"sq",kind:"db",x:900,y:40,w:200,h:70,name:"SQLite",tech:"cifrado em repouso",s:"Some quando a venda fecha",desc:"Cifrado em repouso, com expurgo agressivo: o dado do cliente some quando a venda fecha."},
+    {id:"doc",kind:"db",x:300,y:170,w:220,h:70,name:"Documento fiscal",tech:"CPF na nota",s:"XML no object storage",desc:"XML com CPF na nota, guardado no object storage."},
+    {id:"xml",kind:"rule",key:1,x:20,y:300,w:520,h:96,name:"XML fiscal com CPF",tech:"base legal: obrigação legal",s:"5 anos. Não se apaga, não se anonimiza.\nPedido de eliminação não alcança este dado.",
+      desc:"Guardado por 5 anos. Não se apaga e não se anonimiza.",more:"Obrigação legal é base autônoma para retenção, então o pedido de eliminação do titular não alcança este dado."},
+    {id:"rep",kind:"rule",x:580,y:300,w:520,h:96,name:"Réplica operacional de cliente",tech:"base legal: execução de contrato",s:"Retenção curta, expurgada quando não é mais necessária.\nPedido de eliminação alcança este dado.",
+      desc:"Retenção curta, expurgada quando não é mais necessária. O pedido de eliminação alcança este dado.",more:"Nunca usar o mesmo caminho de expurgo do dado fiscal."},
+    {id:"ro",kind:"step",x:20,y:450,w:200,h:80,name:"Operacional",s:"sessão em aberto, cache\n→ por idade",desc:"Sessão em aberto e cache. Expurgo por idade."},
+    {id:"rob",kind:"step",key:1,x:245,y:450,w:200,h:80,name:"Sincronização (outbox)",s:"até a cloud confirmar\n→ nunca por idade",
+      desc:"Fica até a cloud confirmar. Nunca é apagada por idade.",
+      more:"Sai por estado: pending → published → confirmed → purged. Outbox velha é venda que não chegou; apagar por idade é perder faturamento em silêncio. Outbox parada além do limiar gera alerta, não expurgo."},
+    {id:"rf",kind:"step",x:470,y:450,w:200,h:80,name:"Fiscal",s:"até transmitido e arquivado\n→ depois, obrigação",desc:"Fica até ser transmitido e arquivado. Depois segue o regime fiscal."},
+    {id:"ra",kind:"step",x:695,y:450,w:200,h:80,name:"Auditoria",s:"política própria, mais longa",desc:"Política de retenção própria, mais longa."},
+    {id:"rc",kind:"step",x:920,y:450,w:180,h:80,name:"Réplica de cliente",s:"some quando a venda fecha",desc:"Some quando a venda fecha."}
+  ],
+  edges:[
+    {f:"erp",t:"cl",l:"sync",a:1},
+    {f:"cl",t:"ed",l:"só o necessário\npara vender",a:1},
+    {f:"ed",t:"sq",l:"guarda",nl:1},
+    {f:"ed",t:"doc",l:"venda identificada"},
+    {f:"doc",t:"xml",l:"regime",nl:1},
+    {f:"ed",t:"rep",l:"regime",nl:1}
+  ],
+  notes:[
+    {h:"A regra que mais importa",p:"Mensagem de outbox nunca é apagada por ser velha. Ela sai por estado de negócio, e ficar parada além de um limiar gera alerta."},
+    {h:"Proibido em qualquer caso",p:"CPF em log, em rótulo de métrica, em URL ou em query string. Em telemetria, no máximo hash com sal: sem sal, o espaço de CPFs é pequeno o bastante para reverter por força bruta."}
+  ]
+},
+
+fechamento:{
+  group:"x", nav:"Fechamento", title:"Auditoria e fechamento do dia",
+  crumbs:["containers","fechamento"],
+  lead:"A camada que separa o PDV do financeiro: auditoria de vendas como barreira e o batch de fechamento como rede de segurança.",
+  how:"Visão complementar sobre o caminho da venda até a contabilidade. Mostra como produção costuma resolver e o que falta no desenho atual.",
+  W:1120,H:440,
+  caps:[{x:20,y:20,t:"Como produção faz"},{x:20,y:282,t:"Os dois canais de transferência · produção usa ambos"}],
+  nodes:[
+    {id:"pdv",kind:"step",x:20,y:40,w:180,h:70,name:"PDV",tech:"TLOG",s:"Log de transações",desc:"Gera o log de transações (TLOG)."},
+    {id:"aud",kind:"comp",key:1,x:400,y:40,w:260,h:70,name:"Sales Audit",tech:"tier próprio",s:"Parse · valida · marca exceção.\nSó então libera",
+      desc:"Interpreta, valida e marca exceções. Só libera para o financeiro o que passou.",more:"É uma barreira, não um relatório: impede que dado ruim de PDV chegue ao livro contábil."},
+    {id:"fin",kind:"ext",x:860,y:40,w:220,h:70,name:"Financeiro",s:"Contábil · estoque",desc:"Contabilidade e estoque."},
+    {id:"exc",kind:"queue",x:400,y:170,w:260,h:60,name:"Fila de exceção",s:"Com dono e prazo",desc:"Tudo que a auditoria reteve, com dono e prazo."},
+    {id:"tr",kind:"step",x:20,y:300,w:300,h:80,name:"Trickle",tech:"um registro por vez",s:"Baixa latência.\nÉ o que o desenho atual tem",desc:"Envia cada registro assim que acontece. Baixa latência. É o que o desenho atual já tem."},
+    {id:"eod",kind:"step",key:1,x:380,y:300,w:300,h:80,name:"Batch de fechamento (EOD)",tech:"o dia inteiro, fechado",s:"Rede de segurança do trickle\ne fronteira contábil do dia",
+      desc:"Envia o dia inteiro, fechado. Garante que tudo chegou e marca a fronteira contábil do dia.",
+      more:"O trickle falha: rede, disco, processo morto. O batch é a rede de segurança e também o evento de negócio “fechamento”, que hoje não existe no desenho."},
+    {id:"aud2",kind:"comp",x:780,y:300,w:300,h:80,name:"Sales Audit",s:"Recebe pelos dois canais",desc:"A mesma auditoria, alimentada pelos dois canais."}
+  ],
+  edges:[
+    {f:"pdv",t:"aud",l:"TLOG",a:1},
+    {f:"aud",t:"fin",l:"liberado",a:1},
+    {f:"aud",t:"exc",l:"retido"},
+    {f:"tr",t:"aud2",l:"registro a registro",a:1,via:[[170,410],[930,410]],lp:[550,410]},
+    {f:"eod",t:"aud2",l:"dia fechado",a:1}
+  ],
+  notes:[
+    {h:"Barreira, não relatório",p:"A auditoria existe para impedir que dado ruim de PDV chegue ao livro contábil."},
+    {h:"O que falta no desenho",p:"O evento de negócio “fechamento do dia” e o batch que o carrega. Sem ele, ninguém garante que o dia inteiro chegou."}
+  ]
+},
+
+hardware:{
+  group:"x", nav:"Hardware", title:"Hardware e pagamento na loja",
+  crumbs:["containers","hardware"],
+  lead:"A camada que mais gera chamado de campo: pagamento, periféricos e os formatos de terminal.",
+  how:"Visão complementar sobre a loja física. Detalha o que o nível 2 resume em “POS App” e “Concentrador TEF”.",
+  W:1120,H:540,
+  caps:[{x:20,y:14,t:"Pagamento no Brasil"},{x:20,y:250,t:"Periféricos · pertencem ao caixa"},{x:620,y:250,t:"Formatos de PDV · capacidade offline"}],
+  nodes:[
+    {id:"pin",kind:"step",x:20,y:50,w:200,h:80,name:"Pinpad",tech:"hardware",s:"Só lê cartão e senha, cifrado",desc:"Só lê cartão e senha, cifrados. Não processa nada."},
+    {id:"conc",kind:"container",key:1,x:290,y:50,w:260,h:80,name:"Concentrador TEF",tech:"SiTef · PayGo, na loja",s:"Multiplexa bandeiras e adquirentes.\nInstalação e falhas próprias",
+      desc:"Software instalado na loja que multiplexa bandeiras e adquirentes. Tem instalação, configuração e modos de falha próprios."},
+    {id:"edh",kind:"container",x:620,y:50,w:200,h:80,name:"Store Edge",tech:"TEF Adapter",desc:"Pede a transação ao concentrador pelo TEF Adapter."},
+    {id:"adq",kind:"ext",x:890,y:50,w:210,h:80,name:"Adquirente",desc:"Autoriza a transação."},
+    {id:"floor",kind:"rule",key:1,x:20,y:155,w:1080,h:60,name:"Floor limit",tech:"regra do adquirente",s:"Teto de valor para cartão offline. Acima dele: recusar ou exigir autorização. Hoje nada no desenho conhece esse limite.",
+      desc:"Teto de valor para aceitar cartão offline. Acima dele, recusar ou exigir autorização.",more:"Hoje nenhum componente conhece esse limite. É risco financeiro direto."},
+    {id:"imp",kind:"step",x:20,y:270,w:180,h:70,name:"Impressora",s:"variantes de ESC/POS\nDANFE com QR Code",desc:"Várias variantes de ESC/POS. Imprime o DANFE com QR Code."},
+    {id:"bal",kind:"step",x:210,y:270,w:180,h:70,name:"Balança",s:"item por peso",desc:"Item vendido por peso. Em supermercado é um subsistema próprio."},
+    {id:"lei",kind:"step",x:400,y:270,w:180,h:70,name:"Leitor",s:"código de barras · QR",desc:"Lê código de barras e QR."},
+    {id:"gav",kind:"step",x:20,y:355,w:180,h:70,name:"Gaveta",s:"abre por comando\nda impressora",desc:"Abre por comando enviado à impressora."},
+    {id:"dsp",kind:"step",x:210,y:355,w:180,h:70,name:"Display de cliente",s:"exigido em parte das UFs",desc:"Exigido em parte das UFs."},
+    {id:"abs",kind:"comp",key:1,x:400,y:355,w:180,h:70,name:"Camada de abstração",tech:"OPOS / UnifiedPOS",s:"Padrão para todos\nos periféricos",
+      desc:"Abstração padrão (OPOS / UnifiedPOS) para todos os periféricos.",
+      more:"Fica no caixa, não no Edge: impressora, gaveta e pinpad são cabeados ao terminal. Se morasse no Edge, nenhum caixa imprimiria sem ele."},
+    {id:"f1",kind:"step",x:620,y:270,w:480,h:56,name:"Caixa fixo",tech:"offline completo",s:"banco local · emite · periféricos completos",desc:"Banco local, emite nota e tem todos os periféricos. Vende sozinho."},
+    {id:"f2",kind:"step",x:620,y:334,w:480,h:56,name:"Thin client",tech:"offline reduzido",s:"sem banco local · depende do servidor",desc:"Sem banco local. Por definição não vende sozinho."},
+    {id:"f3",kind:"step",x:620,y:398,w:480,h:56,name:"Handheld / mobile",tech:"offline reduzido",s:"fila de atendimento · venda assistida",desc:"Fila de atendimento e venda assistida."},
+    {id:"f4",kind:"step",x:620,y:462,w:480,h:56,name:"Autoatendimento",tech:"especial",s:"sem operador · exige supervisão remota",desc:"Sem operador. Exige supervisão remota."}
+  ],
+  edges:[
+    {f:"pin",t:"conc",l:"serial/USB"},
+    {f:"edh",t:"conc",l:"requisição"},
+    {f:"conc",t:"adq",l:"TCP/IP",a:1,via:[[420,32],[995,32]],lp:[700,32]}
+  ],
+  notes:[
+    {h:"A maior fonte de chamado de campo",p:"Em PDV de produção, integração de periférico gera mais chamado que bug de domínio. Merece desenho próprio, não uma caixa chamada “periféricos”."},
+    {h:"Cada formato tem capacidade offline diferente",p:"Isso precisa estar declarado. Um thin client não vende sozinho por definição; o desenho atual assume uma forma única de PDV."}
+  ]
+}
+};
+
+const C4 = ["contexto","containers","store-edge","erp-connector"];
+const XTRA = ["modulos","dispositivo","dados","fechamento","hardware"];
+
+/* ───────── navegação ───────── */
+const $ = s => document.querySelector(s);
+const nav = $("#nav");
+function navBtn(id,label,num){
+  const b=document.createElement("button");b.className="nb";b.dataset.go=id;
+  if(num){const n=document.createElement("b");n.textContent=num;b.append(n)}
+  b.append(document.createTextNode(label));return b;
+}
+(function buildNav(){
+  const g0=document.createElement("div");g0.className="ngroup";
+  g0.append(navBtn("visao","Visão geral"));
+  const g1=document.createElement("div");g1.className="ngroup";
+  const l1=document.createElement("span");l1.className="gl";l1.textContent="Modelo C4";g1.append(l1);
+  C4.forEach(id=>g1.append(navBtn(id,VIEWS[id].nav,"N"+VIEWS[id].num)));
+  const g2=document.createElement("div");g2.className="ngroup";
+  const l2=document.createElement("span");l2.className="gl";l2.textContent="Visões complementares";g2.append(l2);
+  XTRA.forEach(id=>g2.append(navBtn(id,VIEWS[id].nav)));
+  nav.append(g0,g1,g2);
+})();
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-go]");
+  if(t){e.preventDefault();go(t.dataset.go)}
+});
+function go(id){ if(location.hash.slice(1)!==id) location.hash=id; else route(); window.scrollTo({top:0}); }
+window.addEventListener("hashchange",route);
+
+let cur=null, picked=null;
+function route(){
+  let id=location.hash.slice(1);
+  if(!(id in VIEWS) && id!=="visao") id="visao";
+  nav.querySelectorAll(".nb").forEach(b=>b.setAttribute("aria-current",b.dataset.go===id?"page":"false"));
+  if(id==="visao"){ $("#main").hidden=true; $("#overview").hidden=false; renderOverview(); cur=null; return; }
+  $("#overview").hidden=true; $("#main").hidden=false;
+  cur=id; picked=null; renderView(VIEWS[id]);
+}
+
+/* ───────── geometria das setas ───────── */
+function exitPt(n,cx,cy,px,py){
+  const dx=px-cx, dy=py-cy; let t=Infinity;
+  if(dx>0) t=Math.min(t,(n.x+n.w-cx)/dx); if(dx<0) t=Math.min(t,(n.x-cx)/dx);
+  if(dy>0) t=Math.min(t,(n.y+n.h-cy)/dy); if(dy<0) t=Math.min(t,(n.y-cy)/dy);
+  if(!isFinite(t)) t=0; t=Math.min(t,1);
+  return [cx+dx*t, cy+dy*t];
+}
+function edgePts(e,A,B){
+  let ca=[A.x+A.w/2,A.y+A.h/2], cb=[B.x+B.w/2,B.y+B.h/2];
+  if(e.off){ const dx=cb[0]-ca[0], dy=cb[1]-ca[1], L=Math.hypot(dx,dy)||1, nx=-dy/L*e.off, ny=dx/L*e.off;
+    ca=[ca[0]+nx,ca[1]+ny]; cb=[cb[0]+nx,cb[1]+ny]; }
+  const via=e.via||[]; const all=[ca,...via,cb];
+  const p0=exitPt(A,ca[0],ca[1],all[1][0],all[1][1]);
+  const pn=exitPt(B,cb[0],cb[1],all[all.length-2][0],all[all.length-2][1]);
+  return [p0,...via,pn];
+}
+function labelPos(e,pts){
+  if(e.lp) return e.lp;
+  let best=0,bl=-1;
+  for(let i=0;i<pts.length-1;i++){const l=Math.hypot(pts[i+1][0]-pts[i][0],pts[i+1][1]-pts[i][1]); if(l>bl){bl=l;best=i}}
+  const t=e.lt??.5, a=pts[best], b=pts[best+1];
+  return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t];
+}
+
+/* ───────── renderização ───────── */
+const SVGNS="http://www.w3.org/2000/svg";
+function renderView(v){
+  // cabeçalho
+  const cr=$("#crumbs"); cr.textContent="";
+  const lvl=document.createElement("span");
+  lvl.textContent = v.group==="c4" ? "Nível "+v.num+" ·" : "Complementar ·";
+  cr.append(lvl);
+  v.crumbs.forEach((c,i)=>{
+    if(i) cr.append(document.createTextNode("›"));
+    if(i===v.crumbs.length-1){const s=document.createElement("span");s.className="cur";s.textContent=VIEWS[c].nav;cr.append(s)}
+    else{const b=document.createElement("button");b.dataset.go=c;b.textContent=VIEWS[c].nav;cr.append(b)}
+  });
+  $("#vtitle").textContent=v.title; $("#vlead").textContent=v.lead;
+
+  // palco
+  const st=$("#stage"); st.textContent=""; st.className="stage";
+  st.style.width=v.W+"px"; st.style.height=v.H+"px";
+  const byId={}; v.nodes.forEach(n=>byId[n.id]=n);
+
+  (v.groups||[]).forEach(g=>{
+    const d=document.createElement("div");d.className="grp";
+    Object.assign(d.style,{left:g.x+"px",top:g.y+"px",width:g.w+"px",height:g.h+"px"});
+    const l=document.createElement("div");l.className="gl";l.textContent=g.l;
+    const i=document.createElement("i");i.textContent="["+g.s+"]";l.append(i);d.append(l);st.append(d);
+  });
+  (v.caps||[]).forEach(c=>{const d=document.createElement("div");d.className="cap";d.textContent=c.t;d.style.left=c.x+"px";d.style.top=c.y+"px";st.append(d)});
+
+  const svg=document.createElementNS(SVGNS,"svg");
+  svg.setAttribute("width",v.W);svg.setAttribute("height",v.H);svg.setAttribute("viewBox",`0 0 ${v.W} ${v.H}`);
+  svg.innerHTML=`<defs>
+    <marker id="ms" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="ma" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+    <marker id="mh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--ink)"/></marker>
+  </defs>`;
+  st.append(svg);
+
+  // nós de moldura primeiro (ficam atrás)
+  const ordered=[...v.nodes].sort((a,b)=>(b.kind==="frame")-(a.kind==="frame"));
+  ordered.forEach(n=>{
+    const b=document.createElement("button");
+    b.className="node k-"+n.kind+(n.key?" key":""); b.dataset.id=n.id;
+    Object.assign(b.style,{left:n.x+"px",top:n.y+"px",width:n.w+"px",height:n.h+"px"});
+    if(n.kind==="person"){const h=document.createElement("span");h.className="head";b.append(h)}
+    const tg=tagOf(n);
+    if(tg && n.kind!=="port" && n.kind!=="frame"){const t=document.createElement("span");t.className="tg";t.textContent=tg;b.append(t)}
+    const nm=document.createElement("span");nm.className="nm";nm.textContent=n.name;b.append(nm);
+    if(n.s){const s=document.createElement("span");s.className="ds";s.textContent=n.s;b.append(s)}
+    b.setAttribute("aria-label",n.name+(tg?" "+tg:""));
+    b.addEventListener("click",ev=>{ev.stopPropagation();pick(n.id)});
+    st.append(b);
+  });
+
+  v.edges.forEach((e,i)=>{
+    const A=byId[e.f], B=byId[e.t]; const pts=edgePts(e,A,B);
+    const p=document.createElementNS(SVGNS,"path");
+    p.setAttribute("d","M"+pts.map(q=>q[0].toFixed(1)+" "+q[1].toFixed(1)).join(" L"));
+    p.setAttribute("class","e"+(e.a?" a":"")+(e.fa?" f":""));
+    p.dataset.f=e.f;p.dataset.t=e.t;p.dataset.a=e.a?1:0;
+    p.setAttribute("marker-end",e.a?"url(#ma)":"url(#ms)");
+    svg.append(p);
+    if(!e.nl && e.l){
+      const [x,y]=labelPos(e,pts);
+      const d=document.createElement("div");d.className="el"+(e.a?" a":"");d.textContent=e.l;
+      d.dataset.f=e.f;d.dataset.t=e.t;d.style.left=x+"px";d.style.top=y+"px";st.append(d);
+    }
+  });
+
+  // notas
+  const no=$("#notes"); no.textContent="";
+  (v.notes||[]).forEach(n=>{const d=document.createElement("div");d.className="note";
+    const h=document.createElement("h4");h.textContent=n.h;const p=document.createElement("p");p.textContent=n.p;d.append(h,p);no.append(d)});
+
+  fit(); showDefault();
+}
+
+function fit(){
+  if(!cur) return; const v=VIEWS[cur]; const board=$("#board");
+  const avail=board.clientWidth-28; const s=Math.min(1,Math.max(.62,avail/v.W));
+  $("#stage").style.transform=`scale(${s})`;
+  const z=$("#sizer"); z.style.width=(v.W*s)+"px"; z.style.height=(v.H*s)+"px";
+}
+let rt; window.addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(fit,60)});
+$("#board").addEventListener("click",e=>{ if(!e.target.closest(".node")) unpick(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") unpick(); });
+
+/* ───────── seleção ───────── */
+function pick(id){
+  const v=VIEWS[cur]; const st=$("#stage");
+  if(picked===id){unpick();return}
+  picked=id; st.classList.add("sel");
+  const on=new Set([id]);
+  st.querySelectorAll("path.e").forEach(p=>{
+    const hit=p.dataset.f===id||p.dataset.t===id; p.classList.toggle("hi",hit);
+    if(hit){on.add(p.dataset.f);on.add(p.dataset.t)}
+    p.setAttribute("marker-end", hit && p.dataset.a!=="1" ? "url(#mh)" : (p.dataset.a==="1"?"url(#ma)":"url(#ms)"));
+  });
+  st.querySelectorAll(".el").forEach(l=>l.classList.toggle("hi",l.dataset.f===id||l.dataset.t===id));
+  st.querySelectorAll(".node").forEach(b=>{b.classList.toggle("on",on.has(b.dataset.id));b.classList.toggle("picked",b.dataset.id===id)});
+  // portas dentro da moldura continuam visíveis quando a moldura é escolhida
+  if(id==="portas") st.querySelectorAll(".k-port").forEach(b=>b.classList.add("on"));
+  showNode(v,id);
+  if(window.innerWidth<=1100) $("#panel").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function unpick(){
+  if(!cur) return; picked=null; const st=$("#stage"); st.classList.remove("sel");
+  st.querySelectorAll(".node").forEach(b=>b.classList.remove("on","picked"));
+  st.querySelectorAll("path.e").forEach(p=>{p.classList.remove("hi");p.setAttribute("marker-end",p.dataset.a==="1"?"url(#ma)":"url(#ms)")});
+  st.querySelectorAll(".el").forEach(l=>l.classList.remove("hi"));
+  showDefault();
+}
+
+/* ───────── painel ───────── */
+function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function showDefault(){
+  const v=VIEWS[cur], P=$("#panel"); P.textContent="";
+  P.append(el("div","eyebrow",v.group==="c4"?"Como ler o nível "+v.num:"Como ler esta visão"));
+  P.append(el("p",null,v.how));
+  const lg=el("div","legend");
+  const row=(sw,txt)=>{lg.append(sw,el("span",null,txt))};
+  const line=(dash,color)=>{const s=document.createElementNS(SVGNS,"svg");s.setAttribute("width","44");s.setAttribute("height","12");
+    s.innerHTML=`<line x1="2" y1="6" x2="36" y2="6" style="stroke:var(${color});stroke-width:1.6" ${dash?'stroke-dasharray="6 5"':''}/><path d="M35 2L42 6L35 10z" style="fill:var(${color})"/>`;return s};
+  row(line(false,"--muted"),"Chamada síncrona");
+  row(line(true,"--accent"),"Assíncrono ou integração");
+  const s1=el("div","sw");row(s1,"Container ou componente");
+  const s2=el("div","sw key");row(s2,"Peça-chave da decisão");
+  const s3=el("div","sw ext");row(s3,"Sistema externo");
+  if(v.groups){const s4=el("div","sw grp");row(s4,"Onde roda (fronteira)")}
+  P.append(lg);
+  P.append(el("div","hint","Clique em um elemento para ver responsabilidade e conexões. Esc ou clique no fundo para limpar."));
+}
+function showNode(v,id){
+  const n=v.nodes.find(x=>x.id===id), P=$("#panel"); P.textContent="";
+  P.append(el("div","eyebrow",KIND[n.kind]||""));
+  P.append(el("h3",null,n.name));
+  if(n.tech) P.append(el("div","tech","["+n.tech+"]"));
+  if(n.desc) P.append(el("p",null,n.desc));
+  if(n.more) P.append(el("p","more",n.more));
+  if(v.matrix && ["sap","prot","sank","portas"].includes(id)) P.append(capsTable());
+  if(n.drill){
+    const d=VIEWS[n.drill];
+    const b=el("button","drill",(n.drill==="containers"?"Abrir nível 2: ":"Abrir nível 3: ")+d.nav+" →");
+    b.dataset.go=n.drill; P.append(b);
+  }
+  const byId={}; v.nodes.forEach(x=>byId[x.id]=x);
+  const out=v.edges.filter(e=>e.f===id), inc=v.edges.filter(e=>e.t===id);
+  const rel=el("div","rel");
+  const add=(title,list,dir)=>{
+    if(!list.length) return; rel.append(el("h5",null,title));
+    list.forEach(e=>{const o=byId[dir==="out"?e.t:e.f];
+      const b=document.createElement("button"); b.append(el("span","ar",dir==="out"?"→":"←"));
+      const t=el("span",null,o.name); t.append(el("em",null,(e.l||"").replace(/\n/g," ")+(e.a?" · assíncrono":""))); b.append(t);
+      b.addEventListener("click",()=>pick(o.id)); rel.append(b)});
+  };
+  add("Envia para",out,"out"); add("Recebe de",inc,"in");
+  if(rel.childElementCount) P.append(rel);
+  const c=el("button","clear","Limpar seleção"); c.addEventListener("click",unpick); P.append(c);
+}
+function capsTable(){
+  const t=el("table","caps");
+  t.innerHTML=`<thead><tr><th></th><th>Catálogo</th><th>Preço</th><th>Estoque</th></tr></thead>`;
+  const tb=document.createElement("tbody");
+  [["SAP","Delta","Delta","Delta"],["Protheus","Delta","no catálogo","Full"],["Sankhya","Full","Push","—"]].forEach(r=>{
+    const tr=document.createElement("tr"); r.forEach((c,i)=>{const td=el(i?"td":"th",null,c);tr.append(td)}); tb.append(tr)});
+  t.append(tb); return t;
+}
+
+/* ───────── visão geral ───────── */
+function renderOverview(){
+  const O=$("#overview"); if(O.dataset.done) return; O.dataset.done=1;
+  O.innerHTML=`<div class="ov">
+    <div class="lead">
+      <h2>PDV multi-loja, multi-ERP, que vende offline</h2>
+      <p>Ponto de venda com operação offline, emissão fiscal própria e integração com o ERP do cliente. O ERP é dono do catálogo, do preço e do estoque. O PDV consome, vende e devolve o resultado.</p>
+    </div>
+    <section>
+      <h3>Modelo C4 · do mais amplo ao mais detalhado</h3>
+      <div class="levels">
+        <button class="lv" data-go="contexto"><span class="n">Nível 1</span><b>Contexto</b><span>A fronteira do sistema, quem usa e com quem ele conversa.</span></button>
+        <button class="lv" data-go="containers"><span class="n">Nível 2</span><b>Containers</b><span>O que roda na loja e na cloud, com tecnologia e protocolos.</span></button>
+        <button class="lv" data-go="store-edge"><span class="n">Nível 3</span><b>Store Edge</b><span>O que mantém a loja vendendo com o link caído.</span></button>
+        <button class="lv" data-go="erp-connector"><span class="n">Nível 3</span><b>ERP Connector</b><span>Anticorrupção multi-ERP organizada por capacidade.</span></button>
+        <div class="lv off"><span class="n">Nível 4</span><b>Código</b><span>Fica no repositório. Muda rápido demais para virar diagrama.</span></div>
+      </div>
+    </section>
+    <section>
+      <h3>Premissas e restrições</h3>
+      <div class="prem">
+        <div class="k">Premissa 1</div><div>A loja precisa continuar vendendo com o link caído. Isso define o Store Edge e a emissão fiscal local.</div>
+        <div class="k">Premissa 2</div><div>Sem Event Sourcing. Estado atual no PostgreSQL; eventos são de integração, via Outbox.</div>
+        <div class="k">Premissa 3</div><div>O ERP do cliente é dono de catálogo, preço e estoque. O PDV replica e reporta, nunca cadastra.</div>
+        <div class="k">Premissa 4</div><div>Produto de mercado: precisa falar com vários ERPs. Exige camada de anticorrupção e modelo canônico.</div>
+        <div class="k r">Restrição 1</div><div>SEFAZ e adquirente são terceiros lentos e instáveis. Nunca no caminho síncrono da cloud.</div>
+        <div class="k r">Restrição 2</div><div>O ERP também cai. A venda nunca depende dele em tempo real.</div>
+      </div>
+    </section>
+    <section>
+      <h3>Visões complementares · temas que cortam vários containers</h3>
+      <div class="comp">
+        <button data-go="modulos"><b>Dependência entre módulos</b><span>Camadas do RetailFlow.Api e quem referencia quem.</span></button>
+        <button data-go="dispositivo"><b>Ciclo de vida do dispositivo</b><span>Enrollment, contrato de API e atualização em anéis.</span></button>
+        <button data-go="dados"><b>Dados pessoais e retenção</b><span>LGPD × obrigação fiscal, e por que outbox não expira.</span></button>
+        <button data-go="fechamento"><b>Auditoria e fechamento do dia</b><span>A barreira entre o PDV e o livro contábil.</span></button>
+        <button data-go="hardware"><b>Hardware e pagamento</b><span>TEF, periféricos e formatos de terminal.</span></button>
+      </div>
+    </section>
+  </div>`;
+}
+
+route();
+</script>
+
+</body></html>

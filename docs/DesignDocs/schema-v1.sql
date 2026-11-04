@@ -544,11 +544,17 @@ comment on column sales.saga_state.past_no_return is
 -- 9. FISCAL  (ADR-0006)
 -- =============================================================================
 
--- Faixas arrendadas ao Edge. Sem elas não existe emissão offline (ADR-0005).
+-- Faixas arrendadas a um DISPOSITIVO, não a uma loja. Sem elas não existe emissão
+-- offline (ADR-0005). A granularidade é por device_id (ADR-0026) de propósito: hoje o
+-- único dispositivo por loja é o Store Edge, mas isso mantém disponível a tolerância a
+-- falha por terminal sem migrar o modelo de numeração fiscal depois — que é a migração
+-- mais dolorosa que existe, porque a numeração é sequencial, auditável e amarrada a
+-- registros de inutilização.
 create table fiscal.number_ranges (
     tenant_id      uuid        not null,
     id             uuid        not null default gen_random_uuid(),
     store_id       uuid        not null,
+    device_id      uuid        not null,   -- quem consome a faixa (ADR-0026)
     model          smallint    not null check (model in (55, 65)),   -- 55 NF-e, 65 NFC-e
     series         int         not null,
     range_start    bigint      not null,
@@ -561,8 +567,11 @@ create table fiscal.number_ranges (
     constraint number_ranges_next_ck   check (next_number between range_start and range_end + 1)
 );
 
--- Duas faixas da mesma loja/modelo/série não podem se sobrepor.
-create index number_ranges_lookup_ix
+-- Duas faixas do mesmo dispositivo/modelo/série não podem se sobrepor. A consulta por
+-- loja continua necessária para apuração e inutilização, daí os dois índices.
+create index number_ranges_device_ix
+    on fiscal.number_ranges (tenant_id, device_id, model, series, range_start);
+create index number_ranges_store_ix
     on fiscal.number_ranges (tenant_id, store_id, model, series, range_start);
 
 create table fiscal.documents (

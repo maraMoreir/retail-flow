@@ -4,7 +4,7 @@ using Polly.CircuitBreaker;
 namespace RetailFlow.ChaosTests;
 
 /// <summary>
-/// Demonstrates the circuit-breaker pattern RetailFlow.Infrastructure applies to
+/// Demonstrates the circuit-breaker pattern RetailFlow.Platform applies to
 /// outbound calls (e.g. the Fiscal authorization endpoint in later phases) using
 /// the modern Polly v8 ResiliencePipeline API - not the legacy Policy.Handle&lt;T&gt;()
 /// syntax, which no longer applies to Polly 8+.
