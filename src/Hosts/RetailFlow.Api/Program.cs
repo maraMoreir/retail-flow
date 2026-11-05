@@ -35,7 +35,6 @@ try
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.SaleLineItem).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
-        typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
     builder.Services.AddOpenApi();

@@ -25,13 +25,12 @@ try
     // Wolverine registers its own IHostedService to listen on the configured
     // RabbitMQ queues, which is what actually keeps this process alive and busy -
     // there is deliberately no hand-rolled BackgroundService here. Consumers for
-    // Inventory/Fiscal/Notification/Reporting land in RetailFlow.Contracts as
+    // Inventory/Notification/Reporting/Audit land in RetailFlow.Contracts as
     // those bounded contexts are implemented; Wolverine picks them up automatically
     // via the assembly scan configured in RetailFlow.Platform.
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.SaleLineItem).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
-        typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
     var host = builder.Build();

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The Fiscal container (C4 level 2): ASP.NET Core + Worker. Its own deployable because
+    its rhythm and failure modes are not the Api's - SEFAZ outages, number-range leasing
+    to the stores, nightly reconciliation and five years of XML retention.
+  -->
+  <PropertyGroup>
+    <AssemblyName>RetailFlow.Fiscal.Host</AssemblyName>
+    <RootNamespace>RetailFlow.Fiscal.Host</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WolverineFx" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Seq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+    <ProjectReference Include="..\..\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
+    <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+  </ItemGroup>
+
+</Project>
