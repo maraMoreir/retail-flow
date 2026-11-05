@@ -3,10 +3,17 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Cashier;
 using RetailFlow.Api.Devices;
 using RetailFlow.Api.ErrorHandling;
 using RetailFlow.Api.HealthChecks;
 using RetailFlow.Api.Middleware;
+using RetailFlow.Api.Sales;
+using RetailFlow.Api.Persistence;
+using RetailFlow.Api.Tenancy;
+using RetailFlow.Payments.Persistence;
+using RetailFlow.Sales.Persistence;
+using RetailFlow.StockLedger.Persistence;
 using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
 using RetailFlow.DeviceManagement.Contracts;
@@ -41,7 +48,14 @@ try
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
     // The Api hosts sales, returns, cash, payments, the catalog replica and devices (C4).
-    builder.Services.AddCashierPersistence(builder.Configuration.GetConnectionString("Postgres")!);
+    // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
+    var postgres = builder.Configuration.GetConnectionString("Postgres")!;
+    builder.Services
+        .AddCashierPersistence(postgres)
+        .AddSalesPersistence(postgres)
+        .AddPaymentsPersistence(postgres)
+        .AddStockLedgerPersistence(postgres);
+    builder.Services.AddSingleton<RequestContext>();
 
     builder.Services.AddSingleton(new ContractWindow(
         builder.Configuration.GetValue("EdgeContract:Minimum", 1),
@@ -84,6 +98,13 @@ try
 
     var app = builder.Build();
 
+    // Dev and tests only. In a real environment migrations are a deploy step, run once,
+    // never raced by every replica on startup.
+    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    {
+        await app.MigrateModuleSchemasAsync();
+    }
+
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
@@ -99,6 +120,8 @@ try
     app.UseAuthorization();
 
     app.MapDeviceEndpoints(builder.Configuration);
+    app.MapCashSessionEndpoints();
+    app.MapSaleEndpoints();
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
     app.MapHealthChecks("/health/live", new HealthCheckOptions

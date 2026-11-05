@@ -238,6 +238,45 @@ public sealed class Sale : AggregateRoot<SaleId>
         return Result.Success();
     }
 
+    /// <summary>
+    /// Rebuilds a stored sale. Persistence keeps its own row model (the aggregate's value
+    /// objects do not map cleanly to columns), and this is the only way back in: no rule
+    /// is re-run - what is stored was valid when it was stored - and no event is raised.
+    /// </summary>
+    public static Sale Restore(SaleSnapshot state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var sale = new Sale(state.Id)
+        {
+            Tenant = state.Tenant,
+            Store = state.Store,
+            Register = state.Register,
+            BusinessDate = state.BusinessDate,
+            Sequence = state.Sequence,
+            Session = state.Session,
+            OperatorId = state.OperatorId,
+            Currency = state.Currency,
+            Status = state.Status,
+            StartedAt = state.StartedAt,
+            CompletedAt = state.CompletedAt,
+            CancelledAt = state.CancelledAt,
+            CancellationReason = state.CancellationReason,
+            SaleDiscount = new Money(state.SaleDiscount, state.Currency),
+        };
+
+        foreach (var l in state.Lines.OrderBy(l => l.Number))
+        {
+            var line = new SaleLine(l.Number, new ProductCode(l.Product), Quantity.Of(l.Quantity),
+                UnitPrice.Of(l.UnitPrice, state.Currency), new Money(l.LineDiscount, state.Currency));
+            line.Allocate(new Money(l.AllocatedDiscount, state.Currency));
+            if (l.Cancelled) line.Cancel(l.CancellationReason ?? string.Empty);
+            sale._lines.Add(line);
+        }
+
+        sale._payments.AddRange(state.Payments);
+        return sale;
+    }
+
     private Result EnsureOpen() =>
         Status == SaleStatus.Open ? Result.Success() : Result.Failure(SalesErrors.NotOpen(Status));
 
