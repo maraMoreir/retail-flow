@@ -6,7 +6,8 @@
     holds everything the cloud has not confirmed yet. One folder per C4 component.
   -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" />
     <PackageReference Include="Serilog.AspNetCore" />
   </ItemGroup>
 

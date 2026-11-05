@@ -16,6 +16,8 @@ public class IssuanceTests
     private static FiscalDocument Doc(EmissionMode mode, long number) =>
         new(Key(mode, number), Guid.CreateVersion7(), At, $"<NFe xmlns=\"{NfceXmlBuilder.Ns}\"><infNFe Id=\"NFe{Key(mode, number)}\"/></NFe>");
 
+    private static Task<FiscalDocument> SignDoc(EmissionMode mode, long number) => Task.FromResult(Doc(mode, number));
+
     private static SefazAnswer Ok(string protocol = "135260000000001") => new(true, SefazStatus.Authorized, "Autorizado o uso da NF-e", protocol);
 
     private static SefazAnswer Down => new(true, SefazStatus.ServiceStoppedMomentarily, "Servico paralisado momentaneamente");
@@ -51,7 +53,7 @@ public class IssuanceTests
     {
         var next = firstNumber;
         var reports = new List<bool>();
-        return (new IssuanceService(sefaz, () => next++, () => contingency, reports.Add), reports);
+        return (new IssuanceService(sefaz, () => Task.FromResult(next++), () => contingency, reports.Add), reports);
     }
 
     [Fact]
@@ -59,7 +61,7 @@ public class IssuanceTests
     {
         var (service, reports) = Service(new ScriptedSefaz(Ok("P1")));
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.Equal((FiscalDocumentStatus.Authorized, "P1"), (outcome.Printed.Status, outcome.Printed.Protocol));
         Assert.Null(outcome.Superseded);
@@ -71,7 +73,7 @@ public class IssuanceTests
     {
         var (service, reports) = Service(new ScriptedSefaz(Timeout));
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.Equal((EmissionMode.OfflineContingency, 101L), (outcome.Printed.Key.Mode, outcome.Printed.Key.Number));
         Assert.Equal(FiscalDocumentStatus.PendingTransmission, outcome.Printed.Status);
@@ -85,7 +87,7 @@ public class IssuanceTests
     {
         // The timeout hid an authorization: two authorized documents for one sale.
         var (service, _) = Service(new ScriptedSefaz(Timeout, Ok("P-HIDDEN")));
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         await service.ReconcileAsync([outcome.Superseded!]);
 
@@ -97,7 +99,7 @@ public class IssuanceTests
     public async Task ASupersededOriginal_ThatNeverArrived_HasItsNumberInutilized()
     {
         var (service, _) = Service(new ScriptedSefaz(Timeout, NotFound));
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         await service.ReconcileAsync([outcome.Superseded!]);
 
@@ -109,7 +111,7 @@ public class IssuanceTests
     {
         var (service, _) = Service(new ScriptedSefaz(Down));
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.True(outcome.Printed.IsContingency);
     }
@@ -119,7 +121,7 @@ public class IssuanceTests
     {
         var (service, _) = Service(new ScriptedSefaz(new SefazAnswer(true, 778, "Rejeicao: NCM inexistente")));
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.Equal(FiscalDocumentStatus.Rejected, outcome.Printed.Status);
         Assert.Null(outcome.Superseded);
@@ -131,7 +133,7 @@ public class IssuanceTests
         var sefaz = new ScriptedSefaz(new SefazAnswer(true, SefazStatus.Duplicate, "Duplicidade de NF-e"), Ok("P-EXISTING"));
         var (service, _) = Service(sefaz);
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.Equal(["authorize", "consult"], sefaz.Calls);
         Assert.Equal("P-EXISTING", outcome.Printed.Protocol);
@@ -143,7 +145,7 @@ public class IssuanceTests
         var sefaz = new ScriptedSefaz();
         var (service, _) = Service(sefaz, contingency: true);
 
-        var outcome = await service.IssueAsync(Doc);
+        var outcome = await service.IssueAsync(SignDoc);
 
         Assert.True(outcome.Printed.IsContingency);
         Assert.Empty(sefaz.Calls);

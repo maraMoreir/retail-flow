@@ -12,6 +12,38 @@ namespace RetailFlow.StoreEdge.Fiscal;
 /// handed out again, even if the process dies right after - a gap is fixable with an
 /// inutilização, a duplicate is not fixable at all.
 /// </summary>
+internal sealed class FiscalSchema : IEdgeSchema
+{
+    public string Prefix => "fiscal_";
+
+    public string Ddl => """
+        CREATE TABLE IF NOT EXISTS fiscal_number_ranges (
+            device_id   TEXT NOT NULL,
+            model       INTEGER NOT NULL,
+            series      INTEGER NOT NULL,
+            range_start INTEGER NOT NULL,
+            range_end   INTEGER NOT NULL,
+            next        INTEGER NOT NULL,
+            PRIMARY KEY (device_id, model, series, range_start),
+            CHECK (range_start <= range_end),
+            CHECK (next BETWEEN range_start AND range_end + 1)
+        );
+        CREATE TABLE IF NOT EXISTS fiscal_documents (
+            access_key  TEXT PRIMARY KEY,
+            sale_id     TEXT NOT NULL,
+            issued_at   TEXT NOT NULL,
+            status      TEXT NOT NULL,
+            follow_up   TEXT NOT NULL,
+            protocol    TEXT,
+            superseded_by TEXT,
+            last_status INTEGER,
+            last_reason TEXT,
+            signed_xml  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS fiscal_documents_open_ix ON fiscal_documents (status, issued_at);
+        """;
+}
+
 internal sealed class NumberRangeStore(LocalDatabase database, DeviceId device)
 {
     public async Task SaveLeaseAsync(NumberRange range, CancellationToken cancellationToken = default)
@@ -20,7 +52,7 @@ internal sealed class NumberRangeStore(LocalDatabase database, DeviceId device)
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO number_ranges (device_id, model, series, range_start, range_end, next)
+            INSERT INTO fiscal_number_ranges (device_id, model, series, range_start, range_end, next)
             VALUES ($device, $model, $series, $start, $end, $next)
             """;
         command.Parameters.AddWithValue("$device", range.Device.Value.ToString());
@@ -38,9 +70,9 @@ internal sealed class NumberRangeStore(LocalDatabase database, DeviceId device)
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            UPDATE number_ranges SET next = next + 1
+            UPDATE fiscal_number_ranges SET next = next + 1
             WHERE rowid = (
-                SELECT rowid FROM number_ranges
+                SELECT rowid FROM fiscal_number_ranges
                 WHERE device_id = $device AND model = $model AND series = $series AND next <= range_end
                 ORDER BY range_start LIMIT 1)
             RETURNING next - 1
@@ -57,7 +89,7 @@ internal sealed class NumberRangeStore(LocalDatabase database, DeviceId device)
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT COALESCE(SUM(range_end - next + 1), 0) FROM number_ranges
+            SELECT COALESCE(SUM(range_end - next + 1), 0) FROM fiscal_number_ranges
             WHERE device_id = $device AND model = $model AND series = $series AND next <= range_end
             """;
         command.Parameters.AddWithValue("$device", device.Value.ToString());

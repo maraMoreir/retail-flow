@@ -285,6 +285,14 @@ public sealed class Sale : AggregateRoot<SaleId>
         return sale;
     }
 
+    /// <summary>The full state, for stores that keep the aggregate as a document (the Store Edge).</summary>
+    public SaleSnapshot ToSnapshot() => new(
+        Id, Tenant, Store, Register, BusinessDate, Sequence, Session, OperatorId, Currency, Status, StartedAt, CompletedAt, CancelledAt,
+        CancellationReason, SaleDiscount.Amount,
+        [.. _lines.Select(l => new SaleLineSnapshot(l.Number, l.Product.Value, l.Quantity.Value, l.UnitPrice.Value, l.LineDiscount.Amount,
+            l.AllocatedDiscount.Amount, l.Cancelled, l.CancellationReason, l.Pricing))],
+        [.. _payments]);
+
     private Result EnsureOpen() =>
         Status == SaleStatus.Open ? Result.Success() : Result.Failure(SalesErrors.NotOpen(Status));
 

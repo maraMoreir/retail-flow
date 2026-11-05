@@ -1,0 +1,306 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using RetailFlow.Coordination.Idempotency;
+using RetailFlow.Coordination.Partitioning;
+using RetailFlow.Fiscal.Issuance;
+using RetailFlow.Fiscal.Nfce;
+using RetailFlow.Fiscal.Sefaz;
+using RetailFlow.Fiscal.Taxation;
+using RetailFlow.SharedKernel.Identity;
+using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreEdge;
+using RetailFlow.StoreEdge.Cashier;
+using RetailFlow.StoreEdge.Catalog;
+using RetailFlow.StoreEdge.Fiscal;
+using RetailFlow.StoreEdge.LocalApi;
+using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Sales;
+using RetailFlow.StoreEdge.Sync;
+using RetailFlow.StoreEdge.Tef;
+
+namespace RetailFlow.UnitTests.StoreEdge;
+
+/// <summary>
+/// Fase 4's "done when": with the network really down, the store sells, issues in
+/// contingency and reconciles when it comes back. Everything here is the real Edge - the
+/// encrypted SQLite, the replica, the checkout, the NFC-e signed with an A1, the outbox,
+/// the workers - except the far ends of the wire, SEFAZ and the cloud, which can be
+/// switched off.
+/// </summary>
+public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    private static readonly Guid StoreGuid = Guid.CreateVersion7();
+    private static readonly Guid DeviceGuid = Guid.CreateVersion7();
+
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"rf-edge-acc-{Guid.NewGuid():N}.db");
+    private readonly SwitchableSefaz _sefaz = new();
+    private readonly SwitchableCloud _cloud = new();
+    private readonly FiscalSettings _fiscal = new() { Csc = "CSC-HOMOLOGACAO" };
+    private readonly IOptions<EdgeOptions> _options = Options.Create(new EdgeOptions { StoreId = StoreGuid, DeviceId = DeviceGuid, TefFloorLimit = 50m });
+
+    private RetailFlow.StoreEdge.Storage.LocalDatabase _db = null!;
+    private LocalOutbox _outbox = null!;
+    private EdgeCatalog _catalog = null!;
+    private EdgeFiscalDocuments _documents = null!;
+    private ContingencyController _contingency = null!;
+    private CashDesk _desk = null!;
+    private Checkout _checkout = null!;
+    private CloudSyncWorker _sync = null!;
+    private FiscalTransmissionWorker _fiscalWorker = null!;
+    private TefAdapter _tef = null!;
+
+    public async Task InitializeAsync()
+    {
+        _db = EdgeTestDatabase.Create(_file);
+        await _db.EnsureCreatedAsync();
+
+        var numbers = new NumberRangeStore(_db, DeviceId.From(DeviceGuid));
+        await numbers.SaveLeaseAsync(NumberRange.Lease(DeviceId.From(DeviceGuid), 65, _fiscal.Series, 1, 1000));
+
+        _outbox = new LocalOutbox(_db);
+        _catalog = new EdgeCatalog(_db);
+        await _catalog.ApplyAsync(new CatalogDelta("w1",
+            [
+                new ReplicatedProduct("7891000100103", "CAFE 500G", "7891000100103", "UN", new TaxClassification("09012100", null, 0, "5102", IcmsTreatment.Taxed, 18m)),
+                new ReplicatedProduct("7891000200200", "LEITE 1L", null, "UN", new TaxClassification("04012010", null, 0, "5102", IcmsTreatment.Taxed, 7m, PisCofins: PisCofinsTreatment.ZeroRate)),
+            ],
+            [
+                new PriceRuleDocument("list-cafe", "list", null, DateTimeOffset.UtcNow.AddYears(-1), null, "7891000100103", 12.90m),
+                new PriceRuleDocument("list-leite", "list", null, DateTimeOffset.UtcNow.AddYears(-1), null, "7891000200200", 5.49m),
+                new PriceRuleDocument("leve3pague2", "buy_x_pay_y", null, DateTimeOffset.UtcNow.AddYears(-1), null, "7891000200200", Buy: 3, Pay: 2, Priority: 1),
+            ],
+            []));
+
+        var sessions = new EdgeCashSessions(_db);
+        var sales = new EdgeSales(_db);
+        _documents = new EdgeFiscalDocuments(_db);
+        _contingency = new ContingencyController();
+        var certificate = new TestCertificate();
+        var emitter = new NfceEmitter(_fiscal, numbers, certificate, _sefaz, _contingency, _documents, TimeProvider.System);
+
+        _desk = new CashDesk(sessions, _outbox, _db, _options, TimeProvider.System);
+        _checkout = new Checkout(sales, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
+        _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
+        _fiscalWorker = new FiscalTransmissionWorker(_sefaz, _contingency, _documents, certificate, _fiscal, _options, TimeProvider.System,
+            NullLogger<FiscalTransmissionWorker>.Instance);
+        _tef = new TefAdapter(new UnconfiguredConcentrator(), _db, TimeProvider.System, new TefOptions(50m));
+    }
+
+    public void Dispose()
+    {
+        _sync?.Dispose();
+        _fiscalWorker?.Dispose();
+    }
+
+    public Task DisposeAsync()
+    {
+        EdgeTestDatabase.Delete(_file);
+        return Task.CompletedTask;
+    }
+
+    private async Task<string> OpenRegisterAsync(string register = "003")
+    {
+        var opened = await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), register, Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 100m));
+        Assert.Equal(201, opened.Status);
+        return register;
+    }
+
+    private static CheckoutRequest Cart(Guid saleId, string register) => new(saleId, register,
+        [new CartLineRequest("7891000100103", 1), new CartLineRequest("7891000200200", 3)],
+        [new TenderRequest("cash", 50m)]);
+
+    private static CheckoutResponse Read(LocalOutcome outcome) =>
+        JsonSerializer.Deserialize<CheckoutResponse>(outcome.Json!, Web)!;
+
+    [Fact]
+    public async Task WithTheNetworkDown_TheStoreSells_IssuesInContingency_AndReconcilesWhenItComesBack()
+    {
+        _sefaz.Down = true;
+        _cloud.Down = true;
+        var register = await OpenRegisterAsync();
+
+        // 1. Selling with nothing reachable.
+        var saleId = Guid.CreateVersion7();
+        var sold = await _checkout.RunAsync(Cart(saleId, register));
+
+        Assert.Equal(201, sold.Status);
+        var receipt = Read(sold);
+        Assert.Equal("contingency", receipt.Emission);
+        Assert.Equal(EmissionMode.OfflineContingency, AccessKey.Parse(receipt.AccessKey).Mode);
+        Assert.Equal(23.88m, receipt.Total);  // 12.90 + 3 x 5.49 with one free
+        Assert.Equal(26.12m, receipt.Change);
+        Assert.Contains("?p=" + receipt.AccessKey + "|2|2|", receipt.QrCode, StringComparison.Ordinal);
+
+        // The cloud is down too: the outbox keeps the session and the sale.
+        await _sync.RunOnceAsync();
+        Assert.Equal(2, (await _outbox.PendingAsync(10)).Count);
+
+        // 2. SEFAZ comes back: the contingency copy is transmitted, the original that timed
+        // out is found not to exist and its number is inutilized - no gap, no duplicate.
+        _sefaz.Down = false;
+        await _fiscalWorker.RunOnceAsync();
+
+        var documents = await _documents.OfSaleAsync(saleId);
+        Assert.Contains(documents, d => d.IsContingency && d.Status == FiscalDocumentStatus.Authorized);
+        Assert.Contains(documents, d => !d.IsContingency && d.Status == FiscalDocumentStatus.Inutilized);
+        Assert.Empty(await _documents.UnsettledAsync());
+
+        // 3. The cloud comes back: everything the store did reaches it, in order.
+        _cloud.Down = false;
+        await _sync.RunOnceAsync();
+
+        Assert.Empty(await _outbox.PendingAsync(10));
+        Assert.Equal([LocalApiEndpoints.SessionOpenedType, LocalApiEndpoints.SaleCompletedType], _cloud.Received.Select(m => m.Type));
+    }
+
+    [Fact]
+    public async Task TheTillRetryingTheSameSale_GetsTheSameReceipt_AndNoSecondNumber()
+    {
+        _sefaz.Down = false;
+        var register = await OpenRegisterAsync("004");
+        var saleId = Guid.CreateVersion7();
+
+        var first = await _checkout.RunAsync(Cart(saleId, register));
+        var again = await _checkout.RunAsync(Cart(saleId, register));
+
+        Assert.Equal((201, 200), (first.Status, again.Status));
+        Assert.Equal(first.Json, again.Json);
+        Assert.Equal("normal", Read(first).Emission);
+        Assert.Single(await _documents.OfSaleAsync(saleId));
+        Assert.Equal(1, _sefaz.Authorizations);
+    }
+
+    [Fact]
+    public async Task AProductWithoutAPriceInTheReplica_IsNotSold()
+    {
+        var register = await OpenRegisterAsync("005");
+
+        var outcome = await _checkout.RunAsync(new CheckoutRequest(Guid.CreateVersion7(), register,
+            [new CartLineRequest("0000000000000", 1)], [new TenderRequest("cash", 10m)]));
+
+        Assert.Equal((422, "sales.unpriced"), (outcome.Status, outcome.Title));
+    }
+
+    [Fact]
+    public async Task WithoutAnOpenSession_ThereIsNoSale()
+    {
+        var outcome = await _checkout.RunAsync(Cart(Guid.CreateVersion7(), "999"));
+
+        Assert.Equal((409, "sales.no_open_session"), (outcome.Status, outcome.Title));
+    }
+
+    [Fact]
+    public async Task OfflineCards_AreAcceptedUpToTheFloorLimit_AndRefusedAboveIt()
+    {
+        var below = await _tef.AuthorizeAsync(new TefRequest(IdempotencyKey.New(), new Money(49.90m, Currency.BRL), "debit"));
+        Assert.StartsWith("OFFLINE-", below.AcquirerNsu, StringComparison.Ordinal);
+
+        await Assert.ThrowsAsync<TefDeclinedException>(() =>
+            _tef.AuthorizeAsync(new TefRequest(IdempotencyKey.New(), new Money(50.01m, Currency.BRL), "debit")));
+    }
+
+    [Fact]
+    public async Task TheDatabase_IsUnreadableWithoutItsKey()
+    {
+        await OpenRegisterAsync("006");
+
+        var header = new byte[16];
+        await using (var stream = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            await stream.ReadExactlyAsync(header);
+        }
+
+        Assert.NotEqual("SQLite format 3\0", System.Text.Encoding.ASCII.GetString(header)); // encrypted at rest
+        var stolen = EdgeTestDatabase.Create(_file, "wrong-key");
+        await Assert.ThrowsAsync<SqliteException>(async () =>
+        {
+            await using var connection = await stolen.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT count(*) FROM cash_sessions";
+            await command.ExecuteScalarAsync();
+        });
+    }
+
+    [Fact]
+    public async Task TheBlindCount_SurvivesARestart()
+    {
+        var register = await OpenRegisterAsync("007");
+        await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register));
+
+        var reloaded = await new EdgeCashSessions(EdgeTestDatabase.Create(_file)).GetActiveAsync(RegisterId.From(register));
+        reloaded!.Session.BeginClosing();
+        var counts = reloaded.Session.Declare(new Dictionary<RetailFlow.SharedKernel.Payments.PaymentMethod, decimal> { [RetailFlow.SharedKernel.Payments.PaymentMethod.Cash] = 123.88m }, DateTimeOffset.UtcNow).Value;
+
+        Assert.Equal(123.88m, counts.Single().Expected); // 100 float + 23.88 kept
+    }
+
+    /// <summary>SEFAZ that can be switched off; when on, authorizes and answers "not found" for keys it never received.</summary>
+    private sealed class SwitchableSefaz : ISefazClient
+    {
+        private readonly HashSet<string> _received = [];
+
+        public bool Down { get; set; }
+
+        public int Authorizations { get; private set; }
+
+        public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default)
+        {
+            if (Down) return Task.FromResult(SefazAnswer.Unreachable("TaskCanceledException"));
+            Authorizations++;
+            var key = System.Xml.Linq.XDocument.Parse(signedNfeXml).Descendants(NfceXmlBuilder.Ns + "infNFe").Single().Attribute("Id")!.Value[3..];
+            _received.Add(key);
+            return Task.FromResult(new SefazAnswer(true, SefazStatus.Authorized, "Autorizado o uso da NF-e", "1352600000" + Authorizations.ToString("00000", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        public Task<SefazAnswer> ConsultAsync(AccessKey key, CancellationToken cancellationToken = default) => Task.FromResult(
+            Down ? SefazAnswer.Unreachable("down")
+            : _received.Contains(key.Value) ? new SefazAnswer(true, SefazStatus.Authorized, "Autorizado", "P")
+            : new SefazAnswer(true, SefazStatus.NotFound, "NF-e nao consta na base de dados da SEFAZ"));
+
+        public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(
+            Down ? SefazAnswer.Unreachable("down") : new SefazAnswer(true, SefazStatus.ServiceRunning, "Servico em operacao"));
+
+        public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new SefazAnswer(true, SefazStatus.EventRegistered, "Evento registrado", "E1"));
+
+        public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => Task.FromResult(
+            Down ? SefazAnswer.Unreachable("down") : new SefazAnswer(true, SefazStatus.Inutilized, "Inutilizacao homologada", "I1"));
+    }
+
+    /// <summary>The cloud behind the gateway: sync accepts everything; no catalog delta; no lease needed.</summary>
+    private sealed class SwitchableCloud : IHttpClientFactory
+    {
+        public bool Down { get; set; }
+
+        public List<(long Id, string Type)> Received { get; } = [];
+
+        public HttpClient CreateClient(string name) => new(new Handler(this)) { BaseAddress = new Uri("http://gateway.test/") };
+
+        private sealed class Handler(SwitchableCloud cloud) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                if (cloud.Down) throw new HttpRequestException("No route to host");
+                if (request.RequestUri!.AbsolutePath.EndsWith(CloudSyncWorker.SyncPath, StringComparison.Ordinal))
+                {
+                    var batch = await request.Content!.ReadFromJsonAsync<List<Pushed>>(cancellationToken);
+                    cloud.Received.AddRange(batch!.Select(m => (m.Id, m.Type)));
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = JsonContent.Create(new SyncResponse([.. batch!.Select(m => new SyncResult(m.Id, 201, null))])),
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+        }
+
+        private sealed record Pushed(long Id, Guid AggregateId, string Type, string Payload);
+    }
+}

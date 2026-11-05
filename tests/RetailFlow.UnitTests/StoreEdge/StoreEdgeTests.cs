@@ -11,6 +11,7 @@ using RetailFlow.SharedKernel.ValueObjects;
 using RetailFlow.StoreEdge;
 using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
+using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Sync;
 using RetailFlow.StoreEdge.Tef;
@@ -29,7 +30,7 @@ public sealed class StoreEdgeTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _db = new LocalDatabase($"Data Source={_file};Pooling=False");
+        _db = EdgeTestDatabase.Create(_file);
         await _db.EnsureCreatedAsync();
     }
 
@@ -146,19 +147,25 @@ public sealed class StoreEdgeTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Replica_PicksThePriceValidAtTheMoment()
+    public async Task TheReplica_SurvivesARestart_AndPricesAtTheRightInstant()
     {
-        var replica = new InMemoryCatalogPriceReplica();
-        var sku = new ProductCode("7891000100103");
         var midnight = new DateTimeOffset(2026, 11, 15, 0, 0, 0, TimeSpan.FromHours(-3));
-        replica.Apply([
-            new ReplicatedPrice(sku, 10m, T0.AddDays(-30), midnight),
-            new ReplicatedPrice(sku, 8.5m, midnight, null),
-        ]);
+        await new EdgeCatalog(_db).ApplyAsync(new CatalogDelta("w1",
+            [new ReplicatedProduct("SKU", "CAFE", null, "UN", new RetailFlow.Fiscal.Taxation.TaxClassification("09012100", null, 0, "5102", RetailFlow.Fiscal.Taxation.IcmsTreatment.Taxed, 18m))],
+            [
+                new PriceRuleDocument("list", "list", null, T0.AddDays(-30), null, "SKU", 10m),
+                new PriceRuleDocument("promo", "promotional", null, midnight, null, "SKU", 8.5m),
+            ],
+            []));
 
-        Assert.Equal(10m, replica.PriceAt(sku, midnight.AddSeconds(-1))!.UnitPrice);
-        Assert.Equal(8.5m, replica.PriceAt(sku, midnight)!.UnitPrice);
-        Assert.Null(replica.PriceAt(new ProductCode("UNKNOWN"), midnight));
+        var afterReboot = new EdgeCatalog(_db);
+        await afterReboot.LoadAsync();
+        StoreId store = StoreId.From(Guid.CreateVersion7());
+        RetailFlow.StoreCatalog.Pricing.CartLine[] cart = [new(1, new ProductCode("SKU"), Quantity.Of(1))];
+
+        Assert.Equal(10m, afterReboot.Price(cart, store, midnight.AddSeconds(-1), Currency.BRL).Lines.Single().UnitPrice.Value);
+        Assert.Equal(8.5m, afterReboot.Price(cart, store, midnight, Currency.BRL).Lines.Single().UnitPrice.Value);
+        Assert.Equal("w1", await afterReboot.WatermarkAsync());
     }
 
     [Fact]
@@ -192,15 +199,26 @@ public sealed class StoreEdgeTests : IAsyncLifetime
         await outbox.EnqueueAsync(Message());
         HttpRequestMessage? sent = null;
 
-        var confirmed = await Worker(outbox, r => { sent = r; return new HttpResponseMessage(HttpStatusCode.Accepted); }).PushOnceAsync();
+        var pending = await outbox.PendingAsync(10);
+        var confirmed = await Worker(outbox, r =>
+        {
+            sent = r;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = System.Net.Http.Json.JsonContent.Create(new SyncResponse([.. pending.Select(p => new SyncResult(p.Id, 201, null))])),
+            };
+        }).PushOnceAsync();
 
         Assert.Equal(2, confirmed);
         Assert.Empty(await outbox.PendingAsync(10));
         Assert.EndsWith(CloudSyncWorker.SyncPath, sent!.RequestUri!.AbsolutePath, StringComparison.Ordinal);
     }
 
-    private static CloudSyncWorker Worker(LocalOutbox outbox, Func<HttpRequestMessage, HttpResponseMessage> respond) => new(
+    private CloudSyncWorker Worker(LocalOutbox outbox, Func<HttpRequestMessage, HttpResponseMessage> respond) => new(
         outbox,
+        new EdgeCatalog(_db),
+        new NumberRangeStore(_db, Device),
+        new FiscalSettings(),
         new StubHttpClientFactory(respond),
         Options.Create(new EdgeOptions { SyncBatchSize = 50 }),
         TimeProvider.System,
