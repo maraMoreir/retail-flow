@@ -46,14 +46,15 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
         using var scope = api.Services.CreateScope();
         var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
 
-        await bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), Guid.Parse("0196a1d4-0000-7000-8000-000000000001"), "SAP",
+        var change = new CatalogChangedV1(Guid.CreateVersion7(), Guid.Parse("0196a1d4-0000-7000-8000-000000000001"), "SAP",
             [new CatalogChangedV1.Product(Guid.CreateVersion7(), code, "PRODUTO TESTE", null, "09012100", null, "UN",
                 new CatalogChangedV1.Tax(0, "5102", "Taxed", 18m, 0m, 0m, "Standard"))],
-            [new CatalogChangedV1.Price($"SAP:{code}:1", code, 9.90m, DateTimeOffset.UtcNow.AddMinutes(-1), null)]));
+            [new CatalogChangedV1.Price($"SAP:{code}:1", code, 9.90m, DateTimeOffset.UtcNow.AddMinutes(-1), null)]);
+        await bus.PublishAsync(change);
 
         var feed = await PollAsync(client, f => f.GetProperty("products").EnumerateArray().Any(p => p.GetProperty("code").GetString() == code));
 
-        Assert.True(feed is not null, await DiagnoseAsync(code));
+        Assert.True(feed is not null, await DiagnoseAsync(code, change));
         var product = feed!.Value.GetProperty("products").EnumerateArray().Single(p => p.GetProperty("code").GetString() == code);
         Assert.Equal("Taxed", product.GetProperty("tax").GetProperty("icms").GetString());
         Assert.Contains(feed.Value.GetProperty("priceRules").EnumerateArray(), r => r.GetProperty("product").GetString() == code && r.GetProperty("price").GetDecimal() == 9.90m);
@@ -64,8 +65,20 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
     }
 
     /// <summary>Where the event stopped, when it did not reach the feed.</summary>
-    private async Task<string> DiagnoseAsync(string code)
+    private async Task<string> DiagnoseAsync(string code, CatalogChangedV1 change)
     {
+        string inline;
+        try
+        {
+            using var scope = api.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IMessageBus>().InvokeAsync(change);
+            inline = "inline invoke ok";
+        }
+        catch (Exception ex)
+        {
+            inline = "inline invoke threw " + ex.GetType().Name + ": " + ex.Message;
+        }
+
         async Task<string> Q(string sql)
         {
             try
@@ -118,7 +131,7 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
             dlq = "dlq: " + ex.Message;
         }
 
-        return $"on the exchange (probe queue): {onExchange}; {queue}; {dlq}; replica rows for {code}: {await Q($"select count(*) from store_catalog.products where code = '{code}'")}; " +
+        return $"{inline}; on the exchange (probe queue): {onExchange}; {queue}; {dlq}; replica rows for {code}: {await Q($"select count(*) from store_catalog.products where code = '{code}'")}; " +
                $"outgoing envelopes: {await Q("select count(*) from wolverine.wolverine_outgoing_envelopes")}; " +
                $"incoming envelopes: {await Q("select count(*) from wolverine.wolverine_incoming_envelopes")}; " +
                $"dead letters: {await Q("select count(*) from wolverine.wolverine_dead_letters")} [{deadLetter}]";
