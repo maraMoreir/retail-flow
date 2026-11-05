@@ -8,18 +8,19 @@ namespace RetailFlow.Api.Catalog;
 /// <summary>
 /// The catalog replica's door from the ERP Connector (C4: ErpIntegration "escreve
 /// catálogo, preço e estoque" - by event, never by reaching into this schema). Upserts,
-/// so a redelivered event changes nothing and needs no wrapping transaction.
+/// so a redelivered event changes nothing. Both depend only on singletons - see
+/// <see cref="CatalogReplica"/> for why that matters to Wolverine.
 /// </summary>
 public static class CatalogChangedHandler
 {
-    public static Task Handle(CatalogChangedV1 change, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
-        new CatalogReplica(db, time).ApplyAsync(change, cancellationToken);
+    public static Task Handle(CatalogChangedV1 change, CatalogReplica replica, CancellationToken cancellationToken) =>
+        replica.ApplyAsync(change, cancellationToken);
 }
 
 public static class CatalogSnapshotCompletedHandler
 {
-    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
-        new CatalogReplica(db, time).CompleteSnapshotAsync(snapshot, cancellationToken);
+    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, CatalogReplica replica, CancellationToken cancellationToken) =>
+        replica.CompleteSnapshotAsync(snapshot, cancellationToken);
 }
 
 /// <summary>
@@ -32,7 +33,7 @@ internal static class CatalogFeedEndpoint
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
-    public static async Task<IResult> GetAsync(string? since, CatalogReplica replica, Tenancy.RequestContext context, CancellationToken ct)
+    public static async Task<IResult> GetAsync(string? since, CatalogFeedReader replica, Tenancy.RequestContext context, CancellationToken ct)
     {
         var from = long.TryParse(since, NumberStyles.None, CultureInfo.InvariantCulture, out var s) ? s : 0L;
         var feed = await replica.SinceAsync(context.Tenant.Value, from, cancellationToken: ct);
