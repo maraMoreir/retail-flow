@@ -54,6 +54,8 @@ services:
     image: datalust/seq:latest
     environment:
       ACCEPT_EULA: "Y"
+      # dev only: recent Seq images refuse to start without an admin password
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "true"
     ports:
       - "5341:5341" # ingestion (matches Seq:ServerUrl in appsettings.json)
       - "8081:80"    # UI: http://localhost:8081 (kept off 80/8080 - Keycloak below uses 8080)
