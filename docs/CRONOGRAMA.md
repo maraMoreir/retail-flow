@@ -98,12 +98,14 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 ## Fase 6 — Frota e operação · 4 a 5 semanas
 
-- [ ] `DeviceManagement`: enrollment, identidade do dispositivo, revogação (ADR-0026)
-- [ ] Contrato versionado Edge ↔ Cloud e canal `/device/recovery` (ADR-0023)
-- [ ] Atualização por anéis, snapshot do SQLite e rollback (ADR-0025)
-- [ ] Ciclo de vida do certificado A1 (ADR-0019)
-- [ ] Admin de operação de negócio; API Gateway com rate limit por loja
-- [ ] Telemetria OTLP com SLI de negócio (ADR-0013)
+- [x] `DeviceManagement`: enrollment com token de uso único, chave P-256 gerada no Edge (só a pública sai da loja), token de acesso de 15 min por prova de posse com nonce, revogação que vale no próximo check-in e no próximo sync (ADR-0026)
+- [x] Contrato versionado Edge ↔ Cloud e canal `/device/recovery` congelado (ADR-0023) — `X-RetailFlow-Contract` checado por middleware
+- [x] Atualização por anéis (ADR-0025): promoção só após o tempo mínimo no anel e com falha abaixo do teto; no Edge, assinatura do publicador fixada na instalação, checksum do pacote recebido, snapshot cifrado do SQLite, staging ao lado da instalação, health check do build novo, ativação ou rollback — e nunca no horário de venda — ⏳ o wrapper de serviço que troca a pasta no restart
+- [x] Ciclo de vida do certificado A1: estágio (comprar renovação, distribuir, urgente, vencido) calculado no check-in e exibido no Admin — ⏳ a distribuição do novo A1 depende do cofre de certificados do cliente
+- [x] Admin de operação: dispositivos (inventário, enrollment, revogação) e divergências (dono, prazo, fechamento com resolução), tudo pelo gateway com conta de serviço do Keycloak; gateway com rate limit por loja, rota de dispositivo e política de admin que nunca aceita token de dispositivo
+- [x] Telemetria OTLP com SLI de negócio (ADR-0013): fechamento de venda p50/p95/p99, taxa de contingência, backlog da outbox, idade do preço, último sync por loja; o Edge exporta pelo gateway com buffer em disco limitado; tail sampling no Collector — ⏳ painéis e alertas no Grafana do ambiente real
+
+**Pronto quando:** um Edge novo entra na frota sem acesso manual ao banco, recebe uma versão pelo seu anel e volta sozinho se ela falhar; e a operação vê, sem abrir log, qual loja está atrasada, em contingência ou com o A1 vencendo. ✅ `FleetTests` (integração: enrollment → prova → check-in → revogação) e `EdgeFleetTests` (identidade, token, assinatura, checksum, rollback com snapshot cifrado, janela de manutenção).
 
 ## Fase 7 — Completar o varejo · 3 a 4 semanas
 
