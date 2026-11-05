@@ -89,11 +89,12 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 ## Fase 5 — ERP Connector · 4 a 6 semanas
 
-- [ ] `Capability Resolver` e estratégias FullSnapshot / Delta / Push (ADR-0024)
-- [ ] Modelo canônico versionado (ADR-0028)
-- [ ] Primeiro adaptador, De-Para explícito, reconciliação diária, fila de divergência
-- [ ] Testes de contrato com respostas reais gravadas (ADR-0030)
-- [ ] **Segundo adaptador** — o teste real da camada de anticorrupção
+- [x] `Capability Resolver` e estratégias FullSnapshot / Delta / Push (ADR-0024) — `PipelineRunner`; um passo que falha não para os outros
+- [x] Modelo canônico versionado (ADR-0028) — V1 com mudanças só aditivas (classificação tributária, preço embutido)
+- [x] Adaptador SAP (OData v2), De-Para resistente a corrida, reconciliação diária contra o registro do ERP, fila de divergência (uma aberta por referência)
+- [x] Testes de contrato com respostas gravadas no formato de cada ERP (ADR-0030) — ⏳ regravar com o ERP real de cada cliente na homologação
+- [x] **Segundo e terceiro adaptadores**: Protheus (REST, preço no catálogo, sem `IPriceProvider`) e Sankhya (arquivo, preço por push, sem estoque) — nenhum `if` de capacidade fora do resolver
+- [x] Caminho completo: `SaleCompletedV1` → ERP (publicação única, recusa vira divergência); ERP → `CatalogChangedV1` → réplica `store_catalog` → `GET /edge/v1/catalog` → réplica da loja
 
 ## Fase 6 — Frota e operação · 4 a 5 semanas
 
