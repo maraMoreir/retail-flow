@@ -1,10 +1,13 @@
 name: CI
 
+# Every branch in the promotion path is gated, not only main: code reaches
+# staging through a pull request from dev, and an unchecked dev -> staging merge
+# is exactly where a Release-only failure would slip through.
 on:
   push:
-    branches: [main]
+    branches: [main, staging, dev]
   pull_request:
-    branches: [main]
+    branches: [main, staging, dev]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
