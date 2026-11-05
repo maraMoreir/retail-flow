@@ -33,11 +33,19 @@ internal static class EdgeSyncEndpoints
     {
         var edge = app.MapGroup(EdgeContractMiddleware.EdgePrefix + "/v1").RequireAuthorization();
 
-        edge.MapPost("/sync", async (IReadOnlyList<EdgeMessage> batch, HttpContext http, IServiceScopeFactory scopes, CancellationToken ct) =>
+        edge.MapPost("/sync", async (IReadOnlyList<EdgeMessage> batch, HttpContext http, IServiceScopeFactory scopes, DeviceRegistry devices, CancellationToken ct) =>
         {
             if (RequestContext.StoreOf(http.User) is not { } store)
             {
                 return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
+            }
+
+            // A device revoked while its token is still valid stops at its next attempt (ADR-0026).
+            if (http.User.FindFirst("typ")?.Value == "device"
+                && (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var deviceId)
+                    || await devices.GetAsync(deviceId, ct) is not { Device.Status: DeviceManagement.DeviceStatus.Active }))
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "devices.not_active");
             }
 
             var verdicts = new List<EdgeVerdict>(batch.Count);

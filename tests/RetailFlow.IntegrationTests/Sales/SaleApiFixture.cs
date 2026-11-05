@@ -120,15 +120,18 @@ public sealed class SaleApiFixture : IAsyncLifetime
     {
         public const string Name = "TestDevice";
 
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            if (!Request.Headers.Authorization.ToString().StartsWith(Name, StringComparison.Ordinal))
-            {
-                return Task.FromResult(AuthenticateResult.NoResult());
-            }
+            var header = Request.Headers.Authorization.ToString();
 
-            var identity = new ClaimsIdentity([new Claim("sub", "edge-device"), new Claim("store_id", StoreId.ToString())], Name);
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Name)));
+            // A real device token goes to the real device scheme: the fleet tests exercise it.
+            if (header.StartsWith("Bearer ", StringComparison.Ordinal)) return await Context.AuthenticateAsync("Device");
+            if (!header.StartsWith(Name, StringComparison.Ordinal)) return AuthenticateResult.NoResult();
+
+            var claims = new List<Claim> { new("sub", "edge-device"), new("store_id", StoreId.ToString()) };
+            claims.AddRange(Request.Headers["X-Test-Roles"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries).Select(r => new Claim(ClaimTypes.Role, r)));
+            var identity = new ClaimsIdentity(claims, Name);
+            return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Name));
         }
     }
 }

@@ -12,6 +12,9 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .WriteTo.Console()
     .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
 
+// People and back-office systems come with a Keycloak token; Store Edges with the short
+// device token the Api issues against a proof of possession (ADR-0026). Both validated
+// here, so a forged or revoked-and-expired token never reaches a backend.
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -19,10 +22,24 @@ builder.Services
         options.Authority = builder.Configuration["Keycloak:Authority"];
         options.Audience = builder.Configuration["Keycloak:Audience"];
         options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+    })
+    .AddJwtBearer(GatewayPolicies.DeviceScheme, options =>
+    {
+        options.MapInboundClaims = false;
+        options.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
+        {
+            ValidIssuer = GatewayPolicies.DeviceIssuer,
+            ValidAudience = GatewayPolicies.DeviceIssuer,
+            IssuerSigningKey = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(
+                builder.Configuration["DeviceTokens:SigningKey"] ?? throw new InvalidOperationException("Missing DeviceTokens:SigningKey."))),
+            ValidateLifetime = true,
+        };
     });
 
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(GatewayPolicies.Authenticated, policy => policy.RequireAuthenticatedUser());
+    .AddPolicy(GatewayPolicies.Authenticated, policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, GatewayPolicies.DeviceScheme)
+        .RequireAuthenticatedUser());
 
 // Rate limit per store, not per IP: a store is one NAT address with many tills, and one
 // misbehaving store (a sync loop after a long outage) must not starve the others.

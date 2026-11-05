@@ -59,6 +59,8 @@ try
         .AddStockLedgerPersistence(postgres)
         .AddStoreCatalogPersistence(postgres);
     builder.Services.AddSingleton<RequestContext>();
+    builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
+    builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<CashSessionOpener>();
 
@@ -73,8 +75,42 @@ try
     var keycloakAudience = builder.Configuration["Keycloak:Audience"]
         ?? throw new InvalidOperationException("Missing required configuration: Keycloak:Audience.");
 
+    // Two kinds of caller: people and back-office systems with a Keycloak token, Store
+    // Edges with a short-lived device token (ADR-0026). A policy scheme reads the token's
+    // issuer and forwards to the scheme that can validate it.
+    builder.Services.AddSingleton<DeviceTokens>();
+    var deviceKey = new DeviceTokens(builder.Configuration, TimeProvider.System).Key;
     builder.Services
-        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddAuthentication(options =>
+        {
+            options.DefaultScheme = "KeycloakOrDevice";
+            options.DefaultChallengeScheme = "KeycloakOrDevice";
+        })
+        .AddPolicyScheme("KeycloakOrDevice", "Keycloak or device token", options =>
+        {
+            options.ForwardDefaultSelector = context =>
+            {
+                var header = context.Request.Headers.Authorization.ToString();
+                if (!header.StartsWith("Bearer ", StringComparison.Ordinal)) return JwtBearerDefaults.AuthenticationScheme;
+                var handler = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler();
+                var raw = header["Bearer ".Length..].Trim();
+                return handler.CanReadToken(raw) && handler.ReadJsonWebToken(raw).Issuer == DeviceTokens.Issuer
+                    ? DeviceTokens.Scheme
+                    : JwtBearerDefaults.AuthenticationScheme;
+            };
+        })
+        .AddJwtBearer(DeviceTokens.Scheme, options =>
+        {
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidIssuer = DeviceTokens.Issuer,
+                ValidAudience = DeviceTokens.Issuer,
+                IssuerSigningKey = deviceKey,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30),
+            };
+        })
         .AddJwtBearer(options =>
         {
             options.Authority = keycloakAuthority;
@@ -110,6 +146,8 @@ try
         await app.MigrateModuleSchemasAsync();
     }
 
+    await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
+
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
@@ -125,6 +163,7 @@ try
     app.UseAuthorization();
 
     app.MapDeviceEndpoints(builder.Configuration);
+    app.MapFleetEndpoints();
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
     app.MapEdgeSyncEndpoints();

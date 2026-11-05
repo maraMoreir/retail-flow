@@ -6,6 +6,8 @@ internal static class GatewayPolicies
 {
     public const string Authenticated = "authenticated";
     public const string PerStore = "per-store";
+    public const string DeviceScheme = "Device";
+    public const string DeviceIssuer = "retailflow-devices";
 }
 
 internal sealed class StoreRateLimitOptions
