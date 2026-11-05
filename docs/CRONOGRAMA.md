@@ -63,15 +63,17 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 ## Fase 3 — Fiscal · 5 a 7 semanas
 
-- [ ] `Fiscal.Core` compartilhado: montagem do XML NFC-e e assinatura com A1
-- [ ] Cliente SEFAZ em **homologação**: autorização, consulta, cancelamento, inutilização
-- [ ] Contingência offline `tpEmis=9` com histerese (ADR-0006)
-- [ ] Reconciliação de estado indeterminado — consultar a chave antes de reemitir
-- [ ] Faixas de numeração arrendadas por dispositivo (já modelado em `NumberRange`)
-- [ ] Guarda de XML por 5 anos em object storage
-- [ ] Prazos fiscais por UF como configuração
+- [x] Núcleo fiscal compartilhado: chave de acesso (DV módulo 11), XML NFC-e 4.00, XMLDSig com A1, QR Code v2 online/offline
+- [x] Cliente SEFAZ (SOAP 1.2): autorização síncrona, consulta, status, evento de cancelamento, inutilização — testado com respostas gravadas
+- [x] Contingência offline `tpEmis=9` com histerese (ADR-0006): cópia sob o próximo número, original "superseded"
+- [x] Reconciliação de estado indeterminado — consulta a chave; original autorizado → cancelar, inexistente → inutilizar; duplicidade nunca é reenviada
+- [x] Faixas de numeração arrendadas por dispositivo: cursor atômico + exclusion constraint (sobreposição impossível)
+- [x] Guarda de XML por 5 anos em object storage, write-once por hash
+- [x] Prazos fiscais por UF como configuração (janela de cancelamento, prazo de transmissão)
 
 **Pronto quando:** uma venda recebe `cStat 100` na homologação, e com a SEFAZ bloqueada cai para `tpEmis=9` e transmite depois.
+
+> ⏳ A queda para `tpEmis=9` e a transmissão posterior estão verificadas contra uma SEFAZ simulada. O `cStat 100` real exige o que só o contribuinte tem: **certificado A1 de homologação, CSC e IE habilitada para NFC-e**. Também falta validar o XML contra o XSD vigente (grupo IBSCBS da NT 2025.002). O fluxo é ligado ao caixa na Fase 4.
 
 ## Fase 4 — Store Edge · 6 a 8 semanas
 
