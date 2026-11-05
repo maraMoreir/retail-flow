@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.ErpIntegration\RetailFlow.ErpIntegration.csproj" />
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.ErpConnector\RetailFlow.ErpConnector.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\RetailFlow.StoreEdge\RetailFlow.StoreEdge.csproj" />
   </ItemGroup>
 
 </Project>
