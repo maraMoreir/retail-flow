@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Device lifecycle (C4 "Dispositivo"): enrollment, identity and the edge-cloud contract window. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
+    <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
+  </ItemGroup>
+
+</Project>

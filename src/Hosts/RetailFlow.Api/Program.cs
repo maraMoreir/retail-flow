@@ -3,10 +3,13 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Devices;
 using RetailFlow.Api.ErrorHandling;
 using RetailFlow.Api.HealthChecks;
 using RetailFlow.Api.Middleware;
+using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
+using RetailFlow.DeviceManagement.Contracts;
 using RetailFlow.Platform;
 using Serilog;
 
@@ -36,6 +39,13 @@ try
         typeof(RetailFlow.Sales.SaleLineItem).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
+
+    // The Api hosts sales, returns, cash, payments, the catalog replica and devices (C4).
+    builder.Services.AddCashierPersistence(builder.Configuration.GetConnectionString("Postgres")!);
+
+    builder.Services.AddSingleton(new ContractWindow(
+        builder.Configuration.GetValue("EdgeContract:Minimum", 1),
+        builder.Configuration.GetValue("EdgeContract:Current", 1)).Validate());
 
     builder.Services.AddOpenApi();
 
@@ -81,11 +91,14 @@ try
 
     app.UseExceptionHandler();
     app.UseMiddleware<CorrelationIdMiddleware>();
+    app.UseMiddleware<EdgeContractMiddleware>();
     app.UseSerilogRequestLogging();
 
     app.UseHttpsRedirection();
     app.UseAuthentication();
     app.UseAuthorization();
+
+    app.MapDeviceEndpoints(builder.Configuration);
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
     app.MapHealthChecks("/health/live", new HealthCheckOptions
