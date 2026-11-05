@@ -189,7 +189,12 @@ public class ModuleDependencyTests
     }
 
     private static readonly (string Persistence, string Module)[] PersistenceAssemblies =
-        [("RetailFlow.Cashier.Persistence", "RetailFlow.Cashier")];
+        [
+            ("RetailFlow.Cashier.Persistence", "RetailFlow.Cashier"),
+            ("RetailFlow.Sales.Persistence", "RetailFlow.Sales"),
+            ("RetailFlow.Payments.Persistence", "RetailFlow.Payments"),
+            ("RetailFlow.StockLedger.Persistence", "RetailFlow.StockLedger"),
+        ];
 
     [Fact]
     public void PersistenceAssemblies_KnowOnlyTheirOwnModule()
@@ -199,7 +204,12 @@ public class ModuleDependencyTests
         // coupling the per-module DbContext exists to prevent.
         foreach (var (persistence, module) in PersistenceAssemblies)
         {
-            var others = AllModules.Where(m => m != module).ToArray();
+            // Its own module, plus what that module may see (Sales persistence maps the
+            // CashSessionId and TefReference a Sale carries) - and no other persistence.
+            var visible = AllowedModuleEdges[module].Append(module).ToHashSet();
+            var others = AllModules.Where(m => !visible.Contains(m))
+                .Concat(PersistenceAssemblies.Select(p => p.Persistence).Where(p => p != persistence))
+                .ToArray();
 
             var result = Types.InAssembly(Assembly.Load(persistence))
                 .Should()

@@ -1,3 +1,5 @@
+using RetailFlow.SharedKernel.Identity;
+
 namespace RetailFlow.Coordination.Idempotency;
 
 /// <summary>
@@ -43,11 +45,24 @@ public enum IdempotencyOutcome
 }
 
 /// <summary>
+/// What <see cref="IIdempotencyStore.TryBeginAsync"/> found: the outcome and, for a
+/// completed attempt, the response to replay.
+/// </summary>
+public sealed record IdempotencyBegin(IdempotencyOutcome Outcome, int? StatusCode, string? ResponseJson)
+{
+    public static readonly IdempotencyBegin Proceed = new(IdempotencyOutcome.Proceed, null, null);
+}
+
+/// <summary>
 /// Records attempts so a retry is safe.
 ///
 /// The implementation must write the key in the <em>same transaction</em> as the effect
 /// it guards. Recording it separately - in a cache, or in its own transaction -
 /// reintroduces precisely the dual-write window the outbox exists to remove.
+///
+/// Scoped by tenant: the key comes from a client, so nothing makes it unique across
+/// tenants, and an unscoped lookup would replay one tenant's response to another
+/// (ADR-0004, ADR-0014).
 /// </summary>
 public interface IIdempotencyStore
 {
@@ -55,7 +70,8 @@ public interface IIdempotencyStore
     /// Claims the key for this attempt, comparing <paramref name="payloadHash"/> against
     /// what was recorded before.
     /// </summary>
-    Task<IdempotencyOutcome> TryBeginAsync(
+    Task<IdempotencyBegin> TryBeginAsync(
+        TenantId tenant,
         IdempotencyKey key,
         string endpoint,
         ReadOnlyMemory<byte> payloadHash,
@@ -66,8 +82,9 @@ public interface IIdempotencyStore
     /// instead of re-executing.
     /// </summary>
     Task CompleteAsync(
+        TenantId tenant,
         IdempotencyKey key,
         int statusCode,
-        ReadOnlyMemory<byte> response,
+        string responseJson,
         CancellationToken cancellationToken = default);
 }

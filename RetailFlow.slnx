@@ -9,10 +9,13 @@
     <Project Path="src/Modules/RetailFlow.DeviceManagement/RetailFlow.DeviceManagement.csproj" />
     <Project Path="src/Modules/RetailFlow.ErpIntegration/RetailFlow.ErpIntegration.csproj" />
     <Project Path="src/Modules/RetailFlow.StoreCatalog/RetailFlow.StoreCatalog.csproj" />
+    <Project Path="src/Modules/RetailFlow.Payments.Persistence/RetailFlow.Payments.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.Payments/RetailFlow.Payments.csproj" />
     <Project Path="src/Modules/RetailFlow.Cashier/RetailFlow.Cashier.csproj" />
     <Project Path="src/Modules/RetailFlow.Returns/RetailFlow.Returns.csproj" />
+    <Project Path="src/Modules/RetailFlow.Sales.Persistence/RetailFlow.Sales.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.Sales/RetailFlow.Sales.csproj" />
+    <Project Path="src/Modules/RetailFlow.StockLedger.Persistence/RetailFlow.StockLedger.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.StockLedger/RetailFlow.StockLedger.csproj" />
     <Project Path="src/Modules/RetailFlow.Fiscal/RetailFlow.Fiscal.csproj" />
   </Folder>

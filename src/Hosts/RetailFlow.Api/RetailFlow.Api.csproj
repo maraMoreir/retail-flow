@@ -20,6 +20,9 @@
     <ProjectReference Include="..\..\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.Cashier.Persistence\RetailFlow.Cashier.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Payments.Persistence\RetailFlow.Payments.Persistence.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Sales.Persistence\RetailFlow.Sales.Persistence.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.StockLedger.Persistence\RetailFlow.StockLedger.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
     <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />

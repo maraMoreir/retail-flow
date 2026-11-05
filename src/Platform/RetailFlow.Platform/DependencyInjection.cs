@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
+using RetailFlow.Coordination.Idempotency;
 using RetailFlow.Platform.Caching;
+using RetailFlow.Platform.Idempotency;
 using RetailFlow.Platform.Messaging;
 using RetailFlow.Platform.Persistence;
 using RetailFlow.SharedKernel.Correlation;
@@ -28,6 +30,11 @@ namespace RetailFlow.Platform;
 /// </summary>
 public static class DependencyInjection
 {
+    public const string MigrationsHistoryTable = "__ef_migrations_history";
+
+    /// <summary>The fanout exchange every integration event is published to.</summary>
+    public const string IntegrationEventsExchange = "retailflow.integration-events";
+
     /// <param name="moduleAssemblies">
     /// Assemblies Wolverine should scan for handlers. Platform deliberately does not
     /// reference the modules - per docs/ADRs/ADR-0022, dependencies point from the
@@ -50,6 +57,14 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException($"Missing required configuration section: {RedisOptions.SectionName}.");
 
         services.AddSingleton<IClock, SystemClock>();
+        services.AddSingleton(TimeProvider.System);
+
+        // The shared schema (idempotency keys). No EF retry strategy here or on any
+        // context that joins a SharedTransaction: retrying is the client's job, around
+        // the whole unit, with the same Idempotency-Key.
+        services.AddDbContext<SharedDbContext>(db => db.UseNpgsql(postgresConnectionString, npgsql => npgsql
+            .MigrationsHistoryTable(MigrationsHistoryTable, SharedDbContext.Schema)));
+        services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<ICorrelationIdProvider, AmbientCorrelationIdProvider>();
 
         services.AddSingleton<IConnectionMultiplexer>(
@@ -66,18 +81,22 @@ public static class DependencyInjection
 
             opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
 
-            // Transactional outbox/inbox: Wolverine persists not-yet-sent messages in
-            // Postgres in the SAME transaction as the EF Core SaveChanges call below,
-            // and only actually publishes to RabbitMQ once that transaction commits.
-            // See docs/ADRs/002-outbox-pattern-for-reliability.md.
+            // Transactional outbox/inbox (ADR-0003): an envelope is persisted in Postgres
+            // in the SAME transaction as the business change - a module DbContext enrolled
+            // in IDbContextOutbox - and published to RabbitMQ only after that commit.
             opts.PersistMessagesWithPostgresql(postgresConnectionString);
 
-            // "Database: retry 3x, exponential backoff" resilience policy from the
-            // project plan - applies to every EF Core call against this DbContext,
-            // not just Wolverine's own transactional-outbox writes.
-            opts.Services.AddDbContextWithWolverineIntegration<RetailFlowDbContext>(
-                db => db.UseNpgsql(postgresConnectionString, npgsql => npgsql.EnableRetryOnFailure(
-                    maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorCodesToAdd: null)));
+            // Without durable sending endpoints the envelope is never persisted, only
+            // sent after the flush - which is exactly the dual write the outbox removes.
+            opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
+
+            // Integration events (RetailFlow.Contracts) leave through one fanout exchange;
+            // each consumer binds its own queue, with its own retry and dead letter.
+            opts.Publish(publish =>
+            {
+                publish.MessagesImplementing<RetailFlow.Contracts.IIntegrationEvent>();
+                publish.ToRabbitExchange(IntegrationEventsExchange);
+            });
 
             opts.UseEntityFrameworkCoreTransactions();
             opts.Policies.AutoApplyTransactions();
