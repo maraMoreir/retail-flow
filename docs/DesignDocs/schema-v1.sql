@@ -184,9 +184,12 @@ comment on table shared.fiscal_state_rules is
     'Prazos variam por UF e mudam. Carregado por configuração e versionado fora do código (ADR-0006).';
 
 -- -----------------------------------------------------------------------------
--- 2.1 Idempotência (ADR-0004)
---     PK composta com tenant_id: a chave vem do CLIENTE, não é única entre tenants.
---     Partição diária: TTL de 7 dias, expurgo por DETACH (ADR-0010).
+-- 2.1 Idempotência (ADR-0004) — espelha a migração InitialShared (fonte da verdade)
+--     PK (tenant_id, key): a chave vem do CLIENTE, não é única entre tenants.
+--     NÃO particionada. Particionar por created_at obrigaria created_at na PK, e
+--     (tenant_id, key, created_at) aceitaria a MESMA chave duas vezes — exatamente o
+--     que a tabela existe para recusar. Expurgo por DELETE em lote por expires_at.
+--     response_body é text, não jsonb: o replay tem de ser byte a byte igual.
 -- -----------------------------------------------------------------------------
 create table shared.idempotency_keys (
     tenant_id     uuid        not null,
@@ -194,20 +197,15 @@ create table shared.idempotency_keys (
     endpoint      text        not null,
     request_hash  bytea       not null,
     status        text        not null default 'in_flight'
-                  check (status in ('in_flight', 'completed')),
+                  constraint idempotency_status_ck check (status in ('in_flight', 'completed')),
     response_code int,
-    response_body jsonb,
+    response_body text,
     created_at    timestamptz not null default now(),
     expires_at    timestamptz not null,
-    primary key (tenant_id, key, created_at)
-) partition by range (created_at);
+    primary key (tenant_id, key)
+);
 
 create index idempotency_expires_ix on shared.idempotency_keys (expires_at);
-
-create table shared.idempotency_keys_2026_11 partition of shared.idempotency_keys
-    for values from ('2026-11-01') to ('2026-12-01');
-create table shared.idempotency_keys_2026_12 partition of shared.idempotency_keys
-    for values from ('2026-12-01') to ('2027-01-01');
 
 -- =============================================================================
 -- 3. OUTBOX / INBOX  (ADR-0003)
@@ -299,32 +297,43 @@ comment on table store_catalog.price_rules is
 --    Ledger append-only. Nenhum UPDATE de saldo: INSERT não disputa lock de linha.
 -- =============================================================================
 
-create table stock_ledger.movements (
-    tenant_id    uuid           not null,
-    id           uuid           not null default gen_random_uuid(),
-    business_date date          not null,             -- dia de movimento: chave de partição
-    occurred_at  timestamptz    not null default now(),
-    store_id     uuid           not null,
-    product_id   uuid           not null,
-    location     text           not null default 'sales_floor'
-                 check (location in ('sales_floor', 'quarantine', 'transit')),
-    kind         text           not null
-                 check (kind in ('sale', 'purchase', 'adjustment',
-                                 'transfer_in', 'transfer_out', 'return', 'loss')),
-    quantity     numeric(15,4)  not null,             -- sinalizado: negativo = saída
-    reference_id uuid           not null,             -- venda, devolução, nota de entrada
-    reason       text,
-    created_by   uuid,
+create table stock_ledger.movements (   -- espelha a migração InitialStockLedger
+    tenant_id     uuid           not null,
+    id            uuid           not null default gen_random_uuid(),
+    business_date date           not null,             -- dia de movimento: chave de partição
+    occurred_at   timestamptz    not null default now(),
+    store_id      uuid           not null,
+    product_code  varchar(64)    not null,             -- ProductCode do domínio; o ERP é dono do cadastro
+    location      text           not null default 'sales_floor'
+                  check (location in ('sales_floor', 'quarantine', 'transit')),
+    kind          text           not null
+                  check (kind in ('sale', 'purchase', 'adjustment',
+                                  'transfer_in', 'transfer_out', 'return', 'loss')),
+    quantity      numeric(15,4)  not null check (quantity <> 0), -- sinalizado: negativo = saída
+    reference_id  uuid           not null,             -- venda, devolução, nota de entrada
+    reason        text,
     primary key (tenant_id, id, business_date)
 ) partition by range (business_date);
 
 create index movements_balance_ix
-    on stock_ledger.movements (tenant_id, store_id, product_id, business_date, occurred_at);
+    on stock_ledger.movements (tenant_id, store_id, product_code, business_date, occurred_at);
 
 create table stock_ledger.movements_2026_11 partition of stock_ledger.movements
     for values from ('2026-11-01') to ('2026-12-01');
 create table stock_ledger.movements_2026_12 partition of stock_ledger.movements
     for values from ('2026-12-01') to ('2027-01-01');
+create table stock_ledger.movements_default partition of stock_ledger.movements default;   -- nenhum dia de movimento é recusado
+
+-- Append-only (ADR-0007): uma correção é um movimento novo, nunca a edição de um antigo.
+create function stock_ledger.reject_mutation() returns trigger language plpgsql as $$
+begin
+    raise exception 'stock_ledger.movements is append-only: % is not allowed', tg_op
+        using errcode = 'restrict_violation';
+end $$;
+
+create trigger movements_append_only
+    before update or delete on stock_ledger.movements
+    for each row execute function stock_ledger.reject_mutation();
 
 comment on column stock_ledger.movements.location is
     'Devolução com defeito vai para quarantine, não para o saldo vendável (ADR-0017). '
@@ -421,68 +430,77 @@ create table cashier.closing_counts (
 -- 8. SALES  (ADR-0016)
 -- =============================================================================
 
-create table sales.sales (
-    tenant_id          uuid           not null,
-    id                 uuid           not null default gen_random_uuid(),
-    business_date      date           not null,     -- dia de movimento, não o relógio
-    created_at         timestamptz    not null default now(), -- instante real, para auditoria
-    store_id           uuid           not null,
-    terminal_id        uuid           not null,
-    register_id        text           not null,     -- RegisterId: o caixa, legível
-    tran_seq           bigint         not null check (tran_seq > 0), -- sequência POR CAIXA
-    session_id         uuid           not null,     -- ADR-0018: sem sessão não há venda
-    operator_id        uuid           not null,
-    customer_id        uuid,
-    status             text           not null default 'pending'
-                       check (status in ('pending', 'completed', 'cancelled')),
-    gross_amount       numeric(15,2)  not null default 0,
-    discount_amount    numeric(15,2)  not null default 0,
-    net_amount         numeric(15,2)  not null default 0,
-    exchange_id        uuid,                        -- liga devolução + nova venda (ADR-0017)
-    edge_idempotency_key uuid,                      -- rastreia a sincronização do Edge
+create table sales.sales (   -- espelha a migração InitialSales
+    tenant_id           uuid           not null,
+    id                  uuid           not null default gen_random_uuid(),
+    business_date       date           not null,     -- dia de movimento, não o relógio
+    store_id            uuid           not null,
+    register_id         text           not null,     -- RegisterId: o caixa (o terminal é o DeviceId, em shared.devices)
+    tran_seq            bigint         not null check (tran_seq > 0), -- sequência POR CAIXA
+    session_id          uuid           not null,     -- ADR-0018: sem sessão não há venda
+    operator_id         uuid           not null,
+    status              text           not null default 'open'
+                        check (status in ('open', 'completed', 'cancelled')),
+    currency            varchar(3)     not null default 'BRL',
+    gross_amount        numeric(15,2)  not null default 0 check (gross_amount >= 0),
+    discount_amount     numeric(15,2)  not null default 0 check (discount_amount >= 0),  -- itens + venda
+    sale_discount       numeric(15,2)  not null default 0 check (sale_discount >= 0),    -- antes do rateio
+    net_amount          numeric(15,2)  not null default 0 check (net_amount >= 0),
+    change_amount       numeric(15,2)  not null default 0 check (change_amount >= 0),    -- troco: só em dinheiro
+    started_at          timestamptz    not null default now(), -- instante real, para auditoria
+    completed_at        timestamptz,
+    cancelled_at        timestamptz,
+    cancellation_reason text,
+    tenders             jsonb          not null default '[]',  -- formas de pagamento como o caixa registrou
     primary key (tenant_id, id, business_date),
     -- Chave natural (C4 p.12; Oracle ReSA usa STORE+DAY_DT+TRAN_SEQ_NO+REGISTER_ID).
     -- Sequência por caixa: dois caixas nunca colidem, sem coordenação entre eles.
-    constraint sales_natural_key_uk unique (tenant_id, store_id, business_date, register_id, tran_seq)
+    -- Atenção: numa violação o Postgres informa o nome gerado da PARTIÇÃO, não este;
+    -- o código verifica a chave natural explicitamente e usa o índice como garantia.
+    constraint sales_natural_key_uk unique (tenant_id, store_id, business_date, register_id, tran_seq),
+    constraint sales_completed_ck check ((status = 'completed') = (completed_at is not null))
 ) partition by range (business_date);
 
-create index sales_store_date_ix on sales.sales (tenant_id, store_id, business_date, created_at desc);
-create index sales_session_ix    on sales.sales (tenant_id, session_id);
-create index sales_exchange_ix   on sales.sales (tenant_id, exchange_id) where exchange_id is not null;
+create index sales_session_ix on sales.sales (tenant_id, session_id);
 
 create table sales.sales_2026_11 partition of sales.sales
     for values from ('2026-11-01') to ('2026-12-01');
 create table sales.sales_2026_12 partition of sales.sales
     for values from ('2026-12-01') to ('2027-01-01');
+create table sales.sales_default partition of sales.sales default;   -- nenhum dia de movimento é recusado
 
 -- O item herda o business_date da venda: cai na MESMA partição e viabiliza a FK.
+-- Item cancelado fica, marcado, com motivo: cancelar item depois de registrado é por onde
+-- o dinheiro sai do caixa, então o rastro sobrevive; só sai dos totais.
 create table sales.sale_items (
-    tenant_id       uuid           not null,
-    id              uuid           not null default gen_random_uuid(),
-    business_date   date           not null,      -- = sales.business_date, deliberadamente
-    sale_id         uuid           not null,
-    line_number     int            not null,
-    product_id      uuid           not null,
-    quantity        numeric(15,4)  not null check (quantity > 0),
-    unit_price      numeric(21,10) not null check (unit_price >= 0),
-    discount_amount numeric(15,2)  not null default 0,
-    net_amount      numeric(15,2)  not null,
-    pricing_context jsonb,                         -- quais regras se aplicaram (ADR-0009)
-    tax_context     jsonb,                         -- composição fiscal do item; a regra cita sua base legal
-                                                   -- (LegalReference / URN LexML). Modelo tributário: Fase 2
+    tenant_id           uuid           not null,
+    id                  uuid           not null default gen_random_uuid(),
+    business_date       date           not null,      -- = sales.business_date, deliberadamente
+    sale_id             uuid           not null,
+    line_number         int            not null,
+    product_code        varchar(64)    not null,
+    quantity            numeric(15,4)  not null check (quantity > 0),       -- qCom: até 4 casas
+    unit_price          numeric(21,10) not null check (unit_price >= 0),    -- vUnCom: até 10 casas
+    line_discount       numeric(15,2)  not null default 0 check (line_discount >= 0),
+    allocated_discount  numeric(15,2)  not null default 0 check (allocated_discount >= 0), -- rateio do desconto da venda
+    net_amount          numeric(15,2)  not null check (net_amount >= 0),
+    cancelled           boolean        not null default false,
+    cancellation_reason text,
+    pricing_context     jsonb,                         -- Fase 2: quais regras se aplicaram (ADR-0009)
+    tax_context         jsonb,                         -- Fase 2: composição fiscal; cada regra cita sua LegalReference
     primary key (tenant_id, id, business_date),
     constraint sale_items_line_uk unique (tenant_id, sale_id, line_number, business_date),
     foreign key (tenant_id, sale_id, business_date)
-        references sales.sales (tenant_id, id, business_date)
+        references sales.sales (tenant_id, id, business_date) on delete cascade
 ) partition by range (business_date);
 
-create index sale_items_sale_ix    on sales.sale_items (tenant_id, sale_id);
-create index sale_items_product_ix on sales.sale_items (tenant_id, product_id, business_date);
+create index sale_items_sale_ix on sales.sale_items (tenant_id, sale_id, business_date);
 
 create table sales.sale_items_2026_11 partition of sales.sale_items
     for values from ('2026-11-01') to ('2026-12-01');
 create table sales.sale_items_2026_12 partition of sales.sale_items
     for values from ('2026-12-01') to ('2027-01-01');
+create table sales.sale_items_default partition of sales.sale_items default;   -- nenhum dia de movimento é recusado
 
 comment on column sales.sale_items.pricing_context is
     'Guardar QUAIS regras se aplicaram, não só o valor final — é o que permite responder '
@@ -705,27 +723,28 @@ comment on table fiscal.certificates is
 -- 10. PAYMENTS
 -- =============================================================================
 
-create table payments.transactions (
-    tenant_id      uuid           not null,
-    id             uuid           not null default gen_random_uuid(),
-    business_date  date           not null,
-    created_at     timestamptz    not null default now(),
-    sale_id        uuid,
-    return_id      uuid,
-    method         text           not null
-                   check (method in ('cash', 'credit', 'debit', 'pix', 'voucher', 'store_credit')),
-    amount         numeric(15,2)  not null check (amount > 0),
-    status         text           not null default 'pending'
-                   check (status in ('pending', 'approved', 'declined', 'refunded', 'refund_failed')),
-    acquirer_nsu   text,                         -- identificador do adquirente
-    tef_transaction_id text,                     -- id do CONCENTRADOR TEF: é contra ele que se estorna
+create table payments.transactions (   -- espelha a migração InitialPayments
+    tenant_id          uuid           not null,
+    id                 uuid           not null default gen_random_uuid(),
+    business_date      date           not null,
+    sale_id            uuid,
+    return_id          uuid,
+    method             text           not null
+                       check (method in ('cash', 'credit', 'debit', 'pix', 'voucher', 'store_credit')),
+    status             text           not null default 'pending'
+                       check (status in ('pending', 'approved', 'declined', 'refunded', 'refund_failed')),
+    installments       int            not null default 1 check (installments >= 1),
+    created_at         timestamptz    not null default now(),
+    refunded_at        timestamptz,
+    amount             numeric(15,2)  not null check (amount > 0),
+    currency           varchar(3)     not null default 'BRL',
+    acquirer_nsu       text,                         -- identificador do adquirente
+    tef_transaction_id text,                         -- id do CONCENTRADOR TEF: é contra ele que se estorna
     authorization_code text,
-    card_brand     text,
-    installments   smallint       not null default 1,
     primary key (tenant_id, id, business_date),
-    constraint transactions_reference_ck check (
-        (sale_id is not null) <> (return_id is not null)
-    )
+    constraint transactions_reference_ck check ((sale_id is not null) <> (return_id is not null)),
+    -- Cartão e voucher trazem os dois ids do TEF, ou nenhum.
+    constraint transactions_tef_pair_ck check ((acquirer_nsu is null) = (tef_transaction_id is null))
 ) partition by range (business_date);
 
 create index transactions_sale_ix on payments.transactions (tenant_id, sale_id)
@@ -739,6 +758,7 @@ create table payments.transactions_2026_11 partition of payments.transactions
     for values from ('2026-11-01') to ('2026-12-01');
 create table payments.transactions_2026_12 partition of payments.transactions
     for values from ('2026-12-01') to ('2027-01-01');
+create table payments.transactions_default partition of payments.transactions default;   -- nenhum dia de movimento é recusado
 
 comment on column payments.transactions.status is
     'refund_failed exige intervenção humana: o adquirente pode recusar o estorno. '
