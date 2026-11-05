@@ -8,7 +8,6 @@ using RetailFlow.Api.HealthChecks;
 using RetailFlow.Api.Middleware;
 using RetailFlow.Contracts;
 using RetailFlow.Platform;
-using RetailFlow.Platform;
 using Serilog;
 
 // Two-stage Serilog init: a minimal bootstrap logger captures anything that goes
