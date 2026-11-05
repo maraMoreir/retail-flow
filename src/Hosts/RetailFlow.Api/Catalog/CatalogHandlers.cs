@@ -8,33 +8,18 @@ namespace RetailFlow.Api.Catalog;
 /// <summary>
 /// The catalog replica's door from the ERP Connector (C4: ErpIntegration "escreve
 /// catálogo, preço e estoque" - by event, never by reaching into this schema). Upserts,
-/// so a redelivered event changes nothing.
-///
-/// The DbContext is resolved from the message's scope, not taken as a parameter. A
-/// DbContext parameter makes Wolverine wrap the handler in its EF transaction middleware,
-/// and with a context registered through AddDbContext its code generation cannot compose
-/// the two ("Frame chain is being re-arranged") - and a handler Wolverine cannot build
-/// drops every message: consumed, no dead letter, no row. The feed test found it. These
-/// handlers need no wrapping transaction: every statement is an idempotent upsert.
+/// so a redelivered event changes nothing and needs no wrapping transaction.
 /// </summary>
 public static class CatalogChangedHandler
 {
-    public static Task Handle(CatalogChangedV1 change, IServiceProvider services, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        return new CatalogReplica(services.GetRequiredService<StoreCatalogDbContext>(), services.GetRequiredService<TimeProvider>())
-            .ApplyAsync(change, cancellationToken);
-    }
+    public static Task Handle(CatalogChangedV1 change, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
+        new CatalogReplica(db, time).ApplyAsync(change, cancellationToken);
 }
 
 public static class CatalogSnapshotCompletedHandler
 {
-    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, IServiceProvider services, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        return new CatalogReplica(services.GetRequiredService<StoreCatalogDbContext>(), services.GetRequiredService<TimeProvider>())
-            .CompleteSnapshotAsync(snapshot, cancellationToken);
-    }
+    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
+        new CatalogReplica(db, time).CompleteSnapshotAsync(snapshot, cancellationToken);
 }
 
 /// <summary>
