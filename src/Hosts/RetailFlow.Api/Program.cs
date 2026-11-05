@@ -36,7 +36,7 @@ try
         .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
 
     builder.AddRetailFlowInfrastructure(
-        typeof(RetailFlow.Sales.SaleLineItem).Assembly,
+        typeof(RetailFlow.Sales.Sale).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 

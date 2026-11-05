@@ -29,7 +29,7 @@ try
     // those bounded contexts are implemented; Wolverine picks them up automatically
     // via the assembly scan configured in RetailFlow.Platform.
     builder.AddRetailFlowInfrastructure(
-        typeof(RetailFlow.Sales.SaleLineItem).Assembly,
+        typeof(RetailFlow.Sales.Sale).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
