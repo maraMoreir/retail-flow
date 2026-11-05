@@ -186,6 +186,44 @@ public class ModuleDependencyTests
         }
     }
 
+    private static readonly (string Persistence, string Module)[] PersistenceAssemblies =
+        [("RetailFlow.Cashier.Persistence", "RetailFlow.Cashier")];
+
+    [Fact]
+    public void PersistenceAssemblies_KnowOnlyTheirOwnModule()
+    {
+        // Each module persists itself, in its own schema and DbContext. A persistence
+        // assembly that reached into another module would rebuild the cross-schema
+        // coupling the per-module DbContext exists to prevent.
+        foreach (var (persistence, module) in PersistenceAssemblies)
+        {
+            var others = AllModules.Where(m => m != module).ToArray();
+
+            var result = Types.InAssembly(Assembly.Load(persistence))
+                .Should()
+                .NotHaveDependencyOnAny(others)
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{persistence}: {Describe(result)}");
+        }
+    }
+
+    [Fact]
+    public void NoDomainModule_ReferencesAPersistenceAssembly()
+    {
+        // Without this, Sales - which may reference Cashier - could reach CashierDbContext
+        // directly, and the allowlist above would not notice.
+        foreach (var assembly in AllModules.Select(Assembly.Load))
+        {
+            var result = Types.InAssembly(assembly)
+                .Should()
+                .NotHaveDependencyOnAny(PersistenceAssemblies.Select(p => p.Persistence).ToArray())
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{assembly.GetName().Name}: {Describe(result)}");
+        }
+    }
+
     private static string Describe(TestResult result) =>
         result.IsSuccessful
             ? "ok"
