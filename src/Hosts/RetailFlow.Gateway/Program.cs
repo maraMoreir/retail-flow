@@ -42,7 +42,13 @@ builder.Services
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy(GatewayPolicies.Authenticated, policy => policy
         .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, GatewayPolicies.DeviceScheme)
-        .RequireAuthenticatedUser());
+        .RequireAuthenticatedUser())
+    // Back-office routes: a person or service account with the Keycloak admin role -
+    // never a store device, whatever its token says.
+    .AddPolicy(GatewayPolicies.Admin, policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context => GatewayPolicies.HasRealmRole(context.User, "admin")));
 
 // Rate limit per store, not per IP: a store is one NAT address with many tills, and one
 // misbehaving store (a sync loop after a long outage) must not starve the others.

@@ -1,7 +1,109 @@
 @page "/dispositivos"
+@using RetailFlow.Admin.Gateway
+@inject GatewayClient Gateway
 
 <PageTitle>Dispositivos · RetailFlow Admin</PageTitle>
 
 <h1>Dispositivos</h1>
-<p>Enrollment com token de uso único, anel de atualização e versão de contrato de cada Store Edge (ADR-0023, 0025, 0026).</p>
-<p class="pending">Fase 3.</p>
+<p>Store Edges da rede: anel de atualização, versão, último contato e o estágio do certificado A1 (ADR-0025, 0026).</p>
+
+<section class="toolbar">
+    <label>
+        Loja
+        <input @bind="_store" placeholder="id da loja (uuid)" />
+    </label>
+    <button @onclick="IssueTokenAsync" disabled="@(!Guid.TryParse(_store, out _))">Gerar token de enrollment</button>
+    <button class="secondary" @onclick="LoadAsync">Atualizar</button>
+</section>
+
+@if (_issued is not null)
+{
+    <p class="notice">
+        Token de uso único: <code>@_issued.Token</code>, válido até @_issued.ExpiresAt.ToLocalTime().ToString("dd/MM HH:mm").
+        Ele aparece só agora; o servidor guarda apenas o hash. No Edge: <code>RetailFlow.StoreEdge --enroll &lt;token&gt;</code>.
+    </p>
+}
+
+@if (_error is not null)
+{
+    <p class="error">@_error</p>
+}
+
+@if (_devices is null)
+{
+    if (_error is null)
+    {
+        <p class="muted">Carregando…</p>
+    }
+}
+else if (_devices.Count == 0)
+{
+    <p class="muted">Nenhum dispositivo registrado.</p>
+}
+else
+{
+    <table>
+        <thead>
+            <tr><th>Dispositivo</th><th>Loja</th><th>Status</th><th>Anel</th><th>Versão</th><th>Atualização</th><th>Último contato</th><th>A1</th><th>Alertas</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var d in _devices)
+            {
+                <tr class="@(d.Silent || d.Alerts.Count > 0 ? "attention" : null)">
+                    <td><code>@Short(d.Id)</code></td>
+                    <td><code>@Short(d.Store)</code></td>
+                    <td>@d.Status</td>
+                    <td>@d.Ring</td>
+                    <td>@(d.Version ?? "—")</td>
+                    <td>@d.UpdateStatus</td>
+                    <td>@(d.LastSeen?.ToLocalTime().ToString("dd/MM HH:mm") ?? "nunca")@(d.Silent ? " · silencioso" : "")</td>
+                    <td>@(d.CertificateNotAfter is { } until ? $"{until.ToLocalTime():dd/MM/yyyy} ({d.CertificateStage})" : "—")</td>
+                    <td>@string.Join("; ", d.Alerts)</td>
+                    <td>
+                        @if (d.Status == "Active")
+                        {
+                            <button class="danger" @onclick="() => RevokeAsync(d.Id)">Revogar</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<DeviceRow>? _devices;
+    private EnrollmentToken? _issued;
+    private string? _store;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync() => await Guard(async () => _devices = await Gateway.DevicesAsync());
+
+    private async Task IssueTokenAsync()
+    {
+        if (Guid.TryParse(_store, out var store)) await Guard(async () => _issued = await Gateway.EnrollmentTokenAsync(store));
+    }
+
+    private async Task RevokeAsync(Guid device) => await Guard(async () =>
+    {
+        await Gateway.RevokeAsync(device);
+        _devices = await Gateway.DevicesAsync();
+    });
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Gateway indisponível ou recusou a chamada: {ex.Message}";
+        }
+    }
+
+    private static string Short(Guid id) => id.ToString()[..8];
+}

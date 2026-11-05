@@ -1,7 +1,104 @@
 @page "/divergencias"
+@using RetailFlow.Admin.Gateway
+@inject GatewayClient Gateway
+@inject TimeProvider Time
 
 <PageTitle>Divergências · RetailFlow Admin</PageTitle>
 
 <h1>Divergências</h1>
-<p>Tudo que o ERP rejeitou ou que não bateu na reconciliação diária, com dono e prazo.</p>
-<p class="pending">Fase 4.</p>
+<p>Tudo o que o ERP rejeitou ou que não bateu na reconciliação diária, com dono e prazo (ADR-0024). Fechar exige dizer como foi resolvido.</p>
+
+<section class="toolbar">
+    <button class="secondary" @onclick="LoadAsync">Atualizar</button>
+    @if (_divergences is { Count: > 0 })
+    {
+        <span class="muted">@_divergences.Count abertas · @_divergences.Count(Overdue) vencidas</span>
+    }
+</section>
+
+@if (_error is not null)
+{
+    <p class="error">@_error</p>
+}
+
+@if (_divergences is null)
+{
+    if (_error is null)
+    {
+        <p class="muted">Carregando…</p>
+    }
+}
+else if (_divergences.Count == 0)
+{
+    <p class="muted">Nenhuma divergência aberta.</p>
+}
+else
+{
+    <table>
+        <thead>
+            <tr><th>Tipo</th><th>Referência</th><th>Detalhe</th><th>Dono</th><th>Prazo</th><th>Resolução</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var d in _divergences)
+            {
+                <tr class="@(Overdue(d) ? "attention" : null)">
+                    <td>@Label(d.Kind)</td>
+                    <td><code>@d.Reference</code></td>
+                    <td>@d.Detail</td>
+                    <td>@d.Owner</td>
+                    <td>@d.DueAt.ToLocalTime().ToString("dd/MM HH:mm")@(Overdue(d) ? " · vencida" : "")</td>
+                    <td class="resolve">
+                        <input @bind="_notes[d.Id]" placeholder="como foi resolvida" />
+                        <button @onclick="() => ResolveAsync(d.Id)" disabled="@string.IsNullOrWhiteSpace(_notes.GetValueOrDefault(d.Id))">Fechar</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private IReadOnlyList<DivergenceRow>? _divergences;
+    private readonly Dictionary<Guid, string?> _notes = [];
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _divergences = await Gateway.DivergencesAsync();
+            foreach (var d in _divergences) _notes.TryAdd(d.Id, null);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Gateway indisponível ou recusou a chamada: {ex.Message}";
+        }
+    }
+
+    private async Task ResolveAsync(Guid id)
+    {
+        try
+        {
+            await Gateway.ResolveAsync(id, _notes[id]!);
+            _notes.Remove(id);
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Não foi possível fechar: {ex.Message}";
+        }
+    }
+
+    private bool Overdue(DivergenceRow d) => d.DueAt < Time.GetUtcNow();
+
+    private static string Label(string kind) => kind switch
+    {
+        "RejectedByErp" => "Rejeitada pelo ERP",
+        "MissingInErp" => "Ausente no ERP",
+        "UnknownToPdv" => "Desconhecida no PDV",
+        _ => kind,
+    };
+}

@@ -49,4 +49,21 @@ app.MapPost("/erp/v1/push/{tenant:guid}/prices", (Guid tenant, IReadOnlyList<Pri
     return Results.Accepted(value: new { received = prices.Count });
 });
 
+// The divergence queue for the Admin (through the gateway's admin-only /erp route): what
+// the ERP refused or the daily reconciliation found, each with an owner and a deadline.
+app.MapGet("/erp/v1/divergences", async (Guid tenant, ErpStore store, CancellationToken ct) =>
+    (await store.OpenDivergencesAsync(TenantId.From(tenant), ct)).Select(d => new
+    {
+        d.Id, Kind = d.Kind.ToString(), d.Reference, d.Detail, d.Owner, d.DueAt,
+    }));
+
+app.MapPost("/erp/v1/divergences/{id:guid}/resolve", async (Guid id, Guid tenant, ResolveDivergence body, ErpStore store, CancellationToken ct) =>
+    string.IsNullOrWhiteSpace(body.Resolution)
+        ? Results.Problem(statusCode: 400, title: "divergences.resolution_required")
+        : await store.ResolveDivergenceAsync(TenantId.From(tenant), id, body.ResolvedBy ?? "admin", body.Resolution, ct)
+            ? Results.NoContent()
+            : Results.NotFound());
+
 app.Run();
+
+internal sealed record ResolveDivergence(string Resolution, string? ResolvedBy);

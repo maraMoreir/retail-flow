@@ -5,9 +5,18 @@
   "registrationAllowed": false,
   "roles": {
     "realm": [
-      { "name": "admin", "description": "Full administrative access - AdminOnly policy" },
-      { "name": "manager", "description": "Store manager - Manager policy (inventory, approvals)" },
-      { "name": "customer", "description": "Storefront customer - Customer policy" }
+      {
+        "name": "admin",
+        "description": "Full administrative access - AdminOnly policy"
+      },
+      {
+        "name": "manager",
+        "description": "Store manager - Manager policy (inventory, approvals)"
+      },
+      {
+        "name": "customer",
+        "description": "Storefront customer - Customer policy"
+      }
     ]
   },
   "clients": [
@@ -33,6 +42,30 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "retailflow-admin",
+      "name": "RetailFlow Admin (service account)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "retailflow-admin-dev-secret",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "retailflow-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "retailflow-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -44,8 +77,17 @@
       "enabled": true,
       "emailVerified": true,
       "requiredActions": [],
-      "credentials": [{ "type": "password", "value": "retailflow-dev", "temporary": false }],
-      "realmRoles": ["admin", "manager"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "retailflow-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "admin",
+        "manager"
+      ]
     },
     {
       "username": "customer.demo",
@@ -55,8 +97,24 @@
       "enabled": true,
       "emailVerified": true,
       "requiredActions": [],
-      "credentials": [{ "type": "password", "value": "retailflow-dev", "temporary": false }],
-      "realmRoles": ["customer"]
+      "credentials": [
+        {
+          "type": "password",
+          "value": "retailflow-dev",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "customer"
+      ]
+    },
+    {
+      "username": "service-account-retailflow-admin",
+      "enabled": true,
+      "serviceAccountClientId": "retailflow-admin",
+      "realmRoles": [
+        "admin"
+      ]
     }
   ]
 }
