@@ -19,7 +19,14 @@ public static class NfeSigner
 {
     public sealed record SignedDocument(XDocument Document, string DigestValue);
 
-    public static SignedDocument Sign(XDocument document, X509Certificate2 certificate)
+    /// <summary>Signs the NF-e/NFC-e (infNFe).</summary>
+    public static SignedDocument Sign(XDocument document, X509Certificate2 certificate) => Sign(document, certificate, "infNFe");
+
+    /// <summary>
+    /// Signs the element carrying the Id: infNFe, infEvento (cancellation) or infInut
+    /// (inutilização). The signature goes in that element's parent, as each schema expects.
+    /// </summary>
+    public static SignedDocument Sign(XDocument document, X509Certificate2 certificate, string signedElement)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(certificate);
@@ -27,9 +34,9 @@ public static class NfeSigner
             ?? throw new InvalidOperationException("The A1 certificate has no RSA private key.");
 
         var xml = ToXmlDocument(document);
-        var infNFe = (XmlElement?)xml.GetElementsByTagName("infNFe", Nfce.NfceXmlBuilder.Ns.NamespaceName)[0]
-            ?? throw new InvalidOperationException("No infNFe to sign.");
-        var id = infNFe.GetAttribute("Id");
+        var target = (XmlElement?)xml.GetElementsByTagName(signedElement, Nfce.NfceXmlBuilder.Ns.NamespaceName)[0]
+            ?? throw new InvalidOperationException($"No {signedElement} to sign.");
+        var id = target.GetAttribute("Id");
 
 #pragma warning disable CA5350, CA5384 // mandated by the NF-e specification
         var signed = new SignedXml(xml) { SigningKey = rsa };
@@ -48,7 +55,7 @@ public static class NfeSigner
         signed.ComputeSignature();
 
         var signature = signed.GetXml();
-        xml.DocumentElement!.AppendChild(xml.ImportNode(signature, deep: true));
+        target.ParentNode!.AppendChild(xml.ImportNode(signature, deep: true));
 
         return new SignedDocument(XDocument.Parse(xml.OuterXml), Convert.ToBase64String(reference.DigestValue!));
     }
