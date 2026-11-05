@@ -25,4 +25,8 @@
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.StoreEdge\RetailFlow.StoreEdge.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Erp/Recorded/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -4,6 +4,7 @@ using RetailFlow.Payments.Persistence;
 using RetailFlow.Platform.Persistence;
 using RetailFlow.Sales.Persistence;
 using RetailFlow.StockLedger.Persistence;
+using RetailFlow.StoreCatalog.Persistence;
 
 namespace RetailFlow.Api.Persistence;
 
@@ -21,5 +22,6 @@ internal static class SchemaMigrations
         await services.GetRequiredService<SalesDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<PaymentsDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<StockLedgerDbContext>().Database.MigrateAsync();
+        await services.GetRequiredService<StoreCatalogDbContext>().Database.MigrateAsync();
     }
 }

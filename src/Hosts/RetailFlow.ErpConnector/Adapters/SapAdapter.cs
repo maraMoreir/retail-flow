@@ -1,12 +1,30 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using RetailFlow.ErpIntegration.Canonical;
 using RetailFlow.ErpIntegration.Capabilities;
 using RetailFlow.ErpIntegration.Ports;
 
 namespace RetailFlow.ErpConnector.Adapters;
 
-/// <summary>SAP over REST and IDoc. Implements all four ports, all by delta.</summary>
-internal sealed class SapAdapter : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ISalesPublisher
+/// <summary>
+/// SAP S/4HANA over OData v2 (C4: "SAP · REST / IDoc"), all four ports by delta.
+///
+/// Read side: A_Product with its descriptions, and the sales pricing condition records,
+/// filtered by LastChangeDateTime. Brazilian fiscal fields (NCM, CEST, the tax matrix)
+/// live in each customer's extension fields (YY1_*) - the names below are the ones this
+/// connector's contract asks the customer to expose, validated per customer in
+/// homologação. Write side: the customer's sales inbound service (IDoc or API), behind
+/// one POST, idempotent by the sale id.
+///
+/// Watermark: "since|skip" - the change instant the cycle started from and how far into
+/// it the last saved page got, so a cycle that dies on page 40 resumes on page 41.
+/// </summary>
+internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ISalesPublisher, ISalesRegistry
 {
+    public const int PageSize = 500;
+
     public string Name => "SAP";
 
     public ErpCapabilities Capabilities { get; } = new()
@@ -17,21 +35,131 @@ internal sealed class SapAdapter : IErpAdapter, ICatalogProvider, IPriceProvider
         PublishesSales = true,
     };
 
-    public Task<Page<CatalogEntry>> GetCatalogAsync(string? watermark, CancellationToken cancellationToken = default) =>
-        throw Pending.Phase4("SAP catalog (REST, MATMAS delta)");
+    public async Task<Page<CatalogEntry>> GetCatalogAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var (since, skip) = Position(watermark);
+        var url = $"API_PRODUCT_SRV/A_Product?$format=json&$expand=to_Description&$orderby=LastChangeDateTime&$top={PageSize}&$skip={skip}" +
+                  (since is null ? string.Empty : $"&$filter=LastChangeDateTime gt datetimeoffset'{since}'");
+        var (rows, more) = await ODataAsync(url, cancellationToken);
 
-    public Task<Page<PriceEntry>> GetPricesAsync(string? watermark, CancellationToken cancellationToken = default) =>
-        throw Pending.Phase4("SAP prices (condition records, delta)");
+        var items = rows.Select(r => new CatalogEntry(
+            r.GetProperty("Product").GetString()!,
+            Description(r),
+            Text(r, "ProductStandardID"),
+            Text(r, "YY1_NCM_PRD"),
+            Text(r, "BaseUnit") ?? "UN",
+            Text(r, "YY1_CEST_PRD"),
+            Text(r, "YY1_ICMS_CST_PRD") is { } cst
+                ? new CanonicalTax(int.Parse(Text(r, "YY1_ORIGEM_PRD") ?? "0", CultureInfo.InvariantCulture), Text(r, "YY1_CFOP_PRD") ?? "5102",
+                    cst, Decimal(r, "YY1_ICMS_ALIQ_PRD"), Decimal(r, "YY1_FCP_ALIQ_PRD"), Decimal(r, "YY1_ICMS_RED_PRD"), Text(r, "YY1_PISCOFINS_PRD") ?? "Standard")
+                : null)).ToList();
 
-    public Task<Page<StockEntry>> GetStockAsync(string? watermark, CancellationToken cancellationToken = default) =>
-        throw Pending.Phase4("SAP stock (delta)");
+        return Next(items, rows, since, skip, more, "LastChangeDateTime");
+    }
 
-    public Task PublishSalesAsync(IReadOnlyList<Guid> saleIds, CancellationToken cancellationToken = default) =>
-        throw Pending.Phase4("SAP sales (IDoc)");
-}
+    public async Task<Page<PriceEntry>> GetPricesAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var (since, skip) = Position(watermark);
+        var url = $"API_SLSPRICINGCONDITIONRECORD_SRV/A_SlsPrcgCndnRecdValidity?$format=json&$expand=to_SlsPrcgConditionRecord" +
+                  $"&$orderby=LastChangeDateTime&$top={PageSize}&$skip={skip}" +
+                  (since is null ? string.Empty : $"&$filter=LastChangeDateTime gt datetimeoffset'{since}'");
+        var (rows, more) = await ODataAsync(url, cancellationToken);
 
-internal static class Pending
-{
-    public static NotImplementedException Phase4(string what) =>
-        new($"{what}: lands in Fase 4 (docs/CRONOGRAMA.md).");
+        var items = rows.Select(r => new PriceEntry(
+            r.GetProperty("Material").GetString()!,
+            decimal.Parse(r.GetProperty("to_SlsPrcgConditionRecord").GetProperty("ConditionRateValue").GetString()!, CultureInfo.InvariantCulture),
+            ODataDate(r.GetProperty("ConditionValidityStartDate").GetString()!),
+            r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null)).ToList();
+
+        return Next(items, rows, since, skip, more, "LastChangeDateTime");
+    }
+
+    public async Task<Page<StockEntry>> GetStockAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var (since, skip) = Position(watermark);
+        var url = $"API_MATERIAL_STOCK_SRV/A_MatlStkInAcctMod?$format=json&$top={PageSize}&$skip={skip}";
+        var (rows, more) = await ODataAsync(url, cancellationToken);
+        var items = rows.Select(r => new StockEntry(
+            r.GetProperty("Material").GetString()!, r.GetProperty("Plant").GetString()!,
+            decimal.Parse(r.GetProperty("MatlWrhsStkQtyInMatlBaseUnit").GetString()!, CultureInfo.InvariantCulture))).ToList();
+        return new Page<StockEntry>(items, more ? $"{since}|{skip + rows.Count}" : $"{since}|0", !more);
+    }
+
+    public async Task<SalePublication> PublishSaleAsync(CanonicalSale sale, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sale);
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("ZRETAILFLOW_SALES_SRV/Sales", UriKind.Relative))
+        {
+            Content = JsonContent.Create(sale),
+        };
+        request.Headers.Add("Idempotency-Key", sale.SaleId.ToString());
+        using var response = await http.SendAsync(request, cancellationToken);
+        return await Verdict(response, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Guid>> RegisteredSalesAsync(DateOnly businessDate, CancellationToken cancellationToken = default)
+    {
+        var (rows, _) = await ODataAsync($"ZRETAILFLOW_SALES_SRV/Sales?$format=json&$select=SaleId&$filter=BusinessDate eq datetime'{businessDate:yyyy-MM-dd}T00:00:00'", cancellationToken);
+        return [.. rows.Select(r => Guid.Parse(r.GetProperty("SaleId").GetString()!))];
+    }
+
+    /// <summary>201/200: taken. 409: already there - the same sale twice is one sale. Other 4xx: refused, a divergence.</summary>
+    internal static async Task<SalePublication> Verdict(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode) return SalePublication.Ok(response.Headers.Location?.ToString());
+        if (response.StatusCode == HttpStatusCode.Conflict) return SalePublication.Ok(null);
+        if ((int)response.StatusCode is >= 400 and < 500)
+        {
+            return SalePublication.Refused($"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(cancellationToken)}");
+        }
+
+        response.EnsureSuccessStatusCode(); // 5xx: transient, let the message retry
+        return SalePublication.Refused("unreachable");
+    }
+
+    private async Task<(List<JsonElement> Rows, bool More)> ODataAsync(string url, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync(new Uri(url, UriKind.Relative), cancellationToken);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var d = doc.RootElement.GetProperty("d");
+        var rows = d.GetProperty("results").EnumerateArray().Select(e => e.Clone()).ToList();
+        return (rows, d.TryGetProperty("__next", out _));
+    }
+
+    private static Page<T> Next<T>(List<T> items, List<JsonElement> rows, string? since, int skip, bool more, string changeField)
+    {
+        if (more) return new Page<T>(items, $"{since}|{skip + rows.Count}", false);
+
+        // Last page: the next cycle starts after the latest change seen in this one.
+        var latest = rows.Select(r => r.TryGetProperty(changeField, out var c) && c.GetString() is { } s ? ODataDate(s) : (DateTimeOffset?)null).Max();
+        var newSince = latest?.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) ?? since;
+        return new Page<T>(items, $"{newSince}|0", true);
+    }
+
+    private static (string? Since, int Skip) Position(string? watermark)
+    {
+        if (string.IsNullOrEmpty(watermark)) return (null, 0);
+        var parts = watermark.Split('|');
+        return (string.IsNullOrEmpty(parts[0]) ? null : parts[0], parts.Length > 1 ? int.Parse(parts[1], CultureInfo.InvariantCulture) : 0);
+    }
+
+    /// <summary>OData v2 dates: "/Date(1731628800000)/" or "/Date(1731628800000+0000)/".</summary>
+    internal static DateTimeOffset ODataDate(string value)
+    {
+        var digits = new string(value.SkipWhile(c => !char.IsAsciiDigit(c) && c != '-').TakeWhile(c => char.IsAsciiDigit(c) || c == '-').ToArray());
+        return DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(digits, CultureInfo.InvariantCulture));
+    }
+
+    private static string Description(JsonElement r) =>
+        r.TryGetProperty("to_Description", out var d) && d.TryGetProperty("results", out var list)
+            ? list.EnumerateArray().Where(x => x.GetProperty("Language").GetString() is "PT" or "pt").Select(x => x.GetProperty("ProductDescription").GetString()).FirstOrDefault()
+              ?? list.EnumerateArray().Select(x => x.GetProperty("ProductDescription").GetString()).FirstOrDefault() ?? string.Empty
+            : string.Empty;
+
+    private static string? Text(JsonElement r, string name) =>
+        r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;
+
+    private static decimal Decimal(JsonElement r, string name) =>
+        Text(r, name) is { } s ? decimal.Parse(s, CultureInfo.InvariantCulture) : 0m;
 }

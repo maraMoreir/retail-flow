@@ -79,7 +79,17 @@ public static class DependencyInjection
                 opts.Discovery.IncludeAssembly(assembly);
             }
 
-            opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
+            var rabbit = opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
+
+            // A host that consumes integration events names its own queue; it is bound to
+            // the fanout exchange, so each consumer has its own queue, retries and dead
+            // letters, and a slow one never holds the others back (ADR-0008).
+            var listenQueue = configuration["Messaging:ListenQueue"];
+            if (!string.IsNullOrWhiteSpace(listenQueue))
+            {
+                rabbit.BindExchange(IntegrationEventsExchange, Wolverine.RabbitMQ.ExchangeType.Fanout).ToQueue(listenQueue);
+                opts.ListenToRabbitQueue(listenQueue);
+            }
 
             // Transactional outbox/inbox (ADR-0003): an envelope is persisted in Postgres
             // in the SAME transaction as the business change - a module DbContext enrolled

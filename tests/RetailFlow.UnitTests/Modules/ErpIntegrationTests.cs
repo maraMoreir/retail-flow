@@ -12,11 +12,12 @@ namespace RetailFlow.UnitTests.Modules;
 public class ErpIntegrationTests
 {
     private static readonly TenantId Client = TenantId.From(Guid.CreateVersion7());
+    private static readonly HttpClient Http = new() { BaseAddress = new Uri("http://erp.test/") };
 
     [Fact]
     public void Sap_SyncsEverythingByDelta()
     {
-        var pipeline = CapabilityResolver.Resolve(new SapAdapter());
+        var pipeline = CapabilityResolver.Resolve(new SapAdapter(Http));
 
         Assert.Equal(
             [new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Price, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.Delta)],
@@ -27,7 +28,7 @@ public class ErpIntegrationTests
     [Fact]
     public void Protheus_HasNoPriceStep_BecausePriceComesWithTheCatalog()
     {
-        var pipeline = CapabilityResolver.Resolve(new ProtheusAdapter());
+        var pipeline = CapabilityResolver.Resolve(new ProtheusAdapter(Http));
 
         Assert.Equal([new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.FullSnapshot)], pipeline.Steps);
         Assert.DoesNotContain(typeof(IPriceProvider), typeof(ProtheusAdapter).GetInterfaces());
@@ -36,7 +37,7 @@ public class ErpIntegrationTests
     [Fact]
     public void Sankhya_HasNoStockStep_AndReceivesPricesByPush()
     {
-        var pipeline = CapabilityResolver.Resolve(new SankhyaAdapter());
+        var pipeline = CapabilityResolver.Resolve(new SankhyaAdapter(new FolderFileDrop("in", "out")));
 
         Assert.Equal([new(SyncEntity.Catalog, SyncMode.FullSnapshot), new(SyncEntity.Price, SyncMode.Push)], pipeline.Steps);
         Assert.DoesNotContain(typeof(IStockProvider), typeof(SankhyaAdapter).GetInterfaces());
