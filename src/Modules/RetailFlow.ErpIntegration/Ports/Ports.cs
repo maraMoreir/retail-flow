@@ -3,9 +3,9 @@ using RetailFlow.ErpIntegration.Canonical;
 namespace RetailFlow.ErpIntegration.Ports;
 
 /// <summary>
-/// Segregated ports: four small interfaces instead of one port with seven methods. An
-/// adapter implements only what its ERP actually does - Protheus has no IPriceProvider
-/// (price comes with the catalog), Sankhya has no IStockProvider.
+/// Segregated ports: small interfaces instead of one port with seven methods. An adapter
+/// implements only what its ERP actually does - Protheus has no IPriceProvider (price
+/// comes with the catalog), Sankhya has no IStockProvider.
 /// </summary>
 public interface ICatalogProvider
 {
@@ -22,10 +22,24 @@ public interface IStockProvider
     Task<Page<StockEntry>> GetStockAsync(string? watermark, CancellationToken cancellationToken = default);
 }
 
-/// <summary>Outbound: idempotent per sale, ordered per store, never awaited by the till.</summary>
+/// <summary>Outbound: idempotent per sale (the ERP must accept the same sale twice as once), never awaited by the till.</summary>
 public interface ISalesPublisher
 {
-    Task PublishSalesAsync(IReadOnlyList<Guid> saleIds, CancellationToken cancellationToken = default);
+    Task<SalePublication> PublishSaleAsync(CanonicalSale sale, CancellationToken cancellationToken = default);
+}
+
+/// <summary>What the ERP said about a sale it was sent.</summary>
+public sealed record SalePublication(bool Accepted, string? ErpDocument, string? Reason)
+{
+    public static SalePublication Ok(string? document) => new(true, document, null);
+
+    public static SalePublication Refused(string reason) => new(false, null, reason);
+}
+
+/// <summary>Optional: the ERP can list what it registered for a day - what the daily reconciliation compares against.</summary>
+public interface ISalesRegistry
+{
+    Task<IReadOnlyList<Guid>> RegisteredSalesAsync(DateOnly businessDate, CancellationToken cancellationToken = default);
 }
 
 /// <summary>An ERP adapter declares what it can do; the ports it implements must agree.</summary>

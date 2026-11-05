@@ -1,0 +1,44 @@
+{
+  "d": {
+    "results": [
+      {
+        "__metadata": { "type": "API_PRODUCT_SRV.A_ProductType" },
+        "Product": "7891000100103",
+        "ProductType": "HAWA",
+        "BaseUnit": "UN",
+        "ProductStandardID": "7891000100103",
+        "LastChangeDateTime": "/Date(1763164800000+0000)/",
+        "YY1_NCM_PRD": "09012100",
+        "YY1_CEST_PRD": "",
+        "YY1_ORIGEM_PRD": "0",
+        "YY1_CFOP_PRD": "5102",
+        "YY1_ICMS_CST_PRD": "Taxed",
+        "YY1_ICMS_ALIQ_PRD": "18.00",
+        "YY1_PISCOFINS_PRD": "Standard",
+        "to_Description": {
+          "results": [
+            { "Product": "7891000100103", "Language": "EN", "ProductDescription": "COFFEE 500G" },
+            { "Product": "7891000100103", "Language": "PT", "ProductDescription": "CAFE TORRADO 500G" }
+          ]
+        }
+      },
+      {
+        "__metadata": { "type": "API_PRODUCT_SRV.A_ProductType" },
+        "Product": "7896045504831",
+        "ProductType": "HAWA",
+        "BaseUnit": "UN",
+        "ProductStandardID": "7896045504831",
+        "LastChangeDateTime": "/Date(1763168400000+0000)/",
+        "YY1_NCM_PRD": "22030000",
+        "YY1_CEST_PRD": "0302100",
+        "YY1_ORIGEM_PRD": "0",
+        "YY1_CFOP_PRD": "5405",
+        "YY1_ICMS_CST_PRD": "StAlreadyWithheld",
+        "YY1_ICMS_ALIQ_PRD": "0",
+        "YY1_PISCOFINS_PRD": "Monophasic",
+        "to_Description": { "results": [ { "Product": "7896045504831", "Language": "PT", "ProductDescription": "CERVEJA LATA 350ML" } ] }
+      }
+    ],
+    "__next": "https://erp.test/sap/opu/odata/sap/API_PRODUCT_SRV/A_Product?$skiptoken=2"
+  }
+}

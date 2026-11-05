@@ -194,6 +194,7 @@ public class ModuleDependencyTests
             ("RetailFlow.Sales.Persistence", "RetailFlow.Sales"),
             ("RetailFlow.Payments.Persistence", "RetailFlow.Payments"),
             ("RetailFlow.StockLedger.Persistence", "RetailFlow.StockLedger"),
+            ("RetailFlow.StoreCatalog.Persistence", "RetailFlow.StoreCatalog"),
         ];
 
     [Fact]

@@ -1,0 +1,117 @@
+extern alias erphost;
+
+using System.Net;
+using erphost::RetailFlow.ErpConnector;
+using erphost::RetailFlow.ErpConnector.Storage;
+using erphost::RetailFlow.ErpConnector.Sync;
+using Microsoft.Extensions.Time.Testing;
+using Npgsql;
+using RetailFlow.Contracts.Sales;
+using RetailFlow.ErpIntegration.Canonical;
+using RetailFlow.ErpIntegration.Divergences;
+using RetailFlow.SharedKernel.Identity;
+using Testcontainers.PostgreSql;
+
+namespace RetailFlow.IntegrationTests.Erp;
+
+/// <summary>The connector's own schema on real Postgres, and the sale publication against a simulated SAP.</summary>
+public sealed class ErpConnectorTests : IAsyncLifetime
+{
+    private static readonly TenantId Tenant = TenantId.From(Guid.CreateVersion7());
+
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:16-alpine").Build();
+    private NpgsqlDataSource _db = null!;
+    private ErpStore _store = null!;
+
+    public async Task InitializeAsync()
+    {
+        await _postgres.StartAsync();
+        _db = NpgsqlDataSource.Create(_postgres.GetConnectionString());
+        _store = new ErpStore(_db, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        await _store.EnsureSchemaAsync();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _db.DisposeAsync();
+        await _postgres.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task TheDePara_GivesOneInternalId_EvenToConcurrentSyncs()
+    {
+        var ids = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => _store.GetOrCreateAsync(Tenant, SyncEntity.Catalog, "000123")));
+
+        Assert.Single(ids.Distinct());
+        Assert.Equal(ids[0], await _store.ResolveAsync(Tenant, SyncEntity.Catalog, "000123"));
+        Assert.NotEqual(ids[0], await _store.GetOrCreateAsync(Tenant, SyncEntity.Catalog, "000124"));
+    }
+
+    [Fact]
+    public async Task TheSameOpenDivergence_IsNotQueuedTwice()
+    {
+        Divergence D() => new(Guid.CreateVersion7(), Tenant, DivergenceKind.MissingInErp, "sale-1", "missing", "owner", DateTimeOffset.UtcNow.AddDays(2));
+
+        await _store.EnqueueAsync([D()]);
+        await _store.EnqueueAsync([D()]); // the daily job found it again
+
+        Assert.Single(await _store.OpenDivergencesAsync(Tenant));
+    }
+
+    [Fact]
+    public async Task Watermarks_ArePerClientAndEntity()
+    {
+        await _store.SaveAsync(Tenant, SyncEntity.Catalog, "2026-11-14T00:00:00Z|0");
+        await _store.SaveAsync(Tenant, SyncEntity.Catalog, "2026-11-15T00:00:00Z|0");
+
+        Assert.Equal("2026-11-15T00:00:00Z|0", await _store.GetAsync(Tenant, SyncEntity.Catalog));
+        Assert.Null(await _store.GetAsync(Tenant, SyncEntity.Price));
+    }
+
+    [Fact]
+    public async Task ASale_IsPublishedOnce_AndARefusalBecomesADivergence()
+    {
+        var calls = 0;
+        var status = HttpStatusCode.Created;
+        var clients = new ErpClients(
+            [new ErpClientOptions { TenantId = Tenant.Value, Adapter = "SAP", BaseUrl = new Uri("https://erp.test/"), DivergenceOwner = "time-integracao" }],
+            new StubFactory(_ =>
+            {
+                calls++;
+                return new HttpResponseMessage(status) { Content = new StringContent("{\"error\":\"material bloqueado\"}") };
+            }));
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+
+        var accepted = Sale();
+        await SaleCompletedHandler.Handle(accepted, clients, _store, time, default);
+        await SaleCompletedHandler.Handle(accepted, clients, _store, time, default); // redelivered by the broker
+
+        Assert.Equal(1, calls);
+        Assert.True(await _store.WasPublishedAsync(Tenant, accepted.SaleId));
+
+        status = HttpStatusCode.BadRequest;
+        var refused = Sale();
+        await SaleCompletedHandler.Handle(refused, clients, _store, time, default);
+
+        Assert.False(await _store.WasPublishedAsync(Tenant, refused.SaleId));
+        var divergence = Assert.Single(await _store.OpenDivergencesAsync(Tenant), d => d.Reference == refused.SaleId.ToString());
+        Assert.Equal((DivergenceKind.RejectedByErp, "time-integracao"), (divergence.Kind, divergence.Owner));
+        Assert.Contains("material bloqueado", divergence.Detail, StringComparison.Ordinal);
+    }
+
+    private static SaleCompletedV1 Sale() => new(
+        Guid.CreateVersion7(), Tenant.Value, Guid.CreateVersion7(), Guid.CreateVersion7(), new DateOnly(2026, 11, 14), "003", 1, Guid.CreateVersion7(),
+        "BRL", 12.90m, 0m, 12.90m, DateTimeOffset.UtcNow,
+        [new SaleCompletedV1.Line(1, "7891000100103", 1, 12.90m, 0m, 12.90m)], [new SaleCompletedV1.Tender("cash", 20m, null, null)]);
+
+    private sealed class StubFactory(Func<HttpRequestMessage, HttpResponseMessage> respond) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new Handler(respond));
+
+        private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                Task.FromResult(respond(request));
+        }
+    }
+}

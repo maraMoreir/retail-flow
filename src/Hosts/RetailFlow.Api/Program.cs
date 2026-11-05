@@ -14,6 +14,7 @@ using RetailFlow.Api.Tenancy;
 using RetailFlow.Payments.Persistence;
 using RetailFlow.Sales.Persistence;
 using RetailFlow.StockLedger.Persistence;
+using RetailFlow.StoreCatalog.Persistence;
 using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
 using RetailFlow.DeviceManagement.Contracts;
@@ -45,7 +46,8 @@ try
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
-        typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
+        typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly,
+        typeof(RetailFlow.Api.Catalog.CatalogChangedHandler).Assembly);
 
     // The Api hosts sales, returns, cash, payments, the catalog replica and devices (C4).
     // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
@@ -54,7 +56,8 @@ try
         .AddCashierPersistence(postgres)
         .AddSalesPersistence(postgres)
         .AddPaymentsPersistence(postgres)
-        .AddStockLedgerPersistence(postgres);
+        .AddStockLedgerPersistence(postgres)
+        .AddStoreCatalogPersistence(postgres);
     builder.Services.AddSingleton<RequestContext>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<CashSessionOpener>();

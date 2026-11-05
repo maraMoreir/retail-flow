@@ -62,9 +62,8 @@ internal static class EdgeSyncEndpoints
             return Results.Ok(new EdgeSyncResponse(verdicts));
         });
 
-        // Catalog and price deltas for the store's replica. The feed is filled by the ERP
-        // Connector (Fase 5); until then there is nothing newer than what the store has.
-        edge.MapGet("/catalog", () => Results.NoContent());
+        // Catalog and price deltas for the store's replica, fed by the ERP Connector's events.
+        edge.MapGet("/catalog", Catalog.CatalogFeedEndpoint.GetAsync);
 
         return app;
     }
