@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Returns\RetailFlow.Returns.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
   </ItemGroup>
 
 </Project>

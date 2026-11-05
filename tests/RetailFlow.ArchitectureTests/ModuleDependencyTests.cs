@@ -11,7 +11,7 @@ namespace RetailFlow.ArchitectureTests;
 /// Layers (dependencies point downwards, never up):
 ///   3  Returns
 ///   2  Sales
-///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration
+///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration, DeviceManagement
 ///   0  Contracts, SharedKernel
 /// </summary>
 public class ModuleDependencyTests
@@ -27,7 +27,8 @@ public class ModuleDependencyTests
     private const string Hosts = "RetailFlow.Api";
     private static readonly string[] AllModules =
         ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal", "RetailFlow.Returns",
-         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration"];
+         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration",
+         "RetailFlow.DeviceManagement"];
 
     [Fact]
     public void SharedKernel_DependsOnNothing()
@@ -88,6 +89,7 @@ public class ModuleDependencyTests
         ["RetailFlow.StockLedger"] = [],
         ["RetailFlow.Fiscal"] = [],
         ["RetailFlow.ErpIntegration"] = [],
+        ["RetailFlow.DeviceManagement"] = [],
     };
 
     [Fact]
