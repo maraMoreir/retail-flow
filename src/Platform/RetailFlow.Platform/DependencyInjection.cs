@@ -109,7 +109,10 @@ public static class DependencyInjection
             });
 
             opts.UseEntityFrameworkCoreTransactions();
-            opts.Policies.AutoApplyTransactions();
+            // No AutoApplyTransactions: every write path owns its transaction explicitly
+            // (SharedTransaction + IDbContextOutbox for a sale). The automatic policy also
+            // broke code generation for handlers that resolve a DbContext ("Frame chain is
+            // being re-arranged"), and such a handler drops every message it receives.
 
             opts.UseFluentValidation();
 
