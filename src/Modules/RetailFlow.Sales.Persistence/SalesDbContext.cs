@@ -84,6 +84,7 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
             b.Property(l => l.NetAmount).HasColumnName("net_amount").HasColumnType("numeric(15,2)");
             b.Property(l => l.Cancelled).HasColumnName("cancelled");
             b.Property(l => l.CancellationReason).HasColumnName("cancellation_reason");
+            b.Property(l => l.PricingContext).HasColumnName("pricing_context").HasColumnType("jsonb");
             b.HasIndex(l => new { l.TenantId, l.SaleId, l.LineNumber, l.BusinessDate }).IsUnique().HasDatabaseName("sale_items_line_uk");
         });
     }
@@ -161,4 +162,7 @@ internal sealed class SaleLineRow
     public bool Cancelled { get; set; }
 
     public string? CancellationReason { get; set; }
+
+    /// <summary>Why the line costs what it costs (ADR-0009), as JSON.</summary>
+    public string? PricingContext { get; set; }
 }

@@ -61,6 +61,10 @@ namespace RetailFlow.Sales.Persistence.Migrations
                         .HasColumnType("numeric(15,2)")
                         .HasColumnName("net_amount");
 
+                    b.Property<string>("PricingContext")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("pricing_context");
+
                     b.Property<string>("ProductCode")
                         .IsRequired()
                         .HasMaxLength(64)

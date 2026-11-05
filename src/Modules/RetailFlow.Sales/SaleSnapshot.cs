@@ -32,7 +32,8 @@ public sealed record SaleLineSnapshot(
     decimal LineDiscount,
     decimal AllocatedDiscount,
     bool Cancelled,
-    string? CancellationReason);
+    string? CancellationReason,
+    RetailFlow.StoreCatalog.Pricing.PricingContext? Pricing = null);
 
 /// <summary>Port for storing sales. Lookups by the natural key are how a duplicate is caught.</summary>
 public interface ISaleRepository
