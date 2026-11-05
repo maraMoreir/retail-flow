@@ -24,6 +24,7 @@
     <Project Path="src/Hosts/RetailFlow.Gateway/RetailFlow.Gateway.csproj" />
     <Project Path="src/Hosts/RetailFlow.OutboxRelay/RetailFlow.OutboxRelay.csproj" />
     <Project Path="src/Hosts/RetailFlow.StoreEdge/RetailFlow.StoreEdge.csproj" />
+    <Project Path="src/Hosts/RetailFlow.Admin/RetailFlow.Admin.csproj" />
     <Project Path="src/Hosts/RetailFlow.Api/RetailFlow.Api.csproj" />
     <Project Path="src/Hosts/RetailFlow.Workers/RetailFlow.Workers.csproj" />
   </Folder>
