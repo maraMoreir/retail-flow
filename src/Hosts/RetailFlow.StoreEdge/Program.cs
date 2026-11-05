@@ -4,6 +4,7 @@ using RetailFlow.StoreEdge;
 using RetailFlow.StoreEdge.Cashier;
 using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
+using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Sales;
@@ -35,6 +36,7 @@ builder.Services.AddSingleton<IEdgeSchema, SalesSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CatalogSchema>();
 builder.Services.AddSingleton<IEdgeSchema, FiscalSchema>();
 builder.Services.AddSingleton<IEdgeSchema, TefSchema>();
+builder.Services.AddSingleton<IEdgeSchema, DeviceSchema>();
 builder.Services.AddSingleton(sp =>
 {
     var edge = sp.GetRequiredService<IOptions<EdgeOptions>>().Value;
@@ -73,14 +75,28 @@ builder.Services.AddHttpClient<ISefazClient, SefazSoapClient>((http, sp) =>
     return handler;
 });
 
-builder.Services.AddHttpClient(CloudSyncWorker.HttpClientName, (sp, client) =>
+// Fleet (ADR-0025/0026): the device identity, its token, check-in and the update agent.
+builder.Services.AddSingleton<EdgeIdentity>();
+builder.Services.AddSingleton(builder.Configuration.GetSection("Fleet").Get<FleetSettings>() ?? new FleetSettings());
+builder.Services.AddSingleton(builder.Configuration.GetSection("Updates").Get<UpdateSettings>() ?? new UpdateSettings());
+builder.Services.AddSingleton<IStagedHealthCheck, ProcessHealthCheck>();
+builder.Services.AddSingleton<UpdateAgent>();
+builder.Services.AddTransient<DeviceTokenHandler>();
+builder.Services.AddHttpClient(UpdateAgent.CloudPackages, client => client.Timeout = TimeSpan.FromMinutes(10));
+
+void Gateway(IServiceProvider sp, HttpClient client)
 {
     var edge = sp.GetRequiredService<IOptions<EdgeOptions>>().Value;
     client.BaseAddress = edge.GatewayUrl;
     client.Timeout = TimeSpan.FromSeconds(15);
     client.DefaultRequestHeaders.Add("X-RetailFlow-Contract", edge.ContractVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
-    client.DefaultRequestHeaders.Add("X-RetailFlow-Client", typeof(Program).Assembly.GetName().Version?.ToString() ?? "0");
-});
+    client.DefaultRequestHeaders.Add("X-RetailFlow-Client", FleetAgent.RunningVersion);
+}
+
+builder.Services.AddHttpClient(DeviceTokenHandler.AnonymousClient, Gateway);
+builder.Services.AddHttpClient(CloudSyncWorker.HttpClientName, Gateway).AddHttpMessageHandler<DeviceTokenHandler>();
+builder.Services.AddSingleton<FleetAgent>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
 builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
@@ -93,6 +109,24 @@ var app = builder.Build();
 await app.Services.GetRequiredService<LocalDatabase>().EnsureCreatedAsync();
 await app.Services.GetRequiredService<EdgeCatalog>().LoadAsync();
 
+// Staged-build smoke test (ADR-0025): the update agent runs the new build with this flag
+// before activating it. Opening the database under its key and loading the catalog is
+// what a broken build would fail at; reaching here means it did not.
+if (args.Contains("--health-check"))
+{
+    return 0;
+}
+
+// First run: the technician enrolls the machine with the Admin's one-time token.
+if (Array.IndexOf(args, "--enroll") is var at and >= 0 && at + 1 < args.Length)
+{
+    var identity = app.Services.GetRequiredService<EdgeIdentity>();
+    var device = await identity.EnrollAsync(app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(DeviceTokenHandler.AnonymousClient), args[at + 1]);
+    Console.WriteLine($"Enrolled as device {device}.");
+    return 0;
+}
+
 app.MapLocalApi();
 
 await app.RunAsync();
+return 0;
