@@ -9,23 +9,22 @@ namespace RetailFlow.Api.Catalog;
 /// The catalog replica's door from the ERP Connector (C4: ErpIntegration "escreve
 /// catálogo, preço e estoque" - by event, never by reaching into this schema). Upserts,
 /// so a redelivered event changes nothing.
+///
+/// The handler takes the DbContext itself, not a service wrapping it: Wolverine's code
+/// generation builds a DbContext dependency inline, but falls back to service location for
+/// the wrapper and then fails to compose it with the EF transaction middleware - and a
+/// handler Wolverine cannot build silently drops every message (found by the feed test).
 /// </summary>
 public static class CatalogChangedHandler
 {
-    public static async Task Handle(CatalogChangedV1 change, CatalogReplica replica, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(replica);
-        await replica.ApplyAsync(change, cancellationToken);
-    }
+    public static Task Handle(CatalogChangedV1 change, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
+        new CatalogReplica(db, time).ApplyAsync(change, cancellationToken);
 }
 
 public static class CatalogSnapshotCompletedHandler
 {
-    public static async Task Handle(CatalogSnapshotCompletedV1 snapshot, CatalogReplica replica, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(replica);
-        await replica.CompleteSnapshotAsync(snapshot, cancellationToken);
-    }
+    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
+        new CatalogReplica(db, time).CompleteSnapshotAsync(snapshot, cancellationToken);
 }
 
 /// <summary>
