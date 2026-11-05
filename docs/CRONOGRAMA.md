@@ -19,6 +19,16 @@ O que existe é fundação verificável. O que falta é o produto.
 
 ---
 
+## Estrutura alinhada ao C4 · feito em 2026-11-05
+
+- [x] Um host por container: Gateway (YARP), Admin (Blazor), Api, Fiscal, Workers, OutboxRelay, ErpConnector, StoreEdge
+- [x] Fiscal fora da Api e dos Workers; só o container Fiscal carrega o módulo na nuvem
+- [x] Módulo `DeviceManagement`: enrollment, identidade por dispositivo, janela de contrato (426 e `/device/recovery`)
+- [x] ERP Connector por componente: modelo canônico, portas, estratégias, resolver, De-Para, reconciliação, divergências, adaptadores
+- [x] Store Edge por componente, com SQLite local: outbox local, sync, faixas de numeração, TEF idempotente, contingência
+- [x] Compose com PgBouncer, Object Storage (S3) e OTel Collector
+- [x] `ContainerCompositionTests`: o build quebra se um host divergir do desenho
+
 ## Fase 1 — Venda na nuvem · 3 a 4 semanas
 
 O primeiro fluxo de ponta a ponta, sem loja e sem fiscal ainda.
