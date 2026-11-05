@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using RetailFlow.Contracts.Catalog;
 
 namespace RetailFlow.StoreCatalog.Persistence;
@@ -7,12 +8,23 @@ namespace RetailFlow.StoreCatalog.Persistence;
 /// <summary>What changed since a store's watermark, in the shape the Store Edge's replica takes.</summary>
 public sealed record CatalogFeed(long Watermark, IReadOnlyList<ReplicaProduct> Products, IReadOnlyList<ReplicaPriceRule> Rules);
 
+/// <summary>The replica's own connection pool - a singleton, so its writer is too.</summary>
+public sealed class StoreCatalogDataSource(NpgsqlDataSource source)
+{
+    public NpgsqlDataSource Source { get; } = source;
+}
+
 /// <summary>
-/// The catalog replica's write and read paths. Writes are upserts - the same event twice
-/// leaves the same rows, which is what makes broker redelivery harmless here - and every
-/// write stamps the next change sequence, so the edge feed never misses a row.
+/// The catalog replica's write path. Upserts - the same event twice leaves the same rows,
+/// which is what makes broker redelivery harmless here - and every write stamps the next
+/// change sequence, so the edge feed never misses a row.
+///
+/// A singleton on its own data source rather than a DbContext: the handlers that call it
+/// then depend on nothing scoped, and Wolverine's code generation, which failed to
+/// compose a scoped DbContext with its EF middleware and silently dropped every message,
+/// has nothing to compose. The read path stays on EF (<see cref="CatalogFeedReader"/>).
 /// </summary>
-public sealed class CatalogReplica(StoreCatalogDbContext db, TimeProvider time)
+public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -20,48 +32,66 @@ public sealed class CatalogReplica(StoreCatalogDbContext db, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(change);
         var now = time.GetUtcNow();
+        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
 
         foreach (var p in change.Products)
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            await ExecAsync(connection, tx, """
                 insert into store_catalog.products (tenant_id, code, product_id, description, gtin, ncm, cest, unit, tax, source, active, updated_at, change_seq)
-                values ({change.TenantId}, {p.Code}, {p.ProductId}, {p.Description}, {p.Gtin}, {p.Ncm}, {p.Cest}, {p.Unit},
-                        {(p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json))}::jsonb, {change.Source}, true, {now}, nextval('store_catalog.change_seq'))
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, true, $11, nextval('store_catalog.change_seq'))
                 on conflict (tenant_id, code) do update set
                     product_id = excluded.product_id, description = excluded.description, gtin = excluded.gtin, ncm = excluded.ncm,
                     cest = excluded.cest, unit = excluded.unit, tax = excluded.tax, source = excluded.source, active = true,
                     updated_at = excluded.updated_at, change_seq = excluded.change_seq
-                """, cancellationToken);
+                """, cancellationToken, change.TenantId, p.Code, p.ProductId, p.Description, p.Gtin, p.Ncm, p.Cest, p.Unit,
+                p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json), change.Source, now);
         }
 
         foreach (var r in change.Prices)
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            await ExecAsync(connection, tx, """
                 insert into store_catalog.price_rules (tenant_id, id, product_code, kind, price, valid_from, valid_to, source, active, change_seq)
-                values ({change.TenantId}, {r.RuleId}, {r.Code}, 'list', {r.UnitPrice}, {r.ValidFrom.ToUniversalTime()}, {r.ValidTo?.ToUniversalTime()},
-                        {change.Source}, true, nextval('store_catalog.change_seq'))
+                values ($1, $2, $3, 'list', $4, $5, $6, $7, true, nextval('store_catalog.change_seq'))
                 on conflict (tenant_id, id) do update set
                     product_code = excluded.product_code, price = excluded.price, valid_from = excluded.valid_from,
                     valid_to = excluded.valid_to, active = true, change_seq = excluded.change_seq
-                """, cancellationToken);
+                """, cancellationToken, change.TenantId, r.RuleId, r.Code, r.UnitPrice, r.ValidFrom.ToUniversalTime(), r.ValidTo?.ToUniversalTime(), change.Source);
         }
+
+        await tx.CommitAsync(cancellationToken);
     }
 
     /// <summary>A full snapshot finished: what that source did not touch since it started is gone from the ERP.</summary>
     public async Task CompleteSnapshotAsync(CatalogSnapshotCompletedV1 snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
+        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await ExecAsync(connection, tx, """
             update store_catalog.price_rules set active = false, change_seq = nextval('store_catalog.change_seq')
-            where tenant_id = {snapshot.TenantId} and active and product_code in (
+            where tenant_id = $1 and active and product_code in (
                 select code from store_catalog.products
-                where tenant_id = {snapshot.TenantId} and source = {snapshot.Source} and active and updated_at < {snapshot.StartedAt.ToUniversalTime()})
-            """, cancellationToken);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+                where tenant_id = $1 and source = $2 and active and updated_at < $3)
+            """, cancellationToken, snapshot.TenantId, snapshot.Source, snapshot.StartedAt.ToUniversalTime());
+        await ExecAsync(connection, tx, """
             update store_catalog.products set active = false, change_seq = nextval('store_catalog.change_seq')
-            where tenant_id = {snapshot.TenantId} and source = {snapshot.Source} and active and updated_at < {snapshot.StartedAt.ToUniversalTime()}
-            """, cancellationToken);
+            where tenant_id = $1 and source = $2 and active and updated_at < $3
+            """, cancellationToken, snapshot.TenantId, snapshot.Source, snapshot.StartedAt.ToUniversalTime());
+        await tx.CommitAsync(cancellationToken);
     }
+
+    private static async Task ExecAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql, CancellationToken cancellationToken, params object?[] values)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, tx);
+        foreach (var value in values) command.Parameters.Add(value is null ? new NpgsqlParameter { Value = DBNull.Value } : new NpgsqlParameter { Value = value });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
+
+/// <summary>The replica's read path for the edge feed - EF, outside any message handler.</summary>
+public sealed class CatalogFeedReader(StoreCatalogDbContext db)
+{
 
     public async Task<CatalogFeed> SinceAsync(Guid tenant, long since, int max = 1000, CancellationToken cancellationToken = default)
     {
