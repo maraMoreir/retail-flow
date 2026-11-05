@@ -34,36 +34,36 @@ insert into shared.stores (tenant_id, id, code, name, document, state_code)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000a1', '042', 'Loja 42', '00000000000272', 'SP');
 
 -- ---------------------------------------------------------------- 1. chave natural (C4 p.12)
-insert into sales.sales (tenant_id, id, business_date, store_id, terminal_id, register_id, tran_seq, session_id, operator_id)
+insert into sales.sales (tenant_id, id, business_date, store_id, register_id, tran_seq, session_id, operator_id)
 values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
-        gen_random_uuid(), '003', 1457, gen_random_uuid(), gen_random_uuid());
+        '003', 1457, gen_random_uuid(), gen_random_uuid());
 
 select pg_temp.must_fail(
   'mesma loja + dia + caixa + sequencia nao pode repetir',
-  $q$insert into sales.sales (tenant_id, id, business_date, store_id, terminal_id, register_id, tran_seq, session_id, operator_id)
+  $q$insert into sales.sales (tenant_id, id, business_date, store_id, register_id, tran_seq, session_id, operator_id)
      values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
-             gen_random_uuid(), '003', 1457, gen_random_uuid(), gen_random_uuid())$q$,
+             '003', 1457, gen_random_uuid(), gen_random_uuid())$q$,
   '23505');
 
 -- Particionar o recurso: a MESMA sequência em outro caixa é outra transação.
-insert into sales.sales (tenant_id, id, business_date, store_id, terminal_id, register_id, tran_seq, session_id, operator_id)
+insert into sales.sales (tenant_id, id, business_date, store_id, register_id, tran_seq, session_id, operator_id)
 values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
-        gen_random_uuid(), '004', 1457, gen_random_uuid(), gen_random_uuid());
+        '004', 1457, gen_random_uuid(), gen_random_uuid());
 do $$ begin raise notice 'ok: mesma sequencia em outro caixa e aceita (sem coordenacao)'; end $$;
 
 select pg_temp.must_fail('sequencia e 1-based',
-  $q$insert into sales.sales (tenant_id, id, business_date, store_id, terminal_id, register_id, tran_seq, session_id, operator_id)
+  $q$insert into sales.sales (tenant_id, id, business_date, store_id, register_id, tran_seq, session_id, operator_id)
      values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
-             gen_random_uuid(), '003', 0, gen_random_uuid(), gen_random_uuid())$q$, '23514');
+             '003', 0, gen_random_uuid(), gen_random_uuid())$q$, '23514');
 
 -- ---------------------------------------------------------------- 2. dia de movimento != relogio (C4 p.08)
 -- Venda registrada as 00:30 do dia 15 pertence ao dia 14: cai na particao pelo business_date.
 do $$
 declare part text;
 begin
-    insert into sales.sales (tenant_id, id, business_date, created_at, store_id, terminal_id, register_id, tran_seq, session_id, operator_id)
+    insert into sales.sales (tenant_id, id, business_date, started_at, store_id, register_id, tran_seq, session_id, operator_id)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000b1', '2026-11-30',
-            '2026-12-01 00:30:00-03', '00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), '003', 9001,
+            '2026-12-01 00:30:00-03', '00000000-0000-0000-0000-0000000000a1', '003', 9001,
             gen_random_uuid(), gen_random_uuid());
     select tableoid::regclass::text into part from sales.sales where id = '00000000-0000-0000-0000-0000000000b1';
     if part <> 'sales.sales_2026_11' then
@@ -74,15 +74,15 @@ end $$;
 
 -- ---------------------------------------------------------------- 3. item herda o dia da venda
 select pg_temp.must_fail('item com dia de movimento diferente da venda nao tem pai',
-  $q$insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_id, quantity, unit_price, net_amount)
+  $q$insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_code, quantity, unit_price, net_amount)
      values ('00000000-0000-0000-0000-00000000000a', '2026-11-29', '00000000-0000-0000-0000-0000000000b1',
-             1, gen_random_uuid(), 1, 10, 10)$q$, '23503');
+             1, '7891000100103', 1, 10, 10)$q$, '23503');
 
-insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_id, quantity, unit_price, net_amount)
-values ('00000000-0000-0000-0000-00000000000a', '2026-11-30', '00000000-0000-0000-0000-0000000000b1', 1, gen_random_uuid(), 1, 10, 10);
+insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_code, quantity, unit_price, net_amount)
+values ('00000000-0000-0000-0000-00000000000a', '2026-11-30', '00000000-0000-0000-0000-0000000000b1', 1, '7891000100103', 1, 10, 10);
 select pg_temp.must_fail('mesma linha duas vezes na mesma venda',
-  $q$insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_id, quantity, unit_price, net_amount)
-     values ('00000000-0000-0000-0000-00000000000a', '2026-11-30', '00000000-0000-0000-0000-0000000000b1', 1, gen_random_uuid(), 1, 10, 10)$q$,
+  $q$insert into sales.sale_items (tenant_id, business_date, sale_id, line_number, product_code, quantity, unit_price, net_amount)
+     values ('00000000-0000-0000-0000-00000000000a', '2026-11-30', '00000000-0000-0000-0000-0000000000b1', 1, '7891000100103', 1, 10, 10)$q$,
   '23505');
 
 -- ---------------------------------------------------------------- 4. TEF: o estorno usa o id do concentrador
@@ -117,7 +117,25 @@ insert into shared.tenants (id, name, document)
 insert into shared.idempotency_keys (tenant_id, key, endpoint, request_hash, expires_at)
 values ('00000000-0000-0000-0000-00000000000a', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x01', now() + interval '7 days'),
        ('00000000-0000-0000-0000-00000000000b', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x02', now() + interval '7 days');
-do $$ begin raise notice 'ok: mesma chave de idempotencia em tenants diferentes nao colide'; end $$;
+do $ begin raise notice 'ok: mesma chave de idempotencia em tenants diferentes nao colide'; end $;
+select pg_temp.must_fail('mesma chave no mesmo tenant nao entra duas vezes, em qualquer instante',
+  $q$insert into shared.idempotency_keys (tenant_id, key, endpoint, request_hash, created_at, expires_at)
+     values ('00000000-0000-0000-0000-00000000000a', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x01',
+             now() + interval '1 day', now() + interval '8 days')$q$, '23505');
+
+-- ---------------------------------------------------------------- 7.1 ledger append-only (ADR-0007)
+insert into stock_ledger.movements (tenant_id, business_date, store_id, product_code, kind, quantity, reference_id)
+values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', '00000000-0000-0000-0000-0000000000a1', '7891000100103',
+        'sale', -2, gen_random_uuid());
+select pg_temp.must_fail('movimento de estoque nao se edita',
+  $q$update stock_ledger.movements set quantity = -1 where product_code = '7891000100103'$q$, '23001');
+select pg_temp.must_fail('movimento de estoque nao se apaga',
+  $q$delete from stock_ledger.movements where product_code = '7891000100103'$q$, '23001');
+
+-- ---------------------------------------------------------------- 7.2 TEF: os dois ids, ou nenhum
+select pg_temp.must_fail('cartao com NSU e sem id do concentrador nao tem como estornar',
+  $q$insert into payments.transactions (tenant_id, business_date, sale_id, method, amount, acquirer_nsu)
+     values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', gen_random_uuid(), 'debit', 10, '555')$q$, '23514');
 
 -- ---------------------------------------------------------------- 8. catalogo e replica (ADR-0020)
 select pg_temp.must_fail('produto sem codigo do ERP nao entra na replica',
