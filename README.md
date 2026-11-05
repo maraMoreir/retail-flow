@@ -106,6 +106,10 @@ including the bad ones.
 
 ## Project structure
 
+Mirrors the C4 model (`docs/DesignDocs`, `retail-flow.drawio`): one host per container,
+one folder per component, one assembly per module. `ContainerCompositionTests` fails the
+build if a host stops matching the drawing.
+
 ```
 src/
   Shared/
@@ -115,24 +119,36 @@ src/
                                    Idempotency/          IdempotencyKey, IIdempotencyStore
                                    EventualConsistency/  OutboxMessage, IOutbox, IInbox
     RetailFlow.Contracts         versioned integration events
-  Modules/                       one assembly each, own schema, no cross-references
-    RetailFlow.Sales
-    RetailFlow.StockLedger
+  Modules/                       one assembly each, own schema, edges per ADR-0022
+    RetailFlow.Sales             orchestrates the leaves below
+    RetailFlow.Returns           above Sales: a return without a sale does not exist
+    RetailFlow.Cashier (+ .Persistence) · Payments · StoreCatalog · StockLedger
     RetailFlow.Fiscal            referenced by no module - reached by event
-    RetailFlow.Returns · Cashier · Payments · StoreCatalog · ErpIntegration
+    RetailFlow.DeviceManagement  enrollment, device identity, edge-cloud contract window
+    RetailFlow.ErpIntegration    canonical model, segregated ports, strategies, resolver,
+                                 De-Para, reconciliation, divergence queue
   Platform/
     RetailFlow.Platform          persistence, messaging, resilience. Knows no module.
-  Hosts/                         composition roots - the only place that knows every module
-    RetailFlow.Api
-    RetailFlow.Workers
-    RetailFlow.StoreEdge         runs inside the store (skeleton)
-    RetailFlow.ErpConnector      anticorruption layer host (skeleton)
+  Hosts/                         one per C4 container - the only place that composes modules
+    RetailFlow.Gateway           YARP: auth, rate limit per store, routing
+    RetailFlow.Admin             Blazor Server: stores, devices, integration, divergences
+    RetailFlow.Api               sales, returns, cash, payments, catalog replica, devices
+    RetailFlow.Fiscal            return NF-e, number-range leasing, SEFAZ reconciliation
+    RetailFlow.Workers           projections, notifications, audit
+    RetailFlow.OutboxRelay       drains the durable outbox into RabbitMQ
+    RetailFlow.ErpConnector      ERP adapters (SAP, Protheus, Sankhya) + sync orchestrator
+    RetailFlow.StoreEdge         in the store: Local API, sale/cash sessions, replica,
+                                 NFC-e emitter, signer, number ranges, contingency, TEF,
+                                 local outbox (SQLite), cloud sync, telemetry buffer
 tests/
-  RetailFlow.UnitTests           58 tests
-  RetailFlow.ArchitectureTests   9 tests enforcing the dependency graph at build time
-  RetailFlow.IntegrationTests    through PgBouncer, via Testcontainers
+  RetailFlow.UnitTests           domain, coordination, ERP strategies, Store Edge on SQLite
+  RetailFlow.ArchitectureTests   module graph (ADR-0022) and container composition (C4)
+  RetailFlow.IntegrationTests    real Postgres via Testcontainers
   RetailFlow.ChaosTests          resilience under dependency failure
   RetailFlow.PerformanceTests
+docker/                          Keycloak realm, OTel Collector config
+docker-compose.yml               Postgres, PgBouncer, RabbitMQ, Redis, Object Storage (S3),
+                                 OTel Collector, Seq, Keycloak
 docs/
   ARCHITECTURE.md
   ADRs/                          30 decision records
