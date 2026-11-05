@@ -77,15 +77,15 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 ## Fase 4 — Store Edge · 6 a 8 semanas
 
-- [ ] SQLite local com prefixo por módulo e cifragem em repouso (ADR-0029, ADR-0027)
-- [ ] API local idêntica online e offline; **carrinho no caixa**, não no Edge
-- [ ] Réplica de catálogo e preço por delta; outbox local com saída por estado
-- [ ] Sincronização automática com a nuvem
-- [ ] Concentrador TEF e camada de periféricos (impressora ESC/POS, DANFE com QR, balança, gaveta)
-- [ ] Terminal de emergência: vende com o Edge morto usando sub-faixa própria
-- [ ] Floor limit de cartão offline
+- [x] SQLite local com prefixo por módulo e cifragem em repouso (SQLCipher) — fronteiras verificadas por `EdgeBoundaryTests`
+- [x] API local idêntica online e offline; **carrinho no caixa**: abrir sessão, preço, TEF e checkout
+- [x] Réplica de catálogo e preço por delta com marca d'água; outbox local com veredito por mensagem (aceita, já existe, rejeitada)
+- [x] Sincronização automática com a nuvem: push da outbox, pull do catálogo, arrendamento de faixas; `POST /edge/v1/sync` na Api
+- [x] Camada de periféricos: DANFE NFC-e em ESC/POS com QR Code nativo e gaveta — ⏳ concentrador TEF real (SiTef/PayGo) exige SDK e homologação do fornecedor
+- [x] Terminal de emergência: o Edge cede uma sub-faixa do topo da sua faixa, sem coordenação — ⏳ o app do terminal em si
+- [x] Floor limit de cartão offline: aceito até o teto, recusado acima, marcado para captura
 
-**Pronto quando:** com a rede derrubada de verdade, a loja vende, emite em contingência e reconcilia ao voltar.
+**Pronto quando:** com a rede derrubada de verdade, a loja vende, emite em contingência e reconcilia ao voltar. ✅ `StoreOfflineAcceptanceTests`: SEFAZ e nuvem fora → venda em `tpEmis=9`; SEFAZ volta → cópia autorizada, número original inutilizado; nuvem volta → outbox drena em ordem.
 
 ## Fase 5 — ERP Connector · 4 a 6 semanas
 

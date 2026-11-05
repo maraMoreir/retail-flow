@@ -83,6 +83,61 @@ internal sealed class NumberRangeStore(LocalDatabase database, DeviceId device)
         return await command.ExecuteScalarAsync(cancellationToken) is long taken ? taken : null;
     }
 
+    /// <summary>
+    /// Cedes the top <paramref name="size"/> numbers of this device's range to an emergency
+    /// terminal (C4 "Terminal de emergência"): if the Edge dies, the terminal keeps issuing
+    /// from its own block, with no coordination - the edge's range simply ends earlier, so
+    /// the two can never hand out the same number (partitioning pillar, ADR-0006).
+    /// One transaction: the shrink and the new range exist together or not at all.
+    /// </summary>
+    public async Task<NumberRange?> CedeToTerminalAsync(DeviceId terminal, int model, int series, int size, CancellationToken cancellationToken = default)
+    {
+        if (size < 1) throw new ArgumentOutOfRangeException(nameof(size), size, "Cede at least one number.");
+
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var tx = connection.BeginTransaction();
+
+        long start, end;
+        await using (var shrink = connection.CreateCommand())
+        {
+            shrink.Transaction = tx;
+            shrink.CommandText = """
+                UPDATE fiscal_number_ranges SET range_end = range_end - $size
+                WHERE rowid = (
+                    SELECT rowid FROM fiscal_number_ranges
+                    WHERE device_id = $device AND model = $model AND series = $series AND range_end - next + 1 >= $size + 1
+                    ORDER BY range_start DESC LIMIT 1)
+                RETURNING range_end + 1, range_end + $size
+                """;
+            shrink.Parameters.AddWithValue("$size", size);
+            shrink.Parameters.AddWithValue("$device", device.Value.ToString());
+            shrink.Parameters.AddWithValue("$model", model);
+            shrink.Parameters.AddWithValue("$series", series);
+            await using var reader = await shrink.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return null; // not enough left to share
+            (start, end) = (reader.GetInt64(0), reader.GetInt64(1));
+        }
+
+        var ceded = NumberRange.Lease(terminal, model, series, start, end);
+        await using (var insert = connection.CreateCommand())
+        {
+            insert.Transaction = tx;
+            insert.CommandText = """
+                INSERT INTO fiscal_number_ranges (device_id, model, series, range_start, range_end, next)
+                VALUES ($device, $model, $series, $start, $end, $start)
+                """;
+            insert.Parameters.AddWithValue("$device", terminal.Value.ToString());
+            insert.Parameters.AddWithValue("$model", model);
+            insert.Parameters.AddWithValue("$series", series);
+            insert.Parameters.AddWithValue("$start", start);
+            insert.Parameters.AddWithValue("$end", end);
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        return ceded;
+    }
+
     /// <summary>What is left; the Cloud Sync Worker leases more before it reaches zero.</summary>
     public async Task<long> RemainingAsync(int model, int series, CancellationToken cancellationToken = default)
     {
