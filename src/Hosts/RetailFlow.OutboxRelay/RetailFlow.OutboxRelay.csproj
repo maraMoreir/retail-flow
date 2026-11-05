@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!--
+    The OutboxRelay container (C4 level 2): reads the outbox written in the same
+    transaction as the business change and publishes it to RabbitMQ. Few replicas,
+    fixed - its access pattern and cardinality are not the Api's (ADR-0003).
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="WolverineFx" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Seq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
+    <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+  </ItemGroup>
+
+</Project>

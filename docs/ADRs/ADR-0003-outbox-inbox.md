@@ -10,6 +10,11 @@
 > API ele criou `wolverine.wolverine_outgoing_envelopes` e
 > `wolverine.wolverine_incoming_envelopes` sozinho. Uma tabela própria seria uma
 > segunda outbox concorrendo com a primeira. O desenho antigo está no histórico do git.
+>
+> O `RetailFlow.OutboxRelay` continua existindo como processo, como no C4: em vez de
+> fazer polling numa tabela nossa, ele roda o Wolverine sobre a mesma outbox e drena o que
+> os outros processos deixaram para trás. Fixar a recuperação só nele (e tirá-la dos pods
+> da Api) é configuração do Wolverine, feita no item "outbox" da Fase 1.
 
 ## Contexto
 
@@ -86,8 +91,8 @@ distribuído quebra exatamente na fronteira assíncrona — que é onde mais se 
   latência menor. Rejeitada por ora porque adiciona Kafka Connect e uma peça operacional
   inteira ao stack. Reconsiderar se a latência do polling incomodar.
 - **Outbox própria** (tabela por schema + `OutboxRelay` com `SKIP LOCKED`). Era o desenho da
-  primeira versão deste ADR. Rejeitada: reimplementa o que o Wolverine já faz, com mais um
-  processo para operar e uma segunda fila concorrendo com a dele. Só se justificaria se o
+  primeira versão deste ADR. Rejeitada: reimplementa o que o Wolverine já faz e cria uma
+  segunda fila concorrendo com a dele. O processo relay ficou; a tabela própria, não. Só se justificaria se o
   Wolverine saísse da stack.
 - **Publicar direto com retry e log de falha.** Rejeitada: não cobre morte do processo.
 - **`TransactionScope` distribuído.** Rejeitada: ver acima.
