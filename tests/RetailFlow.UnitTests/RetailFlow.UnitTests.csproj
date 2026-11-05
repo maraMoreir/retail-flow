@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.ErpIntegration\RetailFlow.ErpIntegration.csproj" />
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.ErpConnector\RetailFlow.ErpConnector.csproj" />
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.StoreEdge\RetailFlow.StoreEdge.csproj" />
