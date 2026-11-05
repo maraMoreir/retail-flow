@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.Api\RetailFlow.Api.csproj" />
     <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier.Persistence\RetailFlow.Cashier.Persistence.csproj" />
   </ItemGroup>
 
 </Project>
