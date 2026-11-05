@@ -21,6 +21,7 @@
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/RetailFlow.ErpConnector/RetailFlow.ErpConnector.csproj" />
     <Project Path="src/Hosts/RetailFlow.Fiscal/RetailFlow.Fiscal.Host.csproj" />
+    <Project Path="src/Hosts/RetailFlow.Gateway/RetailFlow.Gateway.csproj" />
     <Project Path="src/Hosts/RetailFlow.OutboxRelay/RetailFlow.OutboxRelay.csproj" />
     <Project Path="src/Hosts/RetailFlow.StoreEdge/RetailFlow.StoreEdge.csproj" />
     <Project Path="src/Hosts/RetailFlow.Api/RetailFlow.Api.csproj" />
