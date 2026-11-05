@@ -66,3 +66,8 @@ dotnet_naming_style.underscore_camel_case_style.capitalization = camel_case
 
 [*.{csproj,props,targets}]
 indent_size = 2
+
+# EF Core migrations are generated code: regenerated on every `dotnet ef migrations add`,
+# so analyzers would only push edits that the next generation overwrites.
+[**/Migrations/*.cs]
+generated_code = true
