@@ -11,6 +11,5 @@ namespace RetailFlow.Sales;
 /// </summary>
 public sealed record SalePayment(PaymentMethod Method, Money Amount, TefReference? Tef)
 {
-    internal static bool RequiresTef(PaymentMethod method) =>
-        method is PaymentMethod.Credit or PaymentMethod.Debit or PaymentMethod.Voucher;
+    internal static bool RequiresTef(PaymentMethod method) => PaymentTransaction.RequiresTef(method);
 }

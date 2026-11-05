@@ -1,0 +1,71 @@
+using RetailFlow.Payments;
+using RetailFlow.SharedKernel.Identity;
+using RetailFlow.SharedKernel.Payments;
+using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StockLedger;
+
+namespace RetailFlow.UnitTests.Modules;
+
+public class PaymentsAndStockTests
+{
+    private static readonly DateTimeOffset T0 = new(2026, 11, 14, 10, 0, 0, TimeSpan.FromHours(-3));
+    private static readonly TenantId Tenant = TenantId.From(Guid.CreateVersion7());
+    private static readonly StoreId Store = StoreId.From(Guid.CreateVersion7());
+    private static readonly BusinessDate Day = BusinessDate.From(new DateOnly(2026, 11, 14));
+
+    private static Money Brl(decimal v) => new(v, Currency.BRL);
+
+    [Fact]
+    public void ACardPayment_WithoutItsTefReference_IsRejected() =>
+        Assert.Equal("payments.tef_required",
+            PaymentTransaction.ApprovedForSale(Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Credit, Brl(10), null, T0).Error.Code);
+
+    [Fact]
+    public void Refund_IsIdempotent_BecauseRecoveryMayRunTheCompensationTwice()
+    {
+        var payment = PaymentTransaction.ApprovedForSale(
+            Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Debit, Brl(10), new TefReference("1", "S1"), T0).Value;
+
+        Assert.True(payment.Refund(T0).IsSuccess);
+        Assert.True(payment.Refund(T0.AddMinutes(1)).IsSuccess);
+        Assert.Equal(PaymentStatus.Refunded, payment.Status);
+        Assert.Equal(T0, payment.RefundedAt);
+    }
+
+    [Fact]
+    public void ARefundTheAcquirerRefused_IsNotPretendedAway()
+    {
+        var payment = PaymentTransaction.ApprovedForSale(Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Pix, Brl(10), null, T0).Value;
+
+        payment.MarkRefundFailed();
+
+        Assert.Equal(PaymentStatus.RefundFailed, payment.Status);
+        Assert.Equal("payments.not_refundable", payment.Refund(T0).Error.Code);
+    }
+
+    [Fact]
+    public void ASale_TakesStockOut_AndTheBalanceIsTheSumOfMovements()
+    {
+        var sku = new ProductCode("7891000100103");
+        var movements = new[]
+        {
+            new StockMovement { Tenant = Tenant, Store = Store, BusinessDate = Day, Product = sku, Kind = MovementKind.Purchase, Quantity = 10m },
+            StockMovement.ForSale(Tenant, Store, Day, Guid.CreateVersion7(), sku, Quantity.Of(0.385m), T0),
+            StockMovement.ForSale(Tenant, Store, Day, Guid.CreateVersion7(), sku, Quantity.Of(2), T0),
+        };
+
+        Assert.Equal(-0.385m, movements[1].Quantity);
+        Assert.Equal(7.615m, StockMovement.Balance(movements));
+    }
+
+    [Fact]
+    public void ADefectiveReturn_GoesToQuarantine_NotToTheSellableBalance()
+    {
+        var sku = new ProductCode("A");
+        var back = StockMovement.ForReturn(Tenant, Store, Day, Guid.CreateVersion7(), sku, Quantity.Of(1), defective: true, T0);
+
+        Assert.Equal(StockLocation.Quarantine, back.Location);
+        Assert.Equal(0m, StockMovement.Balance([back]));
+        Assert.Equal(1m, StockMovement.Balance([back], StockLocation.Quarantine));
+    }
+}
