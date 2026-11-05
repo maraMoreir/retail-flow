@@ -10,21 +10,31 @@ namespace RetailFlow.Api.Catalog;
 /// catálogo, preço e estoque" - by event, never by reaching into this schema). Upserts,
 /// so a redelivered event changes nothing.
 ///
-/// The handler takes the DbContext itself, not a service wrapping it: Wolverine's code
-/// generation builds a DbContext dependency inline, but falls back to service location for
-/// the wrapper and then fails to compose it with the EF transaction middleware - and a
-/// handler Wolverine cannot build silently drops every message (found by the feed test).
+/// The DbContext is resolved from the message's scope, not taken as a parameter. A
+/// DbContext parameter makes Wolverine wrap the handler in its EF transaction middleware,
+/// and with a context registered through AddDbContext its code generation cannot compose
+/// the two ("Frame chain is being re-arranged") - and a handler Wolverine cannot build
+/// drops every message: consumed, no dead letter, no row. The feed test found it. These
+/// handlers need no wrapping transaction: every statement is an idempotent upsert.
 /// </summary>
 public static class CatalogChangedHandler
 {
-    public static Task Handle(CatalogChangedV1 change, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
-        new CatalogReplica(db, time).ApplyAsync(change, cancellationToken);
+    public static Task Handle(CatalogChangedV1 change, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return new CatalogReplica(services.GetRequiredService<StoreCatalogDbContext>(), services.GetRequiredService<TimeProvider>())
+            .ApplyAsync(change, cancellationToken);
+    }
 }
 
 public static class CatalogSnapshotCompletedHandler
 {
-    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, StoreCatalogDbContext db, TimeProvider time, CancellationToken cancellationToken) =>
-        new CatalogReplica(db, time).CompleteSnapshotAsync(snapshot, cancellationToken);
+    public static Task Handle(CatalogSnapshotCompletedV1 snapshot, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        return new CatalogReplica(services.GetRequiredService<StoreCatalogDbContext>(), services.GetRequiredService<TimeProvider>())
+            .CompleteSnapshotAsync(snapshot, cancellationToken);
+    }
 }
 
 /// <summary>
