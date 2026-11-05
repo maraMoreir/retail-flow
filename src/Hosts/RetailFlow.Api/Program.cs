@@ -56,6 +56,8 @@ try
         .AddPaymentsPersistence(postgres)
         .AddStockLedgerPersistence(postgres);
     builder.Services.AddSingleton<RequestContext>();
+    builder.Services.AddScoped<SaleRecorder>();
+    builder.Services.AddScoped<CashSessionOpener>();
 
     builder.Services.AddSingleton(new ContractWindow(
         builder.Configuration.GetValue("EdgeContract:Minimum", 1),
@@ -122,6 +124,7 @@ try
     app.MapDeviceEndpoints(builder.Configuration);
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
+    app.MapEdgeSyncEndpoints();
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
     app.MapHealthChecks("/health/live", new HealthCheckOptions

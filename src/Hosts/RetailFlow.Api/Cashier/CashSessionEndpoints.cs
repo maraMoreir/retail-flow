@@ -30,38 +30,44 @@ internal static class CashSessionEndpoints
 
     public static IEndpointRouteBuilder MapCashSessionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/cash-sessions", OpenAsync).RequireAuthorization().WithName("OpenCashSession");
+        app.MapPost("/cash-sessions", async (HttpContext http, CashSessionOpener opener, CancellationToken ct) =>
+        {
+            if (RequestContext.StoreOf(http.User) is not { } store)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
+            }
+
+            var (request, rejection) = await IdempotentRequest.ReadAsync(http, OpenEndpoint);
+            return request is null ? rejection! : (await opener.OpenAsync(store, request, ct)).ToHttp(http);
+        }).RequireAuthorization().WithName("OpenCashSession");
         return app;
     }
+}
 
-    private static async Task<IResult> OpenAsync(
-        HttpContext http,
-        RequestContext context,
-        CashierDbContext cashier,
-        SharedDbContext shared,
-        ICashSessionRepository sessions,
-        IIdempotencyStore idempotency,
-        TimeProvider time,
-        CancellationToken cancellationToken)
+/// <summary>Opens a cash session - from the till or from the store's outbox, the same way.</summary>
+internal sealed class CashSessionOpener(
+    RequestContext context,
+    CashierDbContext cashier,
+    SharedDbContext shared,
+    ICashSessionRepository sessions,
+    IIdempotencyStore idempotency,
+    TimeProvider time)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task<ApiOutcome> OpenAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken)
     {
-        if (RequestContext.StoreOf(http.User) is not { } store)
-        {
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
-        }
-
-        var (request, rejection) = await IdempotentRequest.ReadAsync(http, OpenEndpoint);
-        if (request is null) return rejection!;
-
+        ArgumentNullException.ThrowIfNull(request);
         var body = JsonSerializer.Deserialize<OpenCashSessionRequest>(request.Body, Json);
         if (body is null || body.SessionId == Guid.Empty || string.IsNullOrWhiteSpace(body.RegisterId) || body.OpeningFloat < 0m)
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Malformed cash session");
+            return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "cashier.malformed");
         }
 
         await using var unit = await SharedTransaction.BeginAsync(cashier, cancellationToken);
         unit.Join(shared);
 
-        if (await request.BeginAsync(idempotency, context.Tenant, http, cancellationToken) is { } shortCircuit)
+        if (await request.BeginAsync(idempotency, context.Tenant, cancellationToken) is { } shortCircuit)
         {
             return shortCircuit;
         }
@@ -80,9 +86,9 @@ internal static class CashSessionEndpoints
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            return Problems.Conflict("cashier.register_busy", $"Register {body.RegisterId} already has an active session.");
+            return ApiOutcome.Conflict("cashier.register_busy", $"Register {body.RegisterId} already has an active session.");
         }
 
-        return Results.Content(responseJson, "application/json", statusCode: StatusCodes.Status201Created);
+        return ApiOutcome.Ok(StatusCodes.Status201Created, responseJson);
     }
 }

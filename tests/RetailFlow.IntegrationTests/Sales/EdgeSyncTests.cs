@@ -1,0 +1,84 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace RetailFlow.IntegrationTests.Sales;
+
+/// <summary>The cloud end of the store's outbox: a batch resent after a dropped connection changes nothing.</summary>
+[Collection(nameof(SaleApiGroup))]
+public sealed class EdgeSyncTests(SaleApiFixture api)
+{
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    private static HttpRequestMessage Sync(object batch)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/edge/v1/sync", UriKind.Relative)) { Content = JsonContent.Create(batch) };
+        request.Headers.Add("X-RetailFlow-Contract", "1");
+        return request;
+    }
+
+    private static object[] Batch(Guid sessionId, Guid saleId, string register) => new object[]
+    {
+        new
+        {
+            id = 1L, aggregateId = sessionId, type = "cash_session.opened.v1",
+            payload = JsonSerializer.Serialize(new { sessionId, registerId = register, operatorId = Guid.CreateVersion7(), businessDate = "2026-11-14", openingFloat = 100m }, Web),
+        },
+        new
+        {
+            id = 2L, aggregateId = saleId, type = "sale.completed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                saleId, registerId = register, sequence = 1L,
+                lines = new[] { new { product = "7891000100103", quantity = 1m, unitPrice = 12.90m, discount = 0m } },
+                payments = new[] { new { method = "cash", amount = 20m } },
+            }, Web),
+        },
+    };
+
+    private sealed record Verdict(long Id, int Status, string? Detail);
+
+    private sealed record Verdicts(List<Verdict> Results);
+
+    [Fact]
+    public async Task ABatchResentAfterADroppedConnection_ChangesNothing()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var batch = Batch(sessionId, saleId, "E" + Random.Shared.Next(100, 999));
+
+        var first = await client.SendAsync(Sync(batch));
+        var resent = await client.SendAsync(Sync(batch));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var a = await first.Content.ReadFromJsonAsync<Verdicts>(Web);
+        var b = await resent.Content.ReadFromJsonAsync<Verdicts>(Web);
+        Assert.Equal([201, 201], a!.Results.Select(v => v.Status));
+        Assert.Equal([201, 201], b!.Results.Select(v => v.Status)); // replayed, not re-applied
+
+        Assert.Equal(1, await api.CountAsync("select count(*) from cashier.sessions where id = @id", ("id", sessionId)));
+        Assert.Equal(1, await api.CountAsync("select count(*) from sales.sales where id = @id", ("id", saleId)));
+    }
+
+    [Fact]
+    public async Task AnUnknownMessage_GetsAVerdict_AndDoesNotBlockTheOthers()
+    {
+        using var client = api.Client();
+
+        var response = await client.SendAsync(Sync(new object[] { new { id = 7L, aggregateId = Guid.CreateVersion7(), type = "something.v9", payload = "{}" } }));
+
+        var verdicts = await response.Content.ReadFromJsonAsync<Verdicts>(Web);
+        Assert.Equal(422, Assert.Single(verdicts!.Results).Status);
+    }
+
+    [Fact]
+    public async Task WithoutTheContractHeader_TheEdgeIsToldWhatItNeeds()
+    {
+        using var client = api.Client();
+        var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/edge/v1/sync", UriKind.Relative)) { Content = JsonContent.Create(Array.Empty<object>()) };
+
+        var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+}

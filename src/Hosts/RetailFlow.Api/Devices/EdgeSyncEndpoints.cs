@@ -1,0 +1,71 @@
+using System.Text;
+using RetailFlow.Api.Cashier;
+using RetailFlow.Api.ErrorHandling;
+using RetailFlow.Api.Idempotency;
+using RetailFlow.Api.Sales;
+using RetailFlow.Api.Tenancy;
+using RetailFlow.Coordination.Idempotency;
+
+namespace RetailFlow.Api.Devices;
+
+internal sealed record EdgeMessage(long Id, Guid AggregateId, string Type, string Payload, string? TraceParent);
+
+internal sealed record EdgeVerdict(long Id, int Status, string? Detail);
+
+internal sealed record EdgeSyncResponse(IReadOnlyList<EdgeVerdict> Results);
+
+/// <summary>
+/// The cloud end of the Store Edge's outbox. A batch is applied in order, each message in
+/// its own scope and transaction, through the same recorders as the POS's direct calls -
+/// with the aggregate's id as the Idempotency-Key, so a batch resent after a dropped
+/// connection replays instead of duplicating.
+///
+/// Every message gets a verdict. The Edge confirms what was accepted or already there,
+/// sets aside what was refused for a business reason, and retries only what got no
+/// answer - one bad sale never holds the store's queue hostage.
+/// </summary>
+internal static class EdgeSyncEndpoints
+{
+    public const string SaleCompleted = "sale.completed.v1";
+    public const string SessionOpened = "cash_session.opened.v1";
+
+    public static IEndpointRouteBuilder MapEdgeSyncEndpoints(this IEndpointRouteBuilder app)
+    {
+        var edge = app.MapGroup(EdgeContractMiddleware.EdgePrefix + "/v1").RequireAuthorization();
+
+        edge.MapPost("/sync", async (IReadOnlyList<EdgeMessage> batch, HttpContext http, IServiceScopeFactory scopes, CancellationToken ct) =>
+        {
+            if (RequestContext.StoreOf(http.User) is not { } store)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
+            }
+
+            var verdicts = new List<EdgeVerdict>(batch.Count);
+            foreach (var message in batch.OrderBy(m => m.Id))
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var key = IdempotencyKey.From(message.AggregateId);
+                var body = Encoding.UTF8.GetBytes(message.Payload);
+
+                ApiOutcome outcome = message.Type switch
+                {
+                    SaleCompleted => await scope.ServiceProvider.GetRequiredService<SaleRecorder>()
+                        .RecordAsync(store, IdempotentRequest.For(key, SaleEndpoints.Endpoint, body), ct),
+                    SessionOpened => await scope.ServiceProvider.GetRequiredService<CashSessionOpener>()
+                        .OpenAsync(store, IdempotentRequest.For(key, CashSessionEndpoints.OpenEndpoint, body), ct),
+                    _ => ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "edge.unknown_message", message.Type),
+                };
+
+                verdicts.Add(new EdgeVerdict(message.Id, outcome.Status, outcome.Code));
+            }
+
+            return Results.Ok(new EdgeSyncResponse(verdicts));
+        });
+
+        // Catalog and price deltas for the store's replica. The feed is filled by the ERP
+        // Connector (Fase 5); until then there is nothing newer than what the store has.
+        edge.MapGet("/catalog", () => Results.NoContent());
+
+        return app;
+    }
+}

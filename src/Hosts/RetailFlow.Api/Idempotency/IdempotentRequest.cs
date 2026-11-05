@@ -45,11 +45,13 @@ internal sealed class IdempotentRequest
         return (new IdempotentRequest(IdempotencyKey.From(raw), endpoint, buffer.ToArray()), null);
     }
 
-    /// <summary>Null means proceed; otherwise the response to return without doing the work.</summary>
-    public async Task<IResult?> BeginAsync(IIdempotencyStore store, TenantId tenant, HttpContext http, CancellationToken cancellationToken)
+    /// <summary>A request that did not come over HTTP: an edge outbox message, keyed by its aggregate.</summary>
+    public static IdempotentRequest For(IdempotencyKey key, string endpoint, byte[] body) => new(key, endpoint, body);
+
+    /// <summary>Null means proceed; otherwise the outcome to return without doing the work.</summary>
+    public async Task<ErrorHandling.ApiOutcome?> BeginAsync(IIdempotencyStore store, TenantId tenant, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(http);
         var begin = await store.TryBeginAsync(tenant, Key, _endpoint, SHA256.HashData(Body), cancellationToken);
 
         switch (begin.Outcome)
@@ -58,18 +60,15 @@ internal sealed class IdempotentRequest
                 return null;
 
             case IdempotencyOutcome.AlreadyCompleted:
-                http.Response.Headers[ReplayedHeader] = "true";
-                return Results.Content(begin.ResponseJson ?? "{}", "application/json", statusCode: begin.StatusCode ?? StatusCodes.Status200OK);
+                return ErrorHandling.ApiOutcome.Ok(begin.StatusCode ?? StatusCodes.Status200OK, begin.ResponseJson ?? "{}", replayed: true);
 
             case IdempotencyOutcome.PayloadMismatch:
-                return Results.Problem(
-                    statusCode: StatusCodes.Status409Conflict,
-                    title: "Idempotency-Key reused with a different request",
-                    detail: "Same key, different body is a client bug, never a retry - answering with the first response would silently drop this one.");
+                return ErrorHandling.ApiOutcome.Conflict(
+                    "idempotency.payload_mismatch",
+                    "Same key, different body is a client bug, never a retry - answering with the first response would silently drop this one.");
 
             default:
-                http.Response.Headers.RetryAfter = "1";
-                return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "An attempt with this Idempotency-Key is in progress");
+                return ErrorHandling.ApiOutcome.Conflict("idempotency.in_flight", "An attempt with this Idempotency-Key is in progress.", retryAfter: true);
         }
     }
 

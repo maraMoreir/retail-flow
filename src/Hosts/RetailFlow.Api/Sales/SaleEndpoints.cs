@@ -53,13 +53,37 @@ internal static class SaleEndpoints
 {
     public const string Endpoint = "POST /sales";
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     public static IEndpointRouteBuilder MapSaleEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/sales", RecordAsync).RequireAuthorization().WithName("RecordSale");
+        app.MapPost("/sales", async (HttpContext http, SaleRecorder recorder, CancellationToken ct) =>
+        {
+            if (RequestContext.StoreOf(http.User) is not { } store)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
+            }
+
+            var (request, rejection) = await IdempotentRequest.ReadAsync(http, Endpoint);
+            return request is null ? rejection! : (await recorder.RecordAsync(store, request, ct)).ToHttp(http);
+        }).RequireAuthorization().WithName("RecordSale");
         return app;
     }
+}
+
+/// <summary>Records a sale - from the till's HTTP call or from the store's outbox, the same way.</summary>
+internal sealed class SaleRecorder(
+    RequestContext context,
+    SalesDbContext sales,
+    SharedDbContext shared,
+    CashierDbContext cashier,
+    PaymentsDbContext payments,
+    StockLedgerDbContext stock,
+    ISaleRepository saleRepository,
+    ICashSessionRepository sessions,
+    IIdempotencyStore idempotency,
+    IDbContextOutbox outbox,
+    TimeProvider time)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>
     /// One transaction for everything the sale changes: the idempotency key, the sale, its
@@ -67,29 +91,9 @@ internal static class SaleEndpoints
     /// envelope of SaleCompletedV1. Either all of it is there, or none of it is - so a retry
     /// either replays the stored response or does the whole thing for the first time.
     /// </summary>
-    private static async Task<IResult> RecordAsync(
-        HttpContext http,
-        RequestContext context,
-        SalesDbContext sales,
-        SharedDbContext shared,
-        CashierDbContext cashier,
-        PaymentsDbContext payments,
-        StockLedgerDbContext stock,
-        ISaleRepository saleRepository,
-        ICashSessionRepository sessions,
-        IIdempotencyStore idempotency,
-        IDbContextOutbox outbox,
-        TimeProvider time,
-        CancellationToken cancellationToken)
+    public async Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken)
     {
-        if (RequestContext.StoreOf(http.User) is not { } store)
-        {
-            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
-        }
-
-        var (request, rejection) = await IdempotentRequest.ReadAsync(http, Endpoint);
-        if (request is null) return rejection!;
-
+        ArgumentNullException.ThrowIfNull(request);
         RecordSaleRequest? body;
         try
         {
@@ -97,12 +101,12 @@ internal static class SaleEndpoints
         }
         catch (JsonException ex)
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Malformed sale", detail: ex.Message);
+            return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "sales.malformed", ex.Message);
         }
 
         if (body is null || body.SaleId == Guid.Empty || body.Lines is null || body.Payments is null)
         {
-            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Malformed sale");
+            return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "sales.malformed");
         }
 
         await using var unit = await SharedTransaction.BeginAsync(sales, cancellationToken);
@@ -111,7 +115,7 @@ internal static class SaleEndpoints
         unit.Join(payments);
         unit.Join(stock);
 
-        if (await request.BeginAsync(idempotency, context.Tenant, http, cancellationToken) is { } shortCircuit)
+        if (await request.BeginAsync(idempotency, context.Tenant, cancellationToken) is { } shortCircuit)
         {
             return shortCircuit;
         }
@@ -119,25 +123,25 @@ internal static class SaleEndpoints
         var session = await sessions.GetActiveAsync(store, RegisterId.From(body.RegisterId), cancellationToken);
         if (session is null)
         {
-            return Problems.Conflict("sales.no_open_session", $"Register {body.RegisterId} has no open cash session (ADR-0018).");
+            return ApiOutcome.Conflict("sales.no_open_session", $"Register {body.RegisterId} has no open cash session (ADR-0018).");
         }
 
         var now = time.GetUtcNow();
         var built = Build(body, session, now);
-        if (built.IsFailure) return Problems.From(built.Error);
+        if (built.IsFailure) return ApiOutcome.From(built.Error);
         var sale = built.Value;
 
         foreach (var (method, amount) in IntoTheDrawer(sale))
         {
             var recorded = session.RecordPayment(method, amount);
-            if (recorded.IsFailure) return Problems.From(recorded.Error);
+            if (recorded.IsFailure) return ApiOutcome.From(recorded.Error);
         }
 
         foreach (var tender in sale.Payments)
         {
             var transaction = PaymentTransaction.ApprovedForSale(
                 sale.Tenant, sale.BusinessDate, sale.Id.Value, tender.Method, tender.Amount, tender.Tef, now);
-            if (transaction.IsFailure) return Problems.From(transaction.Error);
+            if (transaction.IsFailure) return ApiOutcome.From(transaction.Error);
             payments.Transactions.Add(transaction.Value);
         }
 
@@ -149,7 +153,7 @@ internal static class SaleEndpoints
         // The unique index stays as the backstop for two first attempts racing.
         if (await saleRepository.GetByKeyAsync(sale.Key, cancellationToken) is not null)
         {
-            return Problems.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} already exists under another Idempotency-Key.");
+            return ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} already exists under another Idempotency-Key.");
         }
 
         await saleRepository.AddAsync(sale, cancellationToken);
@@ -173,15 +177,14 @@ internal static class SaleEndpoints
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            return Problems.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} was recorded concurrently under another Idempotency-Key.");
+            return ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} was recorded concurrently under another Idempotency-Key.");
         }
         catch (DbUpdateConcurrencyException)
         {
-            http.Response.Headers.RetryAfter = "1";
-            return Problems.Conflict("cashier.concurrent_update", "The cash session changed meanwhile; retry with the same Idempotency-Key.");
+            return ApiOutcome.Conflict("cashier.concurrent_update", "The cash session changed meanwhile; retry with the same Idempotency-Key.", retryAfter: true);
         }
 
-        return Results.Content(responseJson, "application/json", statusCode: StatusCodes.Status201Created);
+        return ApiOutcome.Ok(StatusCodes.Status201Created, responseJson);
     }
 
     private static Result<Sale> Build(RecordSaleRequest body, CashSession session, DateTimeOffset now)
