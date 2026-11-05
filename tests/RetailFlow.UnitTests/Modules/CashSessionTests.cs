@@ -14,7 +14,7 @@ public class CashSessionTests
     private static Money Brl(decimal v) => new(v, Currency.BRL);
 
     private static CashSession OpenWith(decimal opening = 100m) => CashSession.Open(
-        CashSessionId.New(), StoreId.From(Guid.CreateVersion7()), RegisterId.From("003"), Guid.CreateVersion7(),
+        CashSessionId.New(), TenantId.From(Guid.CreateVersion7()), StoreId.From(Guid.CreateVersion7()), RegisterId.From("003"), Guid.CreateVersion7(),
         BusinessDate.From(new DateOnly(2026, 11, 14)), Brl(opening), T0);
 
     private static Dictionary<PaymentMethod, decimal> Declared(params (PaymentMethod m, decimal v)[] values) =>
@@ -96,7 +96,7 @@ public class CashSessionTests
 
         Assert.Empty(s.Counts); // nada revelado antes da contagem
 
-        var counts = s.Declare(Declared((PaymentMethod.Cash, 138m))).Value;
+        var counts = s.Declare(Declared((PaymentMethod.Cash, 138m)), T0).Value;
 
         var cash = Assert.Single(counts);
         Assert.Equal(140m, cash.Expected); // 100 de fundo + 40 de venda
@@ -109,9 +109,9 @@ public class CashSessionTests
         // Depois de ver o esperado, uma segunda declaração só copiaria os números.
         var s = OpenWith();
         s.BeginClosing();
-        s.Declare(Declared((PaymentMethod.Cash, 90m)));
+        s.Declare(Declared((PaymentMethod.Cash, 90m)), T0);
 
-        Assert.Equal("cashier.already_counted", s.Declare(Declared((PaymentMethod.Cash, 100m))).Error.Code);
+        Assert.Equal("cashier.already_counted", s.Declare(Declared((PaymentMethod.Cash, 100m)), T0).Error.Code);
     }
 
     [Fact]
@@ -122,7 +122,7 @@ public class CashSessionTests
         s.RecordPayment(PaymentMethod.Pix, Brl(80));
         s.BeginClosing();
 
-        var r = s.Declare(Declared((PaymentMethod.Cash, 100m)));
+        var r = s.Declare(Declared((PaymentMethod.Cash, 100m)), T0);
         Assert.Equal("cashier.count_incomplete", r.Error.Code);
         Assert.Contains("Pix", r.Error.Message, StringComparison.Ordinal);
     }
@@ -136,7 +136,7 @@ public class CashSessionTests
         s.BeginClosing();
 
         // Total bate (600 = 600), mas por meio não: é o padrão clássico de desvio.
-        var counts = s.Declare(Declared((PaymentMethod.Cash, 600m), (PaymentMethod.Debit, 0m))).Value;
+        var counts = s.Declare(Declared((PaymentMethod.Cash, 600m), (PaymentMethod.Debit, 0m)), T0).Value;
 
         Assert.Equal(0m, counts.Sum(c => c.Difference));
         Assert.All(counts, c => Assert.False(c.Balances));
@@ -144,7 +144,7 @@ public class CashSessionTests
 
     [Fact]
     public void CannotDeclareBeforeClosing() =>
-        Assert.Equal("cashier.session_not_closing", OpenWith().Declare(Declared((PaymentMethod.Cash, 100m))).Error.Code);
+        Assert.Equal("cashier.session_not_closing", OpenWith().Declare(Declared((PaymentMethod.Cash, 100m)), T0).Error.Code);
 
     // ------------------------------------------------------------ fechamento
 
@@ -162,7 +162,7 @@ public class CashSessionTests
     {
         var s = OpenWith();
         s.BeginClosing();
-        s.Declare(Declared((PaymentMethod.Cash, 80m))); // faltam 20
+        s.Declare(Declared((PaymentMethod.Cash, 80m)), T0); // faltam 20
 
         Assert.Equal("cashier.justification_required", s.Close(tolerance: 5m, "  ", T0).Error.Code);
 
@@ -179,7 +179,7 @@ public class CashSessionTests
     {
         var s = OpenWith();
         s.BeginClosing();
-        s.Declare(Declared((PaymentMethod.Cash, 99.50m)));
+        s.Declare(Declared((PaymentMethod.Cash, 99.50m)), T0);
 
         Assert.True(s.Close(tolerance: 1m, null, T0).IsSuccess);
         Assert.Equal(-0.50m, Assert.Single(s.Counts).Difference);
@@ -203,7 +203,7 @@ public class CashSessionTests
         Assert.Equal("cashier.session_not_closed", s.Reconcile(Manager).Error.Code);
 
         s.BeginClosing();
-        s.Declare(Declared((PaymentMethod.Cash, 100m)));
+        s.Declare(Declared((PaymentMethod.Cash, 100m)), T0);
         s.Close(tolerance: 0m, null, T0);
 
         Assert.True(s.Reconcile(Manager).IsSuccess);
