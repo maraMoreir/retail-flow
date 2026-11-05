@@ -117,7 +117,7 @@ insert into shared.tenants (id, name, document)
 insert into shared.idempotency_keys (tenant_id, key, endpoint, request_hash, expires_at)
 values ('00000000-0000-0000-0000-00000000000a', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x01', now() + interval '7 days'),
        ('00000000-0000-0000-0000-00000000000b', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x02', now() + interval '7 days');
-do $ begin raise notice 'ok: mesma chave de idempotencia em tenants diferentes nao colide'; end $;
+do $$ begin raise notice 'ok: mesma chave de idempotencia em tenants diferentes nao colide'; end $$;
 select pg_temp.must_fail('mesma chave no mesmo tenant nao entra duas vezes, em qualquer instante',
   $q$insert into shared.idempotency_keys (tenant_id, key, endpoint, request_hash, created_at, expires_at)
      values ('00000000-0000-0000-0000-00000000000a', '11111111-1111-1111-1111-111111111111', 'POST /sales', '\x01',
