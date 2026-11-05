@@ -3,6 +3,16 @@
 **Status:** Proposto · **Data:** 2026-09-30
 **Aplica ao Edge o que o [ADR-0022](ADR-0022-grafo-de-dependencia-entre-modulos.md) definiu para a cloud**
 
+> **Revisão 2026-11-05 — como foi implementado.** Os componentes são namespaces de um
+> assembly só (`RetailFlow.StoreEdge.{Sales,Cashier,Fiscal,Catalog,Sync,Outbox,Tef,Storage}`),
+> não um assembly cada: com o grafo e os prefixos verificados por teste, a fronteira de
+> compilação acrescentaria sete projetos sem pegar nada que os testes já não peguem. As
+> regras são executáveis em `EdgeBoundaryTests` — o grafo entre namespaces e "nenhum SQL
+> toca tabela de outro prefixo". A única aresta além do grafo abaixo é a do C4:
+> `Synchronization → Fiscal` (o Cloud Sync Worker arrenda faixas no Number Range Store).
+> A orquestração do checkout fica em `LocalApi`, a raiz de composição — `Sales` não chama
+> `Fiscal`.
+
 ## Contexto
 
 O Edge concentra venda, caixa, fiscal, assinatura, contingência, réplica de catálogo,
