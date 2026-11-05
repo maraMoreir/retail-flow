@@ -29,9 +29,15 @@ namespace RetailFlow.Cashier;
 /// </summary>
 public sealed class CashSession : AggregateRoot<CashSessionId>
 {
-    private readonly Dictionary<PaymentMethod, decimal> _expected = [];
+    // Not readonly: EF Core assigns it when loading (persisted as jsonb, never exposed).
+    private Dictionary<PaymentMethod, decimal> _expected = [];
     private readonly List<CashMovement> _movements = [];
-    private List<ClosingCount>? _counts;
+    // Never null: EF Core materialises owned collections as empty lists, so "not counted
+    // yet" cannot be encoded as null - it is CountedAt, explicit and persisted.
+    private readonly List<ClosingCount> _counts = [];
+
+    /// <summary>Dormant today - one chain - but on every aggregate root from day one (ADR-0014).</summary>
+    public TenantId Tenant { get; private set; }
 
     public StoreId Store { get; private set; }
 
@@ -55,10 +61,13 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
 
     public string? Justification { get; private set; }
 
+    /// <summary>When the blind count was declared. Null until then; set once.</summary>
+    public DateTimeOffset? CountedAt { get; private set; }
+
     public IReadOnlyList<CashMovement> Movements => _movements.AsReadOnly();
 
     /// <summary>Empty until the operator declares - that is what makes the count blind.</summary>
-    public IReadOnlyList<ClosingCount> Counts => _counts?.AsReadOnly() ?? (IReadOnlyList<ClosingCount>)[];
+    public IReadOnlyList<ClosingCount> Counts => _counts.AsReadOnly();
 
     private Currency Currency => OpeningFloat.Currency;
 
@@ -72,7 +81,7 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
     }
 
     public static CashSession Open(
-        CashSessionId id, StoreId store, RegisterId register, Guid operatorId,
+        CashSessionId id, TenantId tenant, StoreId store, RegisterId register, Guid operatorId,
         BusinessDate businessDate, Money openingFloat, DateTimeOffset openedAt)
     {
         ArgumentNullException.ThrowIfNull(openingFloat);
@@ -83,6 +92,7 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
 
         var session = new CashSession(id)
         {
+            Tenant = tenant,
             Store = store,
             Register = register,
             OperatorId = operatorId,
@@ -150,12 +160,12 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
     /// are the expected figures revealed, in the returned counts. It can happen once: after
     /// the reveal, a second declaration would just copy the expected numbers back.
     /// </summary>
-    public Result<IReadOnlyList<ClosingCount>> Declare(IReadOnlyDictionary<PaymentMethod, decimal> declared)
+    public Result<IReadOnlyList<ClosingCount>> Declare(IReadOnlyDictionary<PaymentMethod, decimal> declared, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(declared);
         if (Status != CashSessionStatus.Closing)
             return Result.Failure<IReadOnlyList<ClosingCount>>(CashierErrors.NotClosing(Status));
-        if (_counts is not null)
+        if (CountedAt is not null)
             return Result.Failure<IReadOnlyList<ClosingCount>>(CashierErrors.AlreadyCounted);
         if (declared.Values.Any(v => v < 0m))
             return Result.Failure<IReadOnlyList<ClosingCount>>(CashierErrors.NegativeDeclaration);
@@ -165,10 +175,10 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
         if (missing.Count > 0)
             return Result.Failure<IReadOnlyList<ClosingCount>>(CashierErrors.MissingMethods(missing));
 
-        _counts = declared.Keys.Union(_expected.Keys)
+        _counts.AddRange(declared.Keys.Union(_expected.Keys)
             .OrderBy(m => m)
-            .Select(m => new ClosingCount(m, declared.GetValueOrDefault(m), ExpectedFor(m)))
-            .ToList();
+            .Select(m => new ClosingCount(m, declared.GetValueOrDefault(m), ExpectedFor(m))));
+        CountedAt = at;
 
         return Result.Success<IReadOnlyList<ClosingCount>>(_counts.AsReadOnly());
     }
@@ -180,7 +190,7 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
     public Result Close(decimal tolerance, string? justification, DateTimeOffset at)
     {
         if (Status != CashSessionStatus.Closing) return Result.Failure(CashierErrors.NotClosing(Status));
-        if (_counts is null) return Result.Failure(CashierErrors.NotCounted);
+        if (CountedAt is null) return Result.Failure(CashierErrors.NotCounted);
         if (tolerance < 0m) throw new ArgumentOutOfRangeException(nameof(tolerance), tolerance, "Tolerance cannot be negative.");
 
         if (_counts.Any(c => c.RequiresJustification(tolerance)) && string.IsNullOrWhiteSpace(justification))

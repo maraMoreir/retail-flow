@@ -20,4 +20,10 @@ public sealed record CashMovement(
     Money Amount,
     string Reason,
     Guid AuthorizedBy,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt)
+{
+    // EF Core: it cannot bind an owned Money through the constructor.
+    private CashMovement() : this(default, null!, null!, default, default)
+    {
+    }
+}
