@@ -85,6 +85,14 @@ internal sealed class LocalOutbox(LocalDatabase database)
         return pending;
     }
 
+    public async Task<long> PendingCountAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT count(*) FROM outbox_messages WHERE confirmed_at IS NULL";
+        return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     public async Task ConfirmAsync(IReadOnlyCollection<long> ids, DateTimeOffset at, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ids);

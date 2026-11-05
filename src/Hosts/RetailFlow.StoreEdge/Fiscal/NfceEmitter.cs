@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using System.Security.Cryptography.X509Certificates;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
@@ -196,6 +197,7 @@ internal sealed class NfceEmitter(
         var outcome = await issuance.IssueAsync(Sign, cancellationToken);
         await documents.SaveAsync(outcome.Printed, null, cancellationToken);
         if (outcome.Superseded is not null) await documents.SaveAsync(outcome.Superseded, null, cancellationToken);
+        BusinessMetrics.FiscalDocumentIssued(outcome.Printed.IsContingency ? "contingency" : "normal", outcome.Printed.Status.ToString());
 
         return new IssuedReceipt(outcome.Printed, qrCodes[outcome.Printed.Key.Value], settings.ConsultationUrl.ToString());
     }

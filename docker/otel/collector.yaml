@@ -14,6 +14,20 @@ receivers:
 
 processors:
   batch: {}
+  # ADR-0013: tail sampling - decided after the trace ends, so every error and every
+  # slow request is kept, and only a sample of the (least interesting) happy path.
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 2000 }
+      - name: happy-path
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
 
 exporters:
   otlphttp/seq:
@@ -25,7 +39,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [tail_sampling, batch]
       exporters: [otlphttp/seq]
     logs:
       receivers: [otlp]
