@@ -38,7 +38,7 @@ public sealed class RecordSaleTests(SaleApiFixture api)
         sequence,
         lines = new object[]
         {
-            new { product = "7891000100103", quantity = 2m, unitPrice = 9.90m },
+            new { product = "7891000100103", quantity = 2m, unitPrice = 9.90m, pricing = new { unitPriceRuleId = "promo-cafe" } },
             new { product = "2000000004521", quantity = 0.385m, unitPrice = 49.999m },
         },
         payments = new object[]
@@ -70,6 +70,8 @@ public sealed class RecordSaleTests(SaleApiFixture api)
 
         Assert.Equal(1, await Count("sales.sales", saleId, "id"));
         Assert.Equal(2, await Count("sales.sale_items", saleId));
+        Assert.Equal(1, await api.CountAsync(
+            "select count(*) from sales.sale_items where sale_id = @id and pricing_context ->> 'UnitPriceRuleId' = 'promo-cafe'", ("id", saleId)));
         Assert.Equal(2, await Count("payments.transactions", saleId));
         Assert.Equal(2, await Count("stock_ledger.movements", saleId, "reference_id"));
 

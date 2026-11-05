@@ -19,11 +19,17 @@ using RetailFlow.SharedKernel.Results;
 using RetailFlow.SharedKernel.ValueObjects;
 using RetailFlow.StockLedger;
 using RetailFlow.StockLedger.Persistence;
+using RetailFlow.StoreCatalog.Pricing;
 using Wolverine.EntityFrameworkCore;
 
 namespace RetailFlow.Api.Sales;
 
-internal sealed record SaleLineRequest(string Product, decimal Quantity, decimal UnitPrice, decimal Discount = 0m);
+internal sealed record AppliedPromotionRequest(string RuleId, decimal Discount);
+
+/// <summary>What the till's price resolver decided for the line - stored as its pricing_context.</summary>
+internal sealed record PricingRequest(string UnitPriceRuleId, IReadOnlyList<AppliedPromotionRequest>? Promotions = null);
+
+internal sealed record SaleLineRequest(string Product, decimal Quantity, decimal UnitPrice, decimal Discount = 0m, PricingRequest? Pricing = null);
 
 internal sealed record SalePaymentRequest(
     string Method, decimal Amount, string? AcquirerNsu = null, string? TefTransactionId = null, string? AuthorizationCode = null);
@@ -189,8 +195,12 @@ internal static class SaleEndpoints
         {
             foreach (var line in body.Lines)
             {
+                var pricing = line.Pricing is null ? null : new PricingContext(
+                    line.Pricing.UnitPriceRuleId,
+                    [.. (line.Pricing.Promotions ?? []).Select(p => new AppliedPromotion(p.RuleId, p.Discount))],
+                    [PriceResolver.LowestPriceRule.ToString()]);
                 var added = sale.AddLine(new ProductCode(line.Product), Quantity.Of(line.Quantity),
-                    UnitPrice.Of(line.UnitPrice, currency), new Money(line.Discount, currency));
+                    UnitPrice.Of(line.UnitPrice, currency), new Money(line.Discount, currency), pricing);
                 if (added.IsFailure) return Result.Failure<Sale>(added.Error);
             }
 

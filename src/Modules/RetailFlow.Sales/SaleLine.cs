@@ -1,4 +1,5 @@
 using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreCatalog.Pricing;
 
 namespace RetailFlow.Sales;
 
@@ -25,6 +26,12 @@ public sealed class SaleLine
     /// <summary>This line's share of a sale-level discount. Fixed when the sale completes.</summary>
     public Money AllocatedDiscount { get; private set; } = null!;
 
+    /// <summary>
+    /// Why the line costs what it costs (ADR-0009): the winning price rule and the
+    /// promotions applied. Null for a line priced without the resolver (manual price).
+    /// </summary>
+    public PricingContext? Pricing { get; private set; }
+
     public bool Cancelled { get; private set; }
 
     public string? CancellationReason { get; private set; }
@@ -35,8 +42,9 @@ public sealed class SaleLine
     /// <summary>What the customer pays for this line.</summary>
     public Money Net => Gross - LineDiscount - AllocatedDiscount;
 
-    internal SaleLine(int number, ProductCode product, Quantity quantity, UnitPrice unitPrice, Money lineDiscount)
+    internal SaleLine(int number, ProductCode product, Quantity quantity, UnitPrice unitPrice, Money lineDiscount, PricingContext? pricing = null)
     {
+        Pricing = pricing;
         Number = number;
         Product = product;
         Quantity = quantity;

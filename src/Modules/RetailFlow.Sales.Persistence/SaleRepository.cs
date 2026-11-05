@@ -5,6 +5,7 @@ using RetailFlow.Payments;
 using RetailFlow.Platform.Persistence;
 using RetailFlow.SharedKernel.Identity;
 using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreCatalog.Pricing;
 
 namespace RetailFlow.Sales.Persistence;
 
@@ -81,6 +82,7 @@ internal sealed class SaleRepository(SalesDbContext db) : ISaleRepository
             NetAmount = l.Net.Amount,
             Cancelled = l.Cancelled,
             CancellationReason = l.CancellationReason,
+            PricingContext = l.Pricing is null ? null : JsonSerializer.Serialize(l.Pricing),
         })],
     };
 
@@ -105,7 +107,8 @@ internal sealed class SaleRepository(SalesDbContext db) : ISaleRepository
             row.CancellationReason,
             row.SaleDiscount,
             [.. row.Lines.Select(l => new SaleLineSnapshot(
-                l.LineNumber, l.ProductCode, l.Quantity, l.UnitPrice, l.LineDiscount, l.AllocatedDiscount, l.Cancelled, l.CancellationReason))],
+                l.LineNumber, l.ProductCode, l.Quantity, l.UnitPrice, l.LineDiscount, l.AllocatedDiscount, l.Cancelled, l.CancellationReason,
+                l.PricingContext is null ? null : JsonSerializer.Deserialize<PricingContext>(l.PricingContext)))],
             [.. tenders.Select(t => new SalePayment(
                 StoredCodes.Parse(StoredCodes.PaymentMethods, t.Method),
                 new Money(t.Amount, currency),

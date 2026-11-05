@@ -33,29 +33,31 @@ O que existe é fundação verificável. O que falta é o produto.
 
 O primeiro fluxo de ponta a ponta, sem loja e sem fiscal ainda.
 
-- [ ] Agregado `Sale` com itens, totais, arredondamento e invariantes (ADR-0016)
+- [x] Agregado `Sale` com itens, totais, arredondamento e invariantes (ADR-0016) — 27 testes
 - [x] Agregado `CashSession`: venda sem sessão aberta é rejeitada pelo domínio (ADR-0018) — domínio e 18 testes
 - [x] Persistência do `CashSession`: DbContext próprio no schema `cashier`, migração EF, 9 testes de integração em Postgres real
-- [ ] `Payments`: registro com `TefReference` (NSU + id do concentrador)
-- [ ] `StockLedger`: movimento append-only gerado pela venda (ADR-0007)
-- [ ] `IIdempotencyStore` em Postgres, na mesma transação do efeito (ADR-0004)
-- [ ] Outbox do **Wolverine** — já está na stack; não implementar tabela própria (ADR-0003)
+- [x] `Payments`: registro com `TefReference` (NSU + id do concentrador), estorno idempotente
+- [x] `StockLedger`: movimento append-only gerado pela venda (ADR-0007) — trigger recusa UPDATE/DELETE
+- [x] `IIdempotencyStore` em Postgres, na mesma transação do efeito (ADR-0004), escopado por tenant
+- [x] Outbox do **Wolverine** na transação do módulo (`SharedTransaction` + `IDbContextOutbox`); envio só após o commit
 - [x] Schema: `business_date` como chave de partição e chave natural da transação — validado no CI por `schema-checks.sql`
-- [ ] `POST /sales` com `Idempotency-Key`
+- [x] `POST /sales` e `POST /cash-sessions` com `Idempotency-Key` — 9 testes de integração
 
-**Pronto quando:** uma venda repetida com a mesma chave não duplica venda, pagamento nem movimento.
+**Pronto quando:** uma venda repetida com a mesma chave não duplica venda, pagamento nem movimento. ✅ verificado, inclusive com 5 cópias concorrentes e o evento publicado uma única vez.
 
 ## Fase 2 — Resolução no balcão · 4 a 6 semanas · **maior risco**
 
 Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve offline.
 
-- [ ] Regras de preço e promoção com vigência, incluindo **promoção de cesta** (combo, leve-3-pague-2)
-- [ ] **Motor tributário**: CFOP, CST/CSOSN, ICMS, ICMS-ST/FCP, PIS/COFINS por item
-- [ ] **IBS/CBS** (LC 214/2025) — campos novos na NFC-e a partir de 2026
-- [ ] Contexto da resolução gravado na linha da venda (`pricing_context` + composição fiscal)
-- [ ] Toda regra tributária carrega `LegalReference` (URN LexML) — ver seção de base legal
+- [x] Regras de preço e promoção com vigência, incluindo **promoção de cesta** (combo, leve-3-pague-2) — menor preço vence (Lei 10.962, art. 5)
+- [x] **Motor tributário**: CFOP, CST/CSOSN, ICMS, FCP, ST já retido (CST 60), PIS/COFINS por item — ICMS-ST *calculado* e interestadual ficam para quando houver NF-e
+- [x] **IBS/CBS** (LC 214/2025) como dado anual (2026: CBS 0,9%, IBS 0,1%) — exclusão dos tributos antigos da base é flag a validar com o tributário
+- [x] `pricing_context` gravado na linha da venda; composição fiscal calculada pelo Fiscal a partir do `SaleCompleted` (o imposto não altera o total no varejo)
+- [x] Toda regra tributária carrega `LegalReference` (URN LexML) — ver seção de base legal
 
-**Pronto quando:** um carrinho real produz, offline e de forma reproduzível, os valores que a NFC-e exige.
+**Pronto quando:** um carrinho real produz, offline e de forma reproduzível, os valores que a NFC-e exige. ✅ `CounterResolutionTests`.
+
+> Pendente de quem não é código: validar matriz tributária e alíquotas com o time tributário, e assinar uma tabela de carga aproximada (IBPT ou equivalente) para a Lei 12.741.
 
 > Sem esta fase **não é possível emitir NFC-e válida**. É o maior bloqueio do projeto.
 

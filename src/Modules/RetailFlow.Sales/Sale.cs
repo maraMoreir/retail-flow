@@ -6,6 +6,7 @@ using RetailFlow.SharedKernel.Identity;
 using RetailFlow.SharedKernel.Payments;
 using RetailFlow.SharedKernel.Results;
 using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreCatalog.Pricing;
 
 namespace RetailFlow.Sales;
 
@@ -119,7 +120,7 @@ public sealed class Sale : AggregateRoot<SaleId>
         return sale;
     }
 
-    public Result<SaleLine> AddLine(ProductCode product, Quantity quantity, UnitPrice unitPrice, Money? lineDiscount = null)
+    public Result<SaleLine> AddLine(ProductCode product, Quantity quantity, UnitPrice unitPrice, Money? lineDiscount = null, PricingContext? pricing = null)
     {
         ArgumentNullException.ThrowIfNull(product);
         var open = EnsureOpen();
@@ -130,7 +131,7 @@ public sealed class Sale : AggregateRoot<SaleId>
         if (discount.Currency != Currency) return Result.Failure<SaleLine>(SalesErrors.CurrencyMismatch);
         if (discount.Amount > unitPrice.Total(quantity).Amount) return Result.Failure<SaleLine>(SalesErrors.DiscountExceedsLine);
 
-        var line = new SaleLine(_lines.Count + 1, product, quantity, unitPrice, discount);
+        var line = new SaleLine(_lines.Count + 1, product, quantity, unitPrice, discount, pricing);
         _lines.Add(line);
         return line;
     }
@@ -178,6 +179,13 @@ public sealed class Sale : AggregateRoot<SaleId>
 
         _payments.Add(new SalePayment(method, amount, tef));
         return Result.Success();
+    }
+
+    /// <summary>Adds a line exactly as the price resolver priced it, keeping why.</summary>
+    public Result<SaleLine> AddPricedLine(PricedLine priced)
+    {
+        ArgumentNullException.ThrowIfNull(priced);
+        return AddLine(priced.Product, priced.Quantity, priced.UnitPrice, priced.Discount, priced.Context);
     }
 
     public Result Complete(DateTimeOffset at)
@@ -267,7 +275,7 @@ public sealed class Sale : AggregateRoot<SaleId>
         foreach (var l in state.Lines.OrderBy(l => l.Number))
         {
             var line = new SaleLine(l.Number, new ProductCode(l.Product), Quantity.Of(l.Quantity),
-                UnitPrice.Of(l.UnitPrice, state.Currency), new Money(l.LineDiscount, state.Currency));
+                UnitPrice.Of(l.UnitPrice, state.Currency), new Money(l.LineDiscount, state.Currency), l.Pricing);
             line.Allocate(new Money(l.AllocatedDiscount, state.Currency));
             if (l.Cancelled) line.Cancel(l.CancellationReason ?? string.Empty);
             sale._lines.Add(line);
