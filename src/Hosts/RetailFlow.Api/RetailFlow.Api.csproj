@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
     <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+    <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
   </ItemGroup>
 
 </Project>

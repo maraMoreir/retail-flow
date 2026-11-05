@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -41,7 +42,9 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Api")
         .Enrich.WithProperty("Environment", context.HostingEnvironment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+    builder.AddRetailFlowTelemetry("RetailFlow.Api");
 
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,

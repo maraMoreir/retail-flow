@@ -10,4 +10,8 @@
     <PackageReference Include="Serilog.Sinks.Seq" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
+  </ItemGroup>
+
 </Project>

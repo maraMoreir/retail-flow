@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.ErpIntegration\RetailFlow.ErpIntegration.csproj" />
     <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
+    <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
   </ItemGroup>
 
 </Project>

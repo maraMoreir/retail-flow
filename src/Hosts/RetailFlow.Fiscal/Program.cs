@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using Amazon.S3;
 using Npgsql;
 using RetailFlow.Fiscal.Archive;
@@ -16,7 +17,9 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.Fiscal")
     .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+builder.AddRetailFlowTelemetry("RetailFlow.Fiscal");
 
 builder.AddRetailFlowInfrastructure(
     typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,

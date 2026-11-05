@@ -22,6 +22,7 @@
   </Folder>
   <Folder Name="/src/Platform/">
     <Project Path="src/Platform/RetailFlow.Platform/RetailFlow.Platform.csproj" />
+    <Project Path="src/Platform/RetailFlow.Telemetry/RetailFlow.Telemetry.csproj" />
   </Folder>
   <Folder Name="/src/Hosts/">
     <Project Path="src/Hosts/RetailFlow.ErpConnector/RetailFlow.ErpConnector.csproj" />
