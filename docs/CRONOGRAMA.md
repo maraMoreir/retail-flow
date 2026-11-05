@@ -29,7 +29,7 @@ O primeiro fluxo de ponta a ponta, sem loja e sem fiscal ainda.
 - [ ] `StockLedger`: movimento append-only gerado pela venda (ADR-0007)
 - [ ] `IIdempotencyStore` em Postgres, na mesma transação do efeito (ADR-0004)
 - [ ] Outbox do **Wolverine** — já está na stack; não implementar tabela própria (ADR-0003)
-- [ ] Schema: `business_date` como chave de partição e chave natural da transação
+- [x] Schema: `business_date` como chave de partição e chave natural da transação — validado no CI por `schema-checks.sql`
 - [ ] `POST /sales` com `Idempotency-Key`
 
 **Pronto quando:** uma venda repetida com a mesma chave não duplica venda, pagamento nem movimento.
