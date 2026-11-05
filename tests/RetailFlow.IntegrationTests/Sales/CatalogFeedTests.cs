@@ -53,7 +53,7 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
 
         var feed = await PollAsync(client, f => f.GetProperty("products").EnumerateArray().Any(p => p.GetProperty("code").GetString() == code));
 
-        Assert.NotNull(feed);
+        Assert.True(feed is not null, await DiagnoseAsync(code));
         var product = feed!.Value.GetProperty("products").EnumerateArray().Single(p => p.GetProperty("code").GetString() == code);
         Assert.Equal("Taxed", product.GetProperty("tax").GetProperty("icms").GetString());
         Assert.Contains(feed.Value.GetProperty("priceRules").EnumerateArray(), r => r.GetProperty("product").GetString() == code && r.GetProperty("price").GetDecimal() == 9.90m);
@@ -61,5 +61,40 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
         // Nothing newer than the watermark: the store gets 204, not the same delta again.
         var again = await client.SendAsync(Feed(feed.Value.GetProperty("watermark").GetString()));
         Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+    }
+
+    /// <summary>Where the event stopped, when it did not reach the feed.</summary>
+    private async Task<string> DiagnoseAsync(string code)
+    {
+        async Task<string> Q(string sql)
+        {
+            try
+            {
+                return (await api.CountAsync(sql)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            catch (Npgsql.PostgresException ex)
+            {
+                return ex.MessageText;
+            }
+        }
+
+        var deadLetter = string.Empty;
+        try
+        {
+            await using var connection = new Npgsql.NpgsqlConnection(api.PostgresConnectionString);
+            await connection.OpenAsync();
+            await using var command = new Npgsql.NpgsqlCommand("select message_type || ': ' || coalesce(exception_type, '') || ' ' || coalesce(exception_message, '') from wolverine.wolverine_dead_letters order by id desc limit 3", connection);
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) deadLetter += reader.GetString(0) + " | ";
+        }
+        catch (Npgsql.PostgresException ex)
+        {
+            deadLetter = ex.MessageText;
+        }
+
+        return $"replica rows for {code}: {await Q($"select count(*) from store_catalog.products where code = '{code}'")}; " +
+               $"outgoing envelopes: {await Q("select count(*) from wolverine.wolverine_outgoing_envelopes")}; " +
+               $"incoming envelopes: {await Q("select count(*) from wolverine.wolverine_incoming_envelopes")}; " +
+               $"dead letters: {await Q("select count(*) from wolverine.wolverine_dead_letters")} [{deadLetter}]";
     }
 }
