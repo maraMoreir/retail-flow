@@ -5,6 +5,7 @@
     <Project Path="src/Shared/RetailFlow.Contracts/RetailFlow.Contracts.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/RetailFlow.Cashier.Persistence/RetailFlow.Cashier.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.ErpIntegration/RetailFlow.ErpIntegration.csproj" />
     <Project Path="src/Modules/RetailFlow.StoreCatalog/RetailFlow.StoreCatalog.csproj" />
     <Project Path="src/Modules/RetailFlow.Payments/RetailFlow.Payments.csproj" />
