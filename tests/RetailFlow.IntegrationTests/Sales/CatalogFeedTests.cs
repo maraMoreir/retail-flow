@@ -92,7 +92,19 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
             deadLetter = ex.MessageText;
         }
 
-        return $"replica rows for {code}: {await Q($"select count(*) from store_catalog.products where code = '{code}'")}; " +
+        var onExchange = (await api.DrainEventsAsync(TimeSpan.Zero)).Count(e => e.Contains(code, StringComparison.Ordinal));
+        string queue;
+        try
+        {
+            var q = await api.Probe.QueueDeclarePassiveAsync("api.events");
+            queue = $"api.events messages={q.MessageCount} consumers={q.ConsumerCount}";
+        }
+        catch (RabbitMQ.Client.Exceptions.OperationInterruptedException ex)
+        {
+            queue = "api.events: " + ex.Message;
+        }
+
+        return $"on the exchange (probe queue): {onExchange}; {queue}; replica rows for {code}: {await Q($"select count(*) from store_catalog.products where code = '{code}'")}; " +
                $"outgoing envelopes: {await Q("select count(*) from wolverine.wolverine_outgoing_envelopes")}; " +
                $"incoming envelopes: {await Q("select count(*) from wolverine.wolverine_incoming_envelopes")}; " +
                $"dead letters: {await Q("select count(*) from wolverine.wolverine_dead_letters")} [{deadLetter}]";
