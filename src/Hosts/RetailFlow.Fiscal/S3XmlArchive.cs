@@ -50,6 +50,10 @@ public sealed class S3XmlArchive(IAmazonS3 s3, ObjectStorageOptions options) : I
             ContentBody = xml,
             ContentType = "application/xml",
             Metadata = { [HashMetadata] = hash },
+
+            // Plain body, not aws-chunked: not every S3-compatible store decodes the chunked
+            // SigV4 framing, and one that does not would store the framing as the document.
+            UseChunkEncoding = false,
         }, cancellationToken);
         return path;
     }
