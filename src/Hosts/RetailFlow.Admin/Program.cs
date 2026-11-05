@@ -1,5 +1,6 @@
 using RetailFlow.Telemetry;
 using RetailFlow.Admin.Components;
+using RetailFlow.Admin.Gateway;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,9 +15,18 @@ builder.AddRetailFlowTelemetry("RetailFlow.Admin");
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
-// Everything the Admin shows comes through the gateway, never from a module's database.
-builder.Services.AddHttpClient("gateway", client =>
-    client.BaseAddress = new Uri(builder.Configuration["Gateway:BaseUrl"] ?? "http://localhost:5100/"));
+// Everything the Admin shows comes through the gateway, never from a module's database,
+// under its own Keycloak service account (client credentials, admin realm role).
+var admin = builder.Configuration.GetSection("Admin").Get<AdminSettings>() ?? new AdminSettings();
+builder.Services.AddSingleton(admin);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHttpClient(ServiceAccountTokenHandler.KeycloakClient, client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddTransient<ServiceAccountTokenHandler>();
+builder.Services.AddHttpClient<GatewayClient>(client =>
+{
+    client.BaseAddress = admin.GatewayUrl;
+    client.Timeout = TimeSpan.FromSeconds(15);
+}).AddHttpMessageHandler<ServiceAccountTokenHandler>();
 
 var app = builder.Build();
 

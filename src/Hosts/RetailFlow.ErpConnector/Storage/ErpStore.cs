@@ -47,6 +47,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
             created_at  timestamptz not null,
             resolved_at timestamptz
         );
+        alter table erp_integration.divergences add column if not exists resolution text;
         -- One open divergence per kind and reference: a daily job finding it again does not pile up.
         create unique index if not exists divergences_one_open_ix
             on erp_integration.divergences (tenant_id, kind, reference) where resolved_at is null;
@@ -154,6 +155,19 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
         }
 
         return list;
+    }
+
+    /// <summary>Closes an open divergence, recording who closed it and how. False when there is none open with that id.</summary>
+    public async Task<bool> ResolveDivergenceAsync(TenantId client, Guid id, string resolvedBy, string resolution, CancellationToken cancellationToken = default)
+    {
+        await using var command = db.CreateCommand(
+            "update erp_integration.divergences set resolved_at = $3, resolution = $4 " +
+            "where tenant_id = $1 and id = $2 and resolved_at is null");
+        command.Parameters.AddWithValue(client.Value);
+        command.Parameters.AddWithValue(id);
+        command.Parameters.AddWithValue(time.GetUtcNow());
+        command.Parameters.AddWithValue($"{resolvedBy}: {resolution}");
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     // --- published sales -------------------------------------------------------------

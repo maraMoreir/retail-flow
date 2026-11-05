@@ -13,6 +13,23 @@
         nav a.active { color: #fff; background: #2D58CF; }
         main { flex: 1; padding: 24px 32px; }
         .pending { color: #5B6371; border-left: 3px solid #2D58CF; padding-left: 12px; }
+        .muted { color: #5B6371; }
+        .toolbar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 16px 0; }
+        .toolbar label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #5B6371; }
+        input { padding: 6px 8px; border: 1px solid #CBD1DA; border-radius: 4px; font: inherit; min-width: 240px; }
+        button { padding: 6px 12px; border: 0; border-radius: 4px; background: #2D58CF; color: #fff; font: inherit; cursor: pointer; }
+        button.secondary { background: #E3E6EB; color: #151922; }
+        button.danger { background: #B42318; }
+        button:disabled { opacity: .5; cursor: default; }
+        table { width: 100%; border-collapse: collapse; background: #fff; font-size: 14px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #E3E6EB; vertical-align: top; }
+        th { background: #F9FAFB; font-weight: 600; color: #5B6371; }
+        tr.attention td { background: #FFF6E5; }
+        td.resolve { display: flex; gap: 6px; }
+        td.resolve input { min-width: 160px; }
+        .notice { background: #EAF0FD; border-left: 3px solid #2D58CF; padding: 10px 12px; }
+        .error { background: #FDECEA; border-left: 3px solid #B42318; padding: 10px 12px; }
+        code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
     </style>
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>

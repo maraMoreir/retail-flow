@@ -59,6 +59,22 @@ public sealed class ErpConnectorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ClosingADivergence_TakesItOffTheQueue_AndLetsReconciliationRaiseItAgain()
+    {
+        Divergence D() => new(Guid.CreateVersion7(), Tenant, DivergenceKind.RejectedByErp, "sale-9", "CFOP invalid", "owner", DateTimeOffset.UtcNow.AddDays(1));
+        await _store.EnqueueAsync([D()]);
+        var open = Assert.Single(await _store.OpenDivergencesAsync(Tenant));
+
+        Assert.False(await _store.ResolveDivergenceAsync(TenantId.From(Guid.CreateVersion7()), open.Id, "admin", "fixed")); // another client's id space
+        Assert.True(await _store.ResolveDivergenceAsync(Tenant, open.Id, "admin", "CFOP corrected in the ERP and resent"));
+        Assert.False(await _store.ResolveDivergenceAsync(Tenant, open.Id, "admin", "twice")); // already closed
+        Assert.Empty(await _store.OpenDivergencesAsync(Tenant));
+
+        await _store.EnqueueAsync([D()]); // closed is not forever: if it comes back, it is open again
+        Assert.Single(await _store.OpenDivergencesAsync(Tenant));
+    }
+
+    [Fact]
     public async Task Watermarks_ArePerClientAndEntity()
     {
         await _store.SaveAsync(Tenant, SyncEntity.Catalog, "2026-11-14T00:00:00Z|0");
