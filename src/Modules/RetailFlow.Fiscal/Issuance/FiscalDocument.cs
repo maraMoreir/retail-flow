@@ -77,6 +77,19 @@ public sealed class FiscalDocument
         Status = key.Mode == EmissionMode.OfflineContingency ? FiscalDocumentStatus.PendingTransmission : FiscalDocumentStatus.AwaitingAuthorization;
     }
 
+    /// <summary>Rebuilds a stored document as it was - no transition is re-run.</summary>
+    public static FiscalDocument Restore(
+        AccessKey key, Guid saleId, DateTimeOffset issuedAt, string signedXml, FiscalDocumentStatus status, FollowUp followUp,
+        string? protocol, AccessKey? supersededBy, int? lastStatusCode, string? lastReason) => new(key, saleId, issuedAt, signedXml)
+    {
+        Status = status,
+        FollowUp = followUp,
+        Protocol = protocol,
+        SupersededBy = supersededBy,
+        LastStatusCode = lastStatusCode,
+        LastReason = lastReason,
+    };
+
     public bool IsContingency => Key.Mode == EmissionMode.OfflineContingency;
 
     /// <summary>Applies the answer to an authorization attempt.</summary>

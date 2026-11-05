@@ -2,7 +2,30 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using RetailFlow.Coordination.EventualConsistency;
 
-namespace RetailFlow.StoreEdge.Storage;
+using RetailFlow.StoreEdge.Storage;
+
+namespace RetailFlow.StoreEdge.Outbox;
+
+internal sealed class OutboxSchema : IEdgeSchema
+{
+    public string Prefix => "outbox_";
+
+    public string Ddl => """
+        CREATE TABLE IF NOT EXISTS outbox_messages (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id     TEXT NOT NULL,
+            aggregate_id  TEXT NOT NULL,
+            type          TEXT NOT NULL,
+            payload       TEXT NOT NULL,
+            trace_parent  TEXT,
+            occurred_at   TEXT NOT NULL,
+            attempts      INTEGER NOT NULL DEFAULT 0,
+            last_error    TEXT,
+            confirmed_at  TEXT
+        );
+        CREATE INDEX IF NOT EXISTS outbox_messages_pending_ix ON outbox_messages (id) WHERE confirmed_at IS NULL;
+        """;
+}
 
 internal sealed record PendingMessage(long Id, Guid AggregateId, string Type, string Payload, string? TraceParent, int Attempts);
 
@@ -42,7 +65,7 @@ internal sealed class LocalOutbox(LocalDatabase database)
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, aggregate_id, type, payload, trace_parent, attempts
-            FROM outbox WHERE confirmed_at IS NULL ORDER BY id LIMIT $max
+            FROM outbox_messages WHERE confirmed_at IS NULL ORDER BY id LIMIT $max
             """;
         command.Parameters.AddWithValue("$max", max);
 
@@ -73,13 +96,40 @@ internal sealed class LocalOutbox(LocalDatabase database)
         {
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            command.CommandText = "UPDATE outbox SET confirmed_at = $at WHERE id = $id AND confirmed_at IS NULL";
+            command.CommandText = "UPDATE outbox_messages SET confirmed_at = $at WHERE id = $id AND confirmed_at IS NULL";
             command.Parameters.AddWithValue("$at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
             command.Parameters.AddWithValue("$id", id);
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The cloud refused the message for a business reason. Retrying would refuse it
+    /// forever and hold the queue behind it, so it leaves the pending set - but stays,
+    /// with its reason, for someone to look at. Never deleted.
+    /// </summary>
+    public async Task RejectAsync(long id, string reason, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE outbox_messages SET confirmed_at = $at, last_error = $reason WHERE id = $id AND confirmed_at IS NULL";
+        command.Parameters.AddWithValue("$at", at.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$reason", "rejected: " + reason);
+        command.Parameters.AddWithValue("$id", id);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<(long Id, string Type, string Reason)>> RejectedAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, type, last_error FROM outbox_messages WHERE last_error LIKE 'rejected:%' ORDER BY id";
+        var rejected = new List<(long, string, string)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) rejected.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
+        return rejected;
     }
 
     public async Task RecordFailureAsync(IReadOnlyCollection<long> ids, string error, CancellationToken cancellationToken = default)
@@ -89,7 +139,7 @@ internal sealed class LocalOutbox(LocalDatabase database)
         foreach (var id in ids)
         {
             await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE outbox SET attempts = attempts + 1, last_error = $error WHERE id = $id";
+            command.CommandText = "UPDATE outbox_messages SET attempts = attempts + 1, last_error = $error WHERE id = $id";
             command.Parameters.AddWithValue("$error", error);
             command.Parameters.AddWithValue("$id", id);
             await command.ExecuteNonQueryAsync(cancellationToken);
@@ -101,7 +151,7 @@ internal sealed class LocalOutbox(LocalDatabase database)
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO outbox (tenant_id, aggregate_id, type, payload, trace_parent, occurred_at)
+            INSERT INTO outbox_messages (tenant_id, aggregate_id, type, payload, trace_parent, occurred_at)
             VALUES ($tenant, $aggregate, $type, $payload, $trace, $occurred)
             """;
         command.Parameters.AddWithValue("$tenant", message.Tenant.Value.ToString());

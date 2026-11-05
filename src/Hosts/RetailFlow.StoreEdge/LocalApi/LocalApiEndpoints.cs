@@ -1,23 +1,325 @@
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+using RetailFlow.Cashier;
+using RetailFlow.Coordination.EventualConsistency;
+using RetailFlow.Coordination.Idempotency;
+using RetailFlow.Fiscal.Nfce;
+using RetailFlow.Fiscal.Taxation;
+using RetailFlow.Payments;
+using RetailFlow.Sales;
+using RetailFlow.Sales.Events;
+using RetailFlow.SharedKernel.Identity;
+using RetailFlow.SharedKernel.Payments;
+using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreCatalog.Pricing;
+using RetailFlow.StoreEdge.Cashier;
+using RetailFlow.StoreEdge.Catalog;
+using RetailFlow.StoreEdge.Fiscal;
+using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Sales;
+using RetailFlow.StoreEdge.Storage;
+using RetailFlow.StoreEdge.Tef;
+
 namespace RetailFlow.StoreEdge.LocalApi;
 
+internal sealed record OpenSessionRequest(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, decimal OpeningFloat);
+
+internal sealed record CartLineRequest(string Product, decimal Quantity);
+
+internal sealed record TenderRequest(string Method, decimal Amount, string? AcquirerNsu = null, string? TefTransactionId = null, string? AuthorizationCode = null);
+
+/// <summary>The cart as the till holds it (ADR-0029: the cart lives at the till, not at the Edge).</summary>
+internal sealed record CheckoutRequest(Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null);
+
+internal sealed record TefAuthorizeRequest(Guid Key, string Method, decimal Amount);
+
+internal sealed record CheckoutResponse(
+    Guid SaleId, string TransactionKey, decimal Total, decimal Change, string AccessKey, string Emission, string? Protocol, string QrCode, string ConsultationUrl);
+
 /// <summary>
-/// C4 "Local API": the POS App's only contract. It is the same with the link up or down,
-/// so the till never needs to know which mode the store is in - there is deliberately
-/// no "online/offline" endpoint here.
+/// C4 "Local API": the POS App's only contract. The same with the link up or down - there
+/// is deliberately no "online/offline" endpoint, and nothing here asks whether the cloud is
+/// reachable. Whether SEFAZ answered decides only the emission type, inside Fiscal.
+///
+/// The checkout is the composition the Edge's modules are not allowed to do themselves
+/// (ADR-0029): Sales does not call Fiscal, Fiscal does not read Sales' tables - this
+/// endpoint passes data between them.
 /// </summary>
 internal static class LocalApiEndpoints
 {
+    public const string SaleCompletedType = "sale.completed.v1";
+    public const string SessionOpenedType = "cash_session.opened.v1";
+
     public static IEndpointRouteBuilder MapLocalApi(this IEndpointRouteBuilder app)
     {
         app.MapGet("/health/live", () => Results.Ok());
 
         var api = app.MapGroup("/local/v1");
-
-        // The sale and cash flows land with the Sale aggregate and the SQLite
-        // persistence of CashSession. 501 until then, never a fake success.
-        api.MapPost("/sales", () => Results.StatusCode(StatusCodes.Status501NotImplemented));
-        api.MapPost("/cash-sessions", () => Results.StatusCode(StatusCodes.Status501NotImplemented));
-
+        api.MapPost("/cash-sessions", async (OpenSessionRequest body, CashDesk desk, CancellationToken ct) => ToResult(await desk.OpenAsync(body, ct)));
+        api.MapGet("/prices/{product}", Price);
+        api.MapPost("/tef/authorize", AuthorizeTefAsync);
+        api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
         return app;
     }
+
+    private static IResult ToResult(LocalOutcome outcome) => outcome.Json is { } json
+        ? Results.Content(json, "application/json", statusCode: outcome.Status)
+        : Results.Problem(statusCode: outcome.Status, title: outcome.Title, detail: outcome.Detail);
+
+    private static IResult Price(string product, EdgeCatalog catalog, IOptions<EdgeOptions> options, TimeProvider time)
+    {
+        var priced = catalog.Price([new CartLine(1, new ProductCode(product), Quantity.Of(1))], options.Value.Store, time.GetUtcNow(), Currency.BRL);
+        if (!priced.IsComplete) return Results.NotFound();
+        var line = priced.Lines.Single();
+        var info = catalog.Product(product);
+        return Results.Ok(new { product, description = info?.Description, unitPrice = line.UnitPrice.Value, rule = line.Context.UnitPriceRuleId });
+    }
+
+    private static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, CancellationToken ct)
+    {
+        try
+        {
+            var reference = await tef.AuthorizeAsync(new TefRequest(IdempotencyKey.From(body.Key), new Money(body.Amount, Currency.BRL), body.Method), ct);
+            return Results.Ok(reference);
+        }
+        catch (TefDeclinedException ex)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status402PaymentRequired, title: "Card not accepted", detail: ex.Message);
+        }
+    }
+
+}
+
+/// <summary>What a Local API operation concluded: a JSON body, or a problem.</summary>
+internal sealed record LocalOutcome(int Status, string? Json, string? Title = null, string? Detail = null)
+{
+    public static LocalOutcome Ok(string json, int status) => new(status, json);
+
+    public static LocalOutcome Fail(int status, string title, string? detail = null) => new(status, null, title, detail);
+}
+
+/// <summary>Opens a register's cash session and tells the cloud, in one SQLite transaction.</summary>
+internal sealed class CashDesk(EdgeCashSessions sessions, LocalOutbox outbox, LocalDatabase db, IOptions<EdgeOptions> options, TimeProvider time)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public async Task<LocalOutcome> OpenAsync(OpenSessionRequest body, CancellationToken ct = default)
+    {
+        var edge = options.Value;
+        var session = CashSession.Open(CashSessionId.From(body.SessionId), edge.Tenant, edge.Store, RegisterId.From(body.RegisterId),
+            body.OperatorId, BusinessDate.From(body.BusinessDate), new Money(body.OpeningFloat, Currency.BRL), time.GetUtcNow());
+
+        await using var connection = await db.OpenAsync(ct);
+        await using var tx = connection.BeginTransaction();
+        try
+        {
+            await sessions.AddAsync(session, tx, ct);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 19) // constraint
+        {
+            return LocalOutcome.Fail(StatusCodes.Status409Conflict, "cashier.register_busy", $"Register {body.RegisterId} already has an active session");
+        }
+
+        await outbox.EnqueueAsync(Checkout.Message(edge, body.SessionId, LocalApiEndpoints.SessionOpenedType, JsonSerializer.Serialize(body, Json), time), tx, ct);
+        await tx.CommitAsync(ct);
+        return LocalOutcome.Ok(JsonSerializer.Serialize(body, Json), StatusCodes.Status201Created);
+    }
+
+}
+
+/// <summary>
+/// The checkout - the composition the Edge's modules are not allowed to do themselves
+/// (ADR-0029): Sales does not call Fiscal and Fiscal does not read Sales' tables; this
+/// class passes data between them.
+/// </summary>
+internal sealed class Checkout(
+    EdgeSales sales,
+    EdgeCashSessions sessions,
+    EdgeCatalog catalog,
+    NfceEmitter emitter,
+    EdgeFiscalDocuments fiscalDocuments,
+    FiscalSettings fiscal,
+    LocalOutbox outbox,
+    LocalDatabase db,
+    IOptions<EdgeOptions> options,
+    TimeProvider time)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// Price the cart from the replica, build and complete the sale, issue the NFC-e (normal
+    /// or contingency), then record sale, cash figures and the outbox message in one SQLite
+    /// transaction. The same sale id twice returns the first answer - the till retries.
+    /// </summary>
+    public async Task<LocalOutcome> RunAsync(CheckoutRequest body, CancellationToken ct = default)
+    {
+        if (await sales.ResponseOfAsync(body.SaleId, ct) is { } recorded)
+        {
+            return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
+        }
+
+        var edge = options.Value;
+        var register = RegisterId.From(body.RegisterId);
+        if (await sessions.GetActiveAsync(register, null, ct) is not { } loaded)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status409Conflict, "sales.no_open_session");
+        }
+
+        var now = time.GetUtcNow();
+        var priced = catalog.Price([.. body.Lines.Select((l, i) => new CartLine(i + 1, new ProductCode(l.Product), Quantity.Of(l.Quantity)))], edge.Store, now, Currency.BRL);
+        if (!priced.IsComplete)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unpriced",
+                "No valid price for: " + string.Join(", ", priced.Unpriced.Select(p => p.Value)));
+        }
+
+        // SQLite has one writer, and other tills are waiting on it: no write transaction is
+        // held across the NFC-e issuance (which writes its own rows and may wait on SEFAZ).
+        // The register's sequence is reserved in a short transaction of its own; a sale that
+        // fails afterwards leaves a gap in the register's count - not a fiscal number, and
+        // the natural key only needs it to be unique.
+        long sequence;
+        await using (var reserve = await db.OpenAsync(ct))
+        await using (var reserveTx = reserve.BeginTransaction())
+        {
+            sequence = await sales.NextSequenceAsync(register, reserveTx, ct);
+            await reserveTx.CommitAsync(ct);
+        }
+
+        var sale = Sale.Start(SaleId.From(body.SaleId), loaded.Session, sequence, now);
+        if (sale.IsFailure) return Fail(sale.Error);
+        foreach (var line in priced.Lines)
+        {
+            var added = sale.Value.AddPricedLine(line);
+            if (added.IsFailure) return Fail(added.Error);
+        }
+
+        foreach (var tender in body.Payments)
+        {
+            if (!TenderCodes.TryParse(tender.Method, out var method))
+            {
+                return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unknown_method", tender.Method);
+            }
+
+            var tef = tender.AcquirerNsu is null || tender.TefTransactionId is null ? null : new TefReference(tender.AcquirerNsu, tender.TefTransactionId, tender.AuthorizationCode);
+            var paid = sale.Value.AddPayment(method, new Money(tender.Amount, Currency.BRL), tef);
+            if (paid.IsFailure) return Fail(paid.Error);
+        }
+
+        var completed = sale.Value.Complete(now);
+        if (completed.IsFailure) return Fail(completed.Error);
+        var done = sale.Value;
+        var evt = done.DomainEvents.OfType<SaleCompleted>().Single();
+
+        foreach (var group in done.Payments.GroupBy(p => p.Method))
+        {
+            var kept = group.Aggregate(Money.Zero(done.Currency), (a, p) => a + p.Amount);
+            if (group.Key == PaymentMethod.Cash) kept -= done.Change;
+            if (kept.Amount > 0m) loaded.Session.RecordPayment(group.Key, kept);
+        }
+
+        // The NFC-e: a document already issued for this sale (the till retried after a crash)
+        // is reused, never issued again under a new number.
+        var previous = (await fiscalDocuments.OfSaleAsync(done.Id.Value, ct))
+            .FirstOrDefault(d => d.Status is RetailFlow.Fiscal.Issuance.FiscalDocumentStatus.Authorized or RetailFlow.Fiscal.Issuance.FiscalDocumentStatus.PendingTransmission);
+        IssuedReceipt receipt;
+        try
+        {
+            receipt = previous is not null
+                ? new IssuedReceipt(previous, string.Empty, fiscal.ConsultationUrl.ToString())
+                : await emitter.IssueAsync(done.Id.Value, Items(evt, catalog, fiscal), Payments(done), done.Change.Amount, body.ConsumerCpf, ct);
+        }
+        catch (FiscalNumbersExhaustedException ex)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status503ServiceUnavailable, "fiscal.numbers_exhausted", ex.Message);
+        }
+
+        if (receipt.Document.Status == RetailFlow.Fiscal.Issuance.FiscalDocumentStatus.Rejected)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "fiscal.rejected",
+                $"SEFAZ {receipt.Document.LastStatusCode}: {receipt.Document.LastReason}");
+        }
+
+        var response = JsonSerializer.Serialize(new CheckoutResponse(
+            done.Id.Value, done.Key.ToString(), done.Total.Amount, done.Change.Amount, receipt.Document.Key.Value,
+            receipt.Document.IsContingency ? "contingency" : "normal", receipt.Document.Protocol, receipt.QrCode, receipt.ConsultationUrl), Json);
+
+        // Sale, cash figures and the message to the cloud: together or not at all.
+        await using var connection = await db.OpenAsync(ct);
+        await using var tx = connection.BeginTransaction();
+        await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
+        await sales.AddAsync(done, response, tx, ct);
+        await outbox.EnqueueAsync(Message(edge, done.Id.Value, LocalApiEndpoints.SaleCompletedType, CloudPayload(body, done, evt, sequence), time), tx, ct);
+        await tx.CommitAsync(ct);
+
+        return LocalOutcome.Ok(response, StatusCodes.Status201Created);
+    }
+
+    private static List<NfceItem> Items(SaleCompleted sale, EdgeCatalog catalog, FiscalSettings fiscal) =>
+    [
+        .. sale.Lines.Select(l =>
+        {
+            var product = catalog.Product(l.ProductCode) ?? throw new InvalidOperationException($"Product {l.ProductCode} is not in the replica.");
+            var gross = decimal.Round(l.Quantity * l.UnitPrice, 2, MidpointRounding.ToEven);
+            var taxes = TaxEngine.ComputeItem(new TaxableItem(l.LineNumber, l.ProductCode, l.Net, product.Tax), fiscal.TaxProfile, IbsCbsRates.TestYear2026);
+            return new NfceItem(l.ProductCode, product.Gtin, product.Description, product.Unit, l.Quantity, l.UnitPrice, gross, l.Discount, product.Tax, taxes);
+        }),
+    ];
+
+    private static List<NfcePayment> Payments(Sale sale) =>
+    [
+        .. sale.Payments.Select(p => new NfcePayment(p.Method switch
+        {
+            PaymentMethod.Cash => PaymentCode.Cash,
+            PaymentMethod.Credit => PaymentCode.Credit,
+            PaymentMethod.Debit => PaymentCode.Debit,
+            PaymentMethod.Pix => PaymentCode.Pix,
+            PaymentMethod.Voucher => PaymentCode.MealVoucher,
+            _ => PaymentCode.StoreCredit,
+        }, p.Amount.Amount, p.Tef?.AuthorizationCode)),
+    ];
+
+    /// <summary>What the cloud's POST /sales expects, priced as the Edge priced it.</summary>
+    private static string CloudPayload(CheckoutRequest body, Sale sale, SaleCompleted evt, long sequence) => JsonSerializer.Serialize(new
+    {
+        saleId = sale.Id.Value,
+        registerId = body.RegisterId,
+        sequence,
+        lines = sale.Lines.Where(l => !l.Cancelled).Select(l => new
+        {
+            product = l.Product.Value,
+            quantity = l.Quantity.Value,
+            unitPrice = l.UnitPrice.Value,
+            discount = l.LineDiscount.Amount,
+            pricing = l.Pricing is null ? null : new
+            {
+                unitPriceRuleId = l.Pricing.UnitPriceRuleId,
+                promotions = l.Pricing.Promotions.Select(p => new { ruleId = p.RuleId, discount = p.Discount }),
+            },
+        }),
+        payments = sale.Payments.Select(p => new
+        {
+            method = TenderCodes.Of(p.Method),
+            amount = p.Amount.Amount,
+            acquirerNsu = p.Tef?.AcquirerNsu,
+            tefTransactionId = p.Tef?.ConcentratorTransactionId,
+            authorizationCode = p.Tef?.AuthorizationCode,
+        }),
+        discount = 0m,
+        total = evt.Net,
+    }, Json);
+
+    internal static OutboxMessage Message(EdgeOptions edge, Guid aggregate, string type, string payload, TimeProvider time) => new()
+    {
+        Tenant = edge.Tenant,
+        OccurredAt = time.GetUtcNow(),
+        AggregateId = aggregate,
+        Type = type,
+        Payload = payload,
+    };
+
+    private static LocalOutcome Fail(RetailFlow.SharedKernel.Results.Error error) => LocalOutcome.Fail(
+        error.Type == RetailFlow.SharedKernel.Results.ErrorType.Conflict ? StatusCodes.Status409Conflict : StatusCodes.Status422UnprocessableEntity,
+        error.Code,
+        error.Message);
 }

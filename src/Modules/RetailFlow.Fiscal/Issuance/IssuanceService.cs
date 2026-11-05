@@ -4,7 +4,7 @@ using RetailFlow.Fiscal.Sefaz;
 namespace RetailFlow.Fiscal.Issuance;
 
 /// <summary>Builds and signs an NFC-e for a given emission mode and number - provided by the host.</summary>
-public delegate FiscalDocument SignDocument(EmissionMode mode, long number);
+public delegate Task<FiscalDocument> SignDocument(EmissionMode mode, long number);
 
 /// <summary>
 /// The NFC-e flow at the till (ADR-0006), with the decisions in one place:
@@ -16,7 +16,7 @@ public delegate FiscalDocument SignDocument(EmissionMode mode, long number);
 /// <item>business rejection → stop: nothing is printed and someone must look.</item>
 /// </list>
 /// </summary>
-public sealed class IssuanceService(ISefazClient sefaz, Func<long> nextNumber, Func<bool> inContingency, Action<bool> reportSefazOutcome)
+public sealed class IssuanceService(ISefazClient sefaz, Func<Task<long>> nextNumber, Func<bool> inContingency, Action<bool> reportSefazOutcome)
 {
     public sealed record Outcome(FiscalDocument Printed, FiscalDocument? Superseded);
 
@@ -26,10 +26,10 @@ public sealed class IssuanceService(ISefazClient sefaz, Func<long> nextNumber, F
 
         if (inContingency())
         {
-            return new Outcome(sign(EmissionMode.OfflineContingency, nextNumber()), null);
+            return new Outcome(await sign(EmissionMode.OfflineContingency, await nextNumber()), null);
         }
 
-        var normal = sign(EmissionMode.Normal, nextNumber());
+        var normal = await sign(EmissionMode.Normal, await nextNumber());
         var answer = await sefaz.AuthorizeAsync(normal.SignedXml, batchId: normal.Key.Number, cancellationToken);
         normal.Apply(answer);
         reportSefazOutcome(answer.Reached && !SefazStatus.IsUnavailable(answer.StatusCode));
@@ -46,7 +46,7 @@ public sealed class IssuanceService(ISefazClient sefaz, Func<long> nextNumber, F
         }
 
         // No usable answer: the customer is waiting, the store goes to contingency.
-        var copy = sign(EmissionMode.OfflineContingency, nextNumber());
+        var copy = await sign(EmissionMode.OfflineContingency, await nextNumber());
         normal.Supersede(copy.Key);
         return new Outcome(copy, normal);
     }

@@ -249,4 +249,56 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
         Raise(new CashMovementRecordedEvent(Id, movement));
         return Result.Success();
     }
+
+    /// <summary>
+    /// The full state, for stores that keep the aggregate as a document (the Store Edge's
+    /// SQLite). Includes the expected figures: they are hidden from the operator, not
+    /// from persistence - a reload must not reset the blind count.
+    /// </summary>
+    public CashSessionSnapshot ToSnapshot() => new(
+        Id, Tenant, Store, Register, OperatorId, BusinessDate, OpeningFloat.Amount, OpeningFloat.Currency, Status, OpenedAt,
+        ClosedAt, AutoClosed, Justification, CountedAt, new Dictionary<PaymentMethod, decimal>(_expected), [.. _movements], [.. _counts]);
+
+    public static CashSession Restore(CashSessionSnapshot state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var session = new CashSession(state.Id)
+        {
+            Tenant = state.Tenant,
+            Store = state.Store,
+            Register = state.Register,
+            OperatorId = state.OperatorId,
+            BusinessDate = state.BusinessDate,
+            OpeningFloat = new Money(state.OpeningFloat, state.Currency),
+            Status = state.Status,
+            OpenedAt = state.OpenedAt,
+            ClosedAt = state.ClosedAt,
+            AutoClosed = state.AutoClosed,
+            Justification = state.Justification,
+            CountedAt = state.CountedAt,
+            _expected = new Dictionary<PaymentMethod, decimal>(state.Expected),
+        };
+        session._movements.AddRange(state.Movements);
+        session._counts.AddRange(state.Counts);
+        return session;
+    }
 }
+
+public sealed record CashSessionSnapshot(
+    CashSessionId Id,
+    TenantId Tenant,
+    StoreId Store,
+    RegisterId Register,
+    Guid OperatorId,
+    BusinessDate BusinessDate,
+    decimal OpeningFloat,
+    Currency Currency,
+    CashSessionStatus Status,
+    DateTimeOffset OpenedAt,
+    DateTimeOffset? ClosedAt,
+    bool AutoClosed,
+    string? Justification,
+    DateTimeOffset? CountedAt,
+    IReadOnlyDictionary<PaymentMethod, decimal> Expected,
+    IReadOnlyList<CashMovement> Movements,
+    IReadOnlyList<ClosingCount> Counts);

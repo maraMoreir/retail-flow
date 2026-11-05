@@ -1,11 +1,19 @@
+using RetailFlow.SharedKernel.Identity;
+
 namespace RetailFlow.StoreEdge;
 
 internal sealed class EdgeOptions
 {
     public const string SectionName = "Edge";
 
-    /// <summary>The local SQLite database (C4 "Banco local").</summary>
-    public string Database { get; init; } = "Data Source=retailflow-edge.db";
+    /// <summary>The local SQLite file (C4 "Banco local").</summary>
+    public string DatabasePath { get; init; } = "retailflow-edge.db";
+
+    /// <summary>
+    /// SQLCipher key. In a store it comes from the OS-protected secret store (DPAPI on
+    /// Windows), never from appsettings; the configuration value exists for development.
+    /// </summary>
+    public string DatabaseKey { get; init; } = string.Empty;
 
     /// <summary>The cloud's API Gateway. The edge talks to nothing else in the cloud.</summary>
     public Uri GatewayUrl { get; init; } = new("http://localhost:5100/");
@@ -16,4 +24,24 @@ internal sealed class EdgeOptions
     public int SyncIntervalSeconds { get; init; } = 5;
 
     public int SyncBatchSize { get; init; } = 50;
+
+    /// <summary>Lease more NFC-e numbers when fewer than this remain.</summary>
+    public int NumberRangeLowWater { get; init; } = 200;
+
+    public int NumberRangeBlock { get; init; } = 1000;
+
+    public Guid TenantId { get; init; } = Guid.Parse("0196a1d4-0000-7000-8000-000000000001");
+
+    public Guid StoreId { get; init; }
+
+    public Guid DeviceId { get; init; }
+
+    public TenantId Tenant => RetailFlow.SharedKernel.Identity.TenantId.From(TenantId);
+
+    public StoreId Store => RetailFlow.SharedKernel.Identity.StoreId.From(StoreId);
+
+    public DeviceId Device => RetailFlow.SharedKernel.Identity.DeviceId.From(DeviceId);
+
+    /// <summary>The acquirer's floor limit for offline card acceptance.</summary>
+    public decimal TefFloorLimit { get; init; }
 }
