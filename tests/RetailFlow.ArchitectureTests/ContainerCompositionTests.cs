@@ -28,6 +28,7 @@ public class ContainerCompositionTests
         ["RetailFlow.StoreEdge"] =
         [
             "RetailFlow.Sales", "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.Fiscal",
+            "RetailFlow.DeviceManagement", // the device half of enrollment and updates (ADR-0025/0026)
         ],
         ["RetailFlow.OutboxRelay"] = [],
         ["RetailFlow.Gateway"] = [],

@@ -25,6 +25,7 @@ internal interface IEdgeSchema
 internal sealed class LocalDatabase
 {
     private readonly string _connectionString;
+    private readonly string _key;
     private readonly IReadOnlyList<IEdgeSchema> _schemas;
 
     static LocalDatabase() => SQLitePCL.Batteries_V2.Init();
@@ -32,6 +33,7 @@ internal sealed class LocalDatabase
     public LocalDatabase(string dataSource, string key, IEnumerable<IEdgeSchema> schemas)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        _key = key;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = dataSource,
@@ -50,6 +52,10 @@ internal sealed class LocalDatabase
         await pragma.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }
+
+    /// <summary>Another file under the same key - for snapshots, which must be as unreadable as the original.</summary>
+    public string ConnectionStringFor(string dataSource) =>
+        new SqliteConnectionStringBuilder { DataSource = dataSource, Password = _key, Pooling = false }.ToString();
 
     public async Task EnsureCreatedAsync(CancellationToken cancellationToken = default)
     {

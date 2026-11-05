@@ -29,6 +29,7 @@ public partial class EdgeBoundaryTests
         ["Outbox"] = ["Storage"],
         ["Tef"] = ["Storage"],
         ["Telemetry"] = ["Storage"],
+        ["Fleet"] = ["Fiscal", "Storage"], // reports the A1 it signs with; never touches sales
         ["Peripherals"] = [],
         ["Storage"] = [],
     };
@@ -41,6 +42,7 @@ public partial class EdgeBoundaryTests
         ["Catalog"] = "catalog_",
         ["Outbox"] = "outbox_",
         ["Tef"] = "tef_",
+        ["Fleet"] = "device_",
     };
 
     [Fact]
