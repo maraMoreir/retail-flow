@@ -17,9 +17,14 @@ Começar com **quatro processos** na cloud, mais um na loja:
 | `RetailFlow.Api` | Catalog, Pricing, Sales, Inventory, Customer, Cashier, Payments | Caminho síncrono. Escala por RPS. |
 | `RetailFlow.Fiscal` | NF-e, faixas, guarda, reconciliação | Depende de terceiro lento com limite de taxa. Isolamento de falha. |
 | `RetailFlow.Workers` | Projeções, notificação, fidelidade, auditoria | Escala por profundidade de fila, não por RPS. |
-| `RetailFlow.OutboxRelay` | Publicação da outbox | Padrão de acesso ao banco e cardinalidade próprios. |
+| ~~`RetailFlow.OutboxRelay`~~ | Publicação da outbox | **Removido** — ver nota abaixo |
 | `RetailFlow.BatchImport` | Carga em massa | Isolamento de recurso ([ADR-0011](ADR-0011-pgbouncer-isolamento-pools.md)). |
 | `RetailFlow.StoreEdge` | Roda na loja | [ADR-0005](ADR-0005-store-edge-operacao-offline.md). |
+
+> **Revisão 2026-11-05:** o `RetailFlow.OutboxRelay` não é mais um deployable. A outbox
+> durável do Wolverine publica a partir dos próprios processos da Api e dos Workers
+> ([ADR-0003](ADR-0003-outbox-inbox.md), revisado). Restam três processos na cloud além do
+> Store Edge: Api, Fiscal e Workers — mais o BatchImport.
 
 Critério objetivo para extrair um módulo depois: **perfil de escala diferente**, **perfil de
 falha diferente** ou **cadência de release conflitante**. Não "porque é microsserviço".
