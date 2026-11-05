@@ -43,7 +43,8 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
     {
         using var client = api.Client();
         var code = "IT-" + Guid.NewGuid().ToString("N")[..8];
-        var bus = api.Services.GetRequiredService<IMessageBus>();
+        using var scope = api.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
 
         await bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), Guid.Parse("0196a1d4-0000-7000-8000-000000000001"), "SAP",
             [new CatalogChangedV1.Product(Guid.CreateVersion7(), code, "PRODUTO TESTE", null, "09012100", null, "UN",
