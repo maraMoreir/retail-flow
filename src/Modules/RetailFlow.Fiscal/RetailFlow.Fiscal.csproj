@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\Shared\RetailFlow.SharedKernel\RetailFlow.SharedKernel.csproj" />
     <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
   </ItemGroup>
