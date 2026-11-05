@@ -15,9 +15,10 @@ public sealed class StoreCatalogDataSource(NpgsqlDataSource source)
 }
 
 /// <summary>
-/// The catalog replica's write path. Upserts - the same event twice leaves the same rows,
-/// which is what makes broker redelivery harmless here - and every write stamps the next
-/// change sequence, so the edge feed never misses a row.
+/// The catalog replica's write path. Upserts that touch a row only when something in it
+/// changed: the same event twice leaves the same rows *and the same sequence*, so a
+/// redelivery does not make every store download what it already has. A real change
+/// stamps the next change sequence, so the edge feed never misses one.
 ///
 /// A singleton on its own data source rather than a DbContext: the handlers that call it
 /// then depend on nothing scoped, and Wolverine's code generation, which failed to
@@ -44,6 +45,8 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
                     product_id = excluded.product_id, description = excluded.description, gtin = excluded.gtin, ncm = excluded.ncm,
                     cest = excluded.cest, unit = excluded.unit, tax = excluded.tax, source = excluded.source, active = true,
                     updated_at = excluded.updated_at, change_seq = excluded.change_seq
+                where (products.product_id, products.description, products.gtin, products.ncm, products.cest, products.unit, products.tax, products.active)
+                      is distinct from (excluded.product_id, excluded.description, excluded.gtin, excluded.ncm, excluded.cest, excluded.unit, excluded.tax, true)
                 """, cancellationToken, change.TenantId, p.Code, p.ProductId, p.Description, p.Gtin, p.Ncm, p.Cest, p.Unit,
                 p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json), change.Source, now);
         }
@@ -56,6 +59,8 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
                 on conflict (tenant_id, id) do update set
                     product_code = excluded.product_code, price = excluded.price, valid_from = excluded.valid_from,
                     valid_to = excluded.valid_to, active = true, change_seq = excluded.change_seq
+                where (price_rules.product_code, price_rules.price, price_rules.valid_from, price_rules.valid_to, price_rules.active)
+                      is distinct from (excluded.product_code, excluded.price, excluded.valid_from, excluded.valid_to, true)
                 """, cancellationToken, change.TenantId, r.RuleId, r.Code, r.UnitPrice, r.ValidFrom.ToUniversalTime(), r.ValidTo?.ToUniversalTime(), change.Source);
         }
 
