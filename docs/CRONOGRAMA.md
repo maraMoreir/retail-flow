@@ -25,7 +25,7 @@ O primeiro fluxo de ponta a ponta, sem loja e sem fiscal ainda.
 
 - [ ] Agregado `Sale` com itens, totais, arredondamento e invariantes (ADR-0016)
 - [x] Agregado `CashSession`: venda sem sessão aberta é rejeitada pelo domínio (ADR-0018) — domínio e 18 testes
-- [ ] Persistência do `CashSession` (mapeamento EF para o schema `cashier`)
+- [x] Persistência do `CashSession`: DbContext próprio no schema `cashier`, migração EF, 9 testes de integração em Postgres real
 - [ ] `Payments`: registro com `TefReference` (NSU + id do concentrador)
 - [ ] `StockLedger`: movimento append-only gerado pela venda (ADR-0007)
 - [ ] `IIdempotencyStore` em Postgres, na mesma transação do efeito (ADR-0004)

@@ -348,69 +348,74 @@ comment on table stock_ledger.snapshots is
 
 -- =============================================================================
 -- 7. CASHIER  (ADR-0018)
---    Venda exige sessão aberta. A invariante é do domínio, não da tela.
+--
+-- FONTE DA VERDADE: a migração EF Core em
+-- src/Modules/RetailFlow.Cashier.Persistence/Migrations. Esta seção a espelha, para o
+-- schema de referência continuar executável e verificável num lugar só.
+--
+-- Venda exige sessão aberta: a invariante é do domínio (CashSession), não da tela.
+-- O caixa é identificado por register_id - o mesmo código da chave natural da venda.
 -- =============================================================================
 
 create table cashier.sessions (
-    tenant_id        uuid           not null,
-    id               uuid           not null default gen_random_uuid(),
-    store_id         uuid           not null,
-    terminal_id      uuid           not null,
-    operator_id      uuid           not null,
-    status           text           not null default 'open'
-                     check (status in ('open', 'closing', 'closed', 'reconciled')),
-    opening_float    numeric(15,2)  not null default 0,
-    opened_at        timestamptz    not null default now(),
-    closed_at        timestamptz,
-    closed_by        uuid,
-    auto_closed      boolean        not null default false,
+    tenant_id          uuid           not null,
+    id                 uuid           not null,
+    store_id           uuid           not null,
+    register_id        text           not null,
+    operator_id        uuid           not null,
+    business_date      date           not null,       -- dia de movimento do turno
+    opening_float      numeric(15,2)  not null,
+    currency           varchar(3)     not null,
+    status             text           not null,
+    opened_at          timestamptz    not null,
+    closed_at          timestamptz,
+    auto_closed        boolean        not null,
+    justification      text,
+    counted_at         timestamptz,                   -- quando a contagem cega foi declarada; uma vez só
+    expected_by_method jsonb          not null,       -- esperado por meio: NUNCA exposto antes da contagem
     primary key (tenant_id, id),
-    foreign key (tenant_id, store_id)    references shared.stores (tenant_id, id),
-    foreign key (tenant_id, terminal_id) references shared.terminals (tenant_id, id),
-    constraint sessions_closed_ck check (
-        (status in ('closed', 'reconciled')) = (closed_at is not null)
-    )
+    constraint sessions_status_ck check (status in ('open', 'closing', 'closed', 'reconciled')),
+    constraint sessions_closed_ck check ((status in ('closed', 'reconciled')) = (closed_at is not null))
 );
 
--- Um terminal não pode ter duas sessões abertas. É o que garante dono único do valor.
-create unique index sessions_one_open_per_terminal_uk
-    on cashier.sessions (tenant_id, terminal_id) where status in ('open', 'closing');
+-- Um caixa não pode ter duas sessões ativas: garante dono único do valor.
+create unique index sessions_one_active_per_register_uk
+    on cashier.sessions (tenant_id, store_id, register_id) where status in ('open', 'closing');
 
 comment on column cashier.sessions.auto_closed is
     'Fechamento automático por tempo (caixa esquecido aberto) é registrado como tal, '
     'nunca confundido com fechamento conferido (ADR-0018).';
+comment on column cashier.sessions.expected_by_method is
+    'Privado no agregado: a conferência é cega. Concorrência otimista usa a coluna de sistema xmin.';
 
 create table cashier.movements (
-    tenant_id   uuid           not null,
-    id          uuid           not null default gen_random_uuid(),
-    session_id  uuid           not null,
-    kind        text           not null check (kind in ('withdrawal', 'supply')),
-    amount      numeric(15,2)  not null check (amount > 0),
-    reason      text           not null,
-    authorized_by uuid         not null,
-    occurred_at timestamptz    not null default now(),
+    tenant_id     uuid           not null,
+    id            uuid           not null,
+    session_id    uuid           not null,
+    kind          text           not null,
+    amount        numeric(15,2)  not null,
+    currency      varchar(3)     not null,
+    reason        text           not null,
+    authorized_by uuid           not null,
+    occurred_at   timestamptz    not null,
     primary key (tenant_id, id),
-    foreign key (tenant_id, session_id) references cashier.sessions (tenant_id, id)
+    constraint movements_kind_ck check (kind in ('withdrawal', 'supply')),
+    constraint movements_amount_ck check (amount > 0),
+    foreign key (tenant_id, session_id) references cashier.sessions (tenant_id, id) on delete cascade
 );
+create index movements_session_ix on cashier.movements (tenant_id, session_id);
 
--- Conferência CEGA: declared_amount é gravado ANTES de expected_amount ser revelado.
--- Por meio de pagamento, porque diferenças que se compensam no total são o padrão
--- clássico de desvio (ADR-0018).
+-- Conferência CEGA, por meio de pagamento: diferenças que se compensam no total são o
+-- padrão clássico de desvio (ADR-0018).
 create table cashier.closing_counts (
     tenant_id       uuid           not null,
     session_id      uuid           not null,
     payment_method  text           not null,
     declared_amount numeric(15,2)  not null,
     expected_amount numeric(15,2)  not null,
-    difference      numeric(15,2)  generated always as (declared_amount - expected_amount) stored,
-    justification   text,
     primary key (tenant_id, session_id, payment_method),
-    foreign key (tenant_id, session_id) references cashier.sessions (tenant_id, id)
+    foreign key (tenant_id, session_id) references cashier.sessions (tenant_id, id) on delete cascade
 );
-
-comment on column cashier.closing_counts.difference is
-    'Sempre registrada, nunca absorvida. Diferença apagada destrói o único indicador '
-    'que detecta desvio sistemático (ADR-0018).';
 
 -- =============================================================================
 -- 8. SALES  (ADR-0016)
