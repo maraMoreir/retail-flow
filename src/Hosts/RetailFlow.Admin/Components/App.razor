@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <title>RetailFlow Admin</title>
+    <style>
+        body { margin: 0; font-family: system-ui, "Segoe UI", sans-serif; color: #151922; background: #F4F5F7; }
+        .shell { display: flex; min-height: 100vh; }
+        nav { width: 220px; background: #151922; padding: 20px 0; }
+        nav a { display: block; color: #CBD1DA; padding: 8px 20px; text-decoration: none; }
+        nav a.active { color: #fff; background: #2D58CF; }
+        main { flex: 1; padding: 24px 32px; }
+        .pending { color: #5B6371; border-left: 3px solid #2D58CF; padding-left: 12px; }
+    </style>
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
