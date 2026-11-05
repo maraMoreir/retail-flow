@@ -160,6 +160,41 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
     }
 
     [Fact]
+    public async Task ASaleInContingency_IsVisibleInTheBusinessMetrics()
+    {
+        _sefaz.Down = true;
+        var register = await OpenRegisterAsync();
+        var closes = new List<(double Seconds, string? Emission)>();
+        var documents = new List<(string? Emission, string? Outcome)>();
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter.Name == RetailFlow.Telemetry.BusinessMetrics.MeterName) l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+        {
+            if (instrument.Name == "retailflow.sale.close.duration") lock (closes) closes.Add((value, Tag(tags, "fiscal.emission")));
+        });
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        {
+            if (instrument.Name == "retailflow.fiscal.documents") lock (documents) documents.Add((Tag(tags, "fiscal.emission"), Tag(tags, "fiscal.outcome")));
+        });
+        listener.Start();
+
+        var sold = await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register));
+
+        Assert.Equal(201, sold.Status);
+        lock (closes) Assert.Contains(closes, c => c.Emission == "contingency" && c.Seconds > 0);
+        lock (documents) Assert.Contains(documents, d => d is ("contingency", nameof(FiscalDocumentStatus.PendingTransmission)));
+
+        static string? Tag(ReadOnlySpan<KeyValuePair<string, object?>> tags, string key)
+        {
+            foreach (var tag in tags) if (tag.Key == key) return tag.Value as string;
+            return null;
+        }
+    }
+
+    [Fact]
     public async Task TheTillRetryingTheSameSale_GetsTheSameReceipt_AndNoSecondNumber()
     {
         _sefaz.Down = false;

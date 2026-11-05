@@ -26,6 +26,7 @@
     <ProjectReference Include="..\..\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
     <!-- The device half of enrollment and rollouts: proof of possession, release verification (ADR-0025/0026). -->
     <ProjectReference Include="..\..\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
+    <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
   </ItemGroup>
 
 </Project>

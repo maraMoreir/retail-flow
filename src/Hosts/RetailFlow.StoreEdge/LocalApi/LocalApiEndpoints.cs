@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using RetailFlow.Cashier;
@@ -153,6 +154,10 @@ internal sealed class Checkout(
     /// </summary>
     public async Task<LocalOutcome> RunAsync(CheckoutRequest body, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(body);
+        var started = time.GetTimestamp();
+        using var activity = BusinessMetrics.Activities.StartActivity("checkout");
+        activity?.SetTag("sale.id", body.SaleId); // on the span, never on a metric label
         if (await sales.ResponseOfAsync(body.SaleId, ct) is { } recorded)
         {
             return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
@@ -252,6 +257,8 @@ internal sealed class Checkout(
         await outbox.EnqueueAsync(Message(edge, done.Id.Value, LocalApiEndpoints.SaleCompletedType, CloudPayload(body, done, evt, sequence), time), tx, ct);
         await tx.CommitAsync(ct);
 
+        BusinessMetrics.SaleClosed(time.GetElapsedTime(started), receipt.Document.IsContingency ? "contingency" : "normal");
+        activity?.SetTag("fiscal.key", receipt.Document.Key.Value);
         return LocalOutcome.Ok(response, StatusCodes.Status201Created);
     }
 

@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
@@ -55,6 +56,7 @@ internal sealed partial class CloudSyncWorker(
     public async Task RunOnceAsync(CancellationToken cancellationToken = default)
     {
         await Guard(() => PushOnceAsync(cancellationToken), "push");
+        BusinessMetrics.OutboxBacklog(await outbox.PendingCountAsync(cancellationToken));
         await Guard(() => PullCatalogAsync(cancellationToken), "catalog");
         await Guard(() => LeaseIfLowAsync(cancellationToken), "lease");
     }
@@ -108,11 +110,17 @@ internal sealed partial class CloudSyncWorker(
         var since = await catalog.WatermarkAsync(cancellationToken);
         var path = since is null ? CatalogPath : $"{CatalogPath}?since={Uri.EscapeDataString(since)}";
         using var response = await httpClients.CreateClient(HttpClientName).GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
-        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified || !response.IsSuccessStatusCode) return false;
+        if (!response.IsSuccessStatusCode) return false;
+        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified)
+        {
+            BusinessMetrics.CatalogApplied(time.GetUtcNow()); // nothing new: the replica is current as of now
+            return false;
+        }
 
         var delta = await response.Content.ReadFromJsonAsync<CatalogDelta>(Storage.EdgeJson.Options, cancellationToken);
         if (delta is null) return false;
         await catalog.ApplyAsync(delta, cancellationToken);
+        BusinessMetrics.CatalogApplied(time.GetUtcNow());
         return true;
     }
 

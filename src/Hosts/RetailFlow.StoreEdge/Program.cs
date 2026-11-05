@@ -12,6 +12,7 @@ using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Sync;
 using RetailFlow.StoreEdge.Tef;
 using RetailFlow.StoreEdge.Telemetry;
+using RetailFlow.Telemetry;
 using Serilog;
 
 // Store Edge: the store's server. Keeps the ERP replica, assembles the sale, issues
@@ -22,9 +23,23 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.StoreEdge")
-    .WriteTo.Console());
+    .WriteTo.Console(), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
 builder.Services.Configure<EdgeOptions>(builder.Configuration.GetSection(EdgeOptions.SectionName));
+
+// Telemetry (ADR-0013): OTLP through the gateway with the device token, buffered on disk
+// while offline. The store and device are resource attributes on every signal.
+var edgeOptions = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
+var telemetry = new EdgeTelemetry
+{
+    Endpoint = builder.Configuration.GetValue("Telemetry:Export", true) ? new Uri(edgeOptions.GatewayUrl, "otlp/") : null,
+    BufferPath = builder.Configuration["Telemetry:BufferPath"] ?? "telemetry",
+    BufferMaxBytes = builder.Configuration.GetValue("Telemetry:BufferMaxBytes", 200L * 1024 * 1024),
+    StoreId = edgeOptions.StoreId,
+    DeviceId = edgeOptions.DeviceId,
+};
+builder.Services.AddSingleton(telemetry);
+builder.AddRetailFlowEdgeTelemetry("RetailFlow.StoreEdge", telemetry, sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient(TelemetryClient));
 var fiscal = builder.Configuration.GetSection("Fiscal").Get<FiscalSettings>() ?? new FiscalSettings();
 builder.Services.AddSingleton(fiscal);
 builder.Services.AddSingleton(TimeProvider.System);
@@ -95,6 +110,7 @@ void Gateway(IServiceProvider sp, HttpClient client)
 
 builder.Services.AddHttpClient(DeviceTokenHandler.AnonymousClient, Gateway);
 builder.Services.AddHttpClient(CloudSyncWorker.HttpClientName, Gateway).AddHttpMessageHandler<DeviceTokenHandler>();
+builder.Services.AddHttpClient(TelemetryClient, client => client.Timeout = TimeSpan.FromSeconds(10)).AddHttpMessageHandler<DeviceTokenHandler>();
 builder.Services.AddSingleton<FleetAgent>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
@@ -130,3 +146,8 @@ app.MapLocalApi();
 
 await app.RunAsync();
 return 0;
+
+internal partial class Program
+{
+    private const string TelemetryClient = "otlp";
+}
