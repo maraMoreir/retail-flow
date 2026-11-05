@@ -67,6 +67,7 @@ internal static class EdgeSyncEndpoints
                 verdicts.Add(new EdgeVerdict(message.Id, outcome.Status, outcome.Code));
             }
 
+            RetailFlow.Telemetry.BusinessMetrics.EdgeSynced(store.Value, DateTimeOffset.UtcNow, verdicts.Select(v => v.Status));
             return Results.Ok(new EdgeSyncResponse(verdicts));
         });
 

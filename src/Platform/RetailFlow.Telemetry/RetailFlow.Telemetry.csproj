@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ADR-0013: one way out - OTLP. Every host, the Store Edge included, wires traces,
+    metrics and logs here, and the business SLIs live here so that the dashboards and
+    the code agree on their names. Kept apart from RetailFlow.Platform because the Edge
+    and the Gateway need telemetry without Wolverine, EF Core or Postgres.
+  -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
+  </ItemGroup>
+
+</Project>

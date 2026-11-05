@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using RetailFlow.Platform;
 using Serilog;
 
@@ -16,7 +17,9 @@ builder.Services.AddSerilog(configuration => configuration
     .ReadFrom.Configuration(builder.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.OutboxRelay")
     .WriteTo.Console()
-    .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+    .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+builder.AddRetailFlowTelemetry("RetailFlow.OutboxRelay");
 
 builder.AddRetailFlowInfrastructure(typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 

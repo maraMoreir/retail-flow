@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using RetailFlow.Platform;
 using Serilog;
 
@@ -18,7 +19,9 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Workers")
         .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+        .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+    builder.AddRetailFlowTelemetry("RetailFlow.Workers");
 
     // Same infrastructure wiring as RetailFlow.Api: Postgres, the Wolverine bus
     // (RabbitMQ transport + transactional outbox/inbox), Redis, health checks.

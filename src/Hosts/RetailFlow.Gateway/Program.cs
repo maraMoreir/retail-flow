@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,7 +11,9 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.Gateway")
     .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+builder.AddRetailFlowTelemetry("RetailFlow.Gateway");
 
 // People and back-office systems come with a Keycloak token; Store Edges with the short
 // device token the Api issues against a proof of possession (ADR-0026). Both validated

@@ -1,3 +1,4 @@
+using RetailFlow.Telemetry;
 using RetailFlow.ErpConnector;
 using RetailFlow.ErpConnector.Adapters;
 using RetailFlow.ErpConnector.Storage;
@@ -16,7 +17,9 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.ErpConnector")
     .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+builder.AddRetailFlowTelemetry("RetailFlow.ErpConnector");
 
 // Messaging: its own queue on the integration exchange (SaleCompletedV1 in), and the
 // durable outbox for what it publishes (CatalogChangedV1 out).
