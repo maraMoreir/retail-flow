@@ -124,6 +124,25 @@ public sealed class CashSession : AggregateRoot<CashSessionId>
         return Result.Success();
     }
 
+    /// <summary>
+    /// A refund handed back during the shift (a return, ADR-0017). Lowers the expected
+    /// figure of its method, so the blind count still adds up; cash cannot leave a drawer
+    /// that does not hold it.
+    /// </summary>
+    public Result RecordRefund(PaymentMethod method, Money amount)
+    {
+        ArgumentNullException.ThrowIfNull(amount);
+        if (Status != CashSessionStatus.Open) return Result.Failure(CashierErrors.NotOpen(Status));
+        if (amount.Currency != Currency) return Result.Failure(CashierErrors.CurrencyMismatch);
+        if (amount.Amount <= 0m) return Result.Failure(CashierErrors.ZeroAmount);
+
+        var expected = ExpectedFor(method);
+        if (method == PaymentMethod.Cash && amount.Amount > expected) return Result.Failure(CashierErrors.InsufficientCash(expected));
+
+        _expected[method] = expected - amount.Amount;
+        return Result.Success();
+    }
+
     /// <summary>Sangria. Cannot take more than the drawer holds.</summary>
     public Result Withdraw(Money amount, string reason, Guid authorizedBy, DateTimeOffset at)
     {

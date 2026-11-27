@@ -14,6 +14,7 @@ using RetailFlow.Api.Persistence;
 using RetailFlow.Api.Tenancy;
 using RetailFlow.Payments.Persistence;
 using RetailFlow.Sales.Persistence;
+using RetailFlow.Returns.Persistence;
 using RetailFlow.StockLedger.Persistence;
 using RetailFlow.StoreCatalog.Persistence;
 using RetailFlow.Cashier.Persistence;
@@ -60,11 +61,14 @@ try
         .AddSalesPersistence(postgres)
         .AddPaymentsPersistence(postgres)
         .AddStockLedgerPersistence(postgres)
-        .AddStoreCatalogPersistence(postgres);
+        .AddStoreCatalogPersistence(postgres)
+        .AddReturnsPersistence(postgres);
     builder.Services.AddSingleton<RequestContext>();
     builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddScoped<SaleRecorder>();
+    builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
+    builder.Services.AddSingleton(builder.Configuration.GetSection("Returns").Get<RetailFlow.Api.Returns.ReturnOptions>() ?? new RetailFlow.Api.Returns.ReturnOptions());
     builder.Services.AddScoped<CashSessionOpener>();
 
     builder.Services.AddSingleton(new ContractWindow(
@@ -169,6 +173,7 @@ try
     app.MapFleetEndpoints();
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
+    RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     app.MapEdgeSyncEndpoints();
 
     // /health/live: is the process itself up - no dependency checks, always cheap.

@@ -510,25 +510,27 @@ comment on column sales.sale_items.pricing_context is
 -- 8.1 Devolução — agregado próprio, NÃO venda negativa (ADR-0017)
 -- -----------------------------------------------------------------------------
 create table returns.returns (
-    tenant_id        uuid           not null,
-    id               uuid           not null default gen_random_uuid(),
-    business_date    date           not null,
-    created_at       timestamptz    not null default now(),
-    original_sale_id uuid           not null,
-    store_id         uuid           not null,
-    session_id       uuid           not null,
-    operator_id      uuid           not null,
-    authorized_by    uuid,                         -- gerente, acima do limite configurável
-    reason           text           not null
-                     check (reason in ('defect', 'regret', 'divergence', 'warranty')),
-    status           text           not null default 'pending'
-                     check (status in ('pending', 'completed', 'refund_failed')),
-    total_amount     numeric(15,2)  not null default 0,
-    exchange_id      uuid,                         -- presente quando é troca
-    primary key (tenant_id, id, business_date)
+    tenant_id      uuid           not null,
+    id             uuid           not null,
+    business_date  date           not null,
+    store_id       uuid           not null,
+    sale_id        uuid           not null,
+    session_id     uuid           not null,         -- caixa de onde saiu o reembolso
+    sale_key       varchar(200)   not null,
+    exchange_id    uuid,                            -- presente quando é troca
+    operator_id    uuid           not null,
+    approved_by    uuid,                            -- gerente, acima do limite configurável
+    status         varchar(20)    not null check (status in ('completed')),
+    currency       varchar(3)     not null,
+    total          numeric(15,2)  not null,
+    opened_at      timestamptz    not null,
+    completed_at   timestamptz,
+    primary key (tenant_id, id, business_date),
+    constraint returns_total_ck check (total > 0),
+    constraint returns_approval_ck check (approved_by is null or approved_by <> operator_id)
 ) partition by range (business_date);
 
-create index returns_original_sale_ix on returns.returns (tenant_id, original_sale_id);
+create index returns_sale_ix on returns.returns (tenant_id, sale_id);
 create index returns_exchange_ix on returns.returns (tenant_id, exchange_id) where exchange_id is not null;
 
 create table returns.returns_2026_11 partition of returns.returns
@@ -536,24 +538,48 @@ create table returns.returns_2026_11 partition of returns.returns
 create table returns.returns_2026_12 partition of returns.returns
     for values from ('2026-12-01') to ('2027-01-01');
 
+-- O motivo é por item: a mesma linha pode voltar em parte com defeito, em parte por arrependimento.
 create table returns.return_items (
-    tenant_id   uuid           not null,
-    id          uuid           not null default gen_random_uuid(),
-    business_date date         not null,          -- = returns.business_date
-    return_id   uuid           not null,
-    product_id  uuid           not null,
-    quantity    numeric(15,4)  not null check (quantity > 0),
-    unit_price  numeric(21,10) not null,
-    net_amount  numeric(15,2)  not null,
-    to_quarantine boolean      not null default false,
-    primary key (tenant_id, id, business_date),
+    tenant_id      uuid           not null,
+    return_id      uuid           not null,
+    business_date  date           not null,         -- = returns.business_date
+    item_number    int            not null,
+    sale_line      int            not null,
+    product_code   varchar(64)    not null,
+    quantity       numeric(15,4)  not null check (quantity > 0),
+    reason         varchar(20)    not null
+                   check (reason in ('defect', 'regret', 'divergence', 'warranty')),
+    to_quarantine  boolean        not null,
+    refund         numeric(15,2)  not null,
+    primary key (tenant_id, return_id, item_number, business_date),
+    constraint return_items_quarantine_ck check (reason <> 'defect' or to_quarantine),
     foreign key (tenant_id, return_id, business_date)
-        references returns.returns (tenant_id, id, business_date)
+        references returns.returns (tenant_id, id, business_date) on delete cascade
 ) partition by range (business_date);
 
 create table returns.return_items_2026_11 partition of returns.return_items
     for values from ('2026-11-01') to ('2026-12-01');
 create table returns.return_items_2026_12 partition of returns.return_items
+    for values from ('2026-12-01') to ('2027-01-01');
+
+-- Quanto de cada meio de pagamento original esta devolução reembolsou: o que a próxima
+-- devolução da mesma venda não pode reembolsar de novo.
+create table returns.return_refunds (
+    tenant_id      uuid           not null,
+    return_id      uuid           not null,
+    business_date  date           not null,
+    payment_index  int            not null,
+    method         varchar(20)    not null
+                   check (method in ('cash', 'credit', 'debit', 'pix', 'voucher', 'store_credit')),
+    amount         numeric(15,2)  not null check (amount > 0),
+    primary key (tenant_id, return_id, payment_index, business_date),
+    foreign key (tenant_id, return_id, business_date)
+        references returns.returns (tenant_id, id, business_date) on delete cascade
+) partition by range (business_date);
+
+create table returns.return_refunds_2026_11 partition of returns.return_refunds
+    for values from ('2026-11-01') to ('2026-12-01');
+create table returns.return_refunds_2026_12 partition of returns.return_refunds
     for values from ('2026-12-01') to ('2027-01-01');
 
 comment on column returns.return_items.to_quarantine is

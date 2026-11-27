@@ -142,6 +142,27 @@ select pg_temp.must_fail('produto sem codigo do ERP nao entra na replica',
   $q$insert into store_catalog.products (tenant_id, sku, description, replicated_at)
      values ('00000000-0000-0000-0000-00000000000a', 'SKU-1', 'Cafe', now())$q$, '23502');
 
+-- ---------------------------------------------------------------- 8b. devolucao (ADR-0017)
+insert into returns.returns (tenant_id, id, business_date, store_id, sale_id, session_id, sale_key, operator_id, status, currency, total, opened_at)
+values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000e1', '2026-11-14',
+        '00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), gen_random_uuid(), 'k', '00000000-0000-0000-0000-0000000000b1',
+        'completed', 'BRL', 10, now());
+
+select pg_temp.must_fail('item com defeito nao volta ao estoque vendavel',
+  $q$insert into returns.return_items (tenant_id, return_id, business_date, item_number, sale_line, product_code, quantity, reason, to_quarantine, refund)
+     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000e1', '2026-11-14', 1, 1, 'SKU-1', 1, 'defect', false, 10)$q$, '23514');
+
+select pg_temp.must_fail('operador nao aprova a propria devolucao',
+  $q$insert into returns.returns (tenant_id, id, business_date, store_id, sale_id, session_id, sale_key, operator_id, approved_by, status, currency, total, opened_at)
+     values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
+             gen_random_uuid(), gen_random_uuid(), 'k', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000b1',
+             'completed', 'BRL', 10, now())$q$, '23514');
+
+select pg_temp.must_fail('devolucao nao e venda negativa',
+  $q$insert into returns.returns (tenant_id, id, business_date, store_id, sale_id, session_id, sale_key, operator_id, status, currency, total, opened_at)
+     values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
+             gen_random_uuid(), gen_random_uuid(), 'k', gen_random_uuid(), 'completed', 'BRL', -10, now())$q$, '23514');
+
 -- ---------------------------------------------------------------- 9. nenhuma outbox propria (ADR-0003)
 do $$
 declare n int;
