@@ -21,6 +21,7 @@ public class ContainerCompositionTests
             "RetailFlow.Sales", "RetailFlow.Returns", "RetailFlow.Cashier", "RetailFlow.Cashier.Persistence",
             "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.StockLedger", "RetailFlow.DeviceManagement",
             "RetailFlow.Sales.Persistence", "RetailFlow.Payments.Persistence", "RetailFlow.StockLedger.Persistence", "RetailFlow.StoreCatalog.Persistence",
+            "RetailFlow.Returns.Persistence",
         ],
         ["RetailFlow.Fiscal.Host"] = ["RetailFlow.Fiscal"],
         ["RetailFlow.Workers"] = ["RetailFlow.Sales", "RetailFlow.StockLedger"],

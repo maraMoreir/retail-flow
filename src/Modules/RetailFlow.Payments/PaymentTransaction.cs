@@ -93,6 +93,34 @@ public sealed class PaymentTransaction : AggregateRoot<PaymentTransactionId>
         };
     }
 
+    /// <summary>
+    /// Money going back to the customer for a return (ADR-0017), as its own transaction:
+    /// the sale's payment stays approved - a partial return does not undo the sale. When
+    /// the acquirer (or the PSP, for Pix) did not confirm, it is recorded as refund_failed:
+    /// "awaiting refund", visible to operations, never silently dropped.
+    /// </summary>
+    public static Result<PaymentTransaction> RefundForReturn(
+        TenantId tenant, BusinessDate businessDate, Guid returnId, PaymentMethod method, Money amount,
+        TefReference? refundTef, bool confirmed, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(amount);
+        if (amount.Amount <= 0m) return Result.Failure<PaymentTransaction>(PaymentErrors.NonPositiveAmount);
+        if (confirmed && RequiresTef(method) && refundTef is null) return Result.Failure<PaymentTransaction>(PaymentErrors.TefRequired);
+
+        return new PaymentTransaction(PaymentTransactionId.New())
+        {
+            Tenant = tenant,
+            BusinessDate = businessDate,
+            ReturnId = returnId,
+            Method = method,
+            Amount = amount,
+            Status = confirmed ? PaymentStatus.Refunded : PaymentStatus.RefundFailed,
+            Tef = confirmed ? refundTef : null,
+            CreatedAt = at,
+            RefundedAt = confirmed ? at : null,
+        };
+    }
+
     /// <summary>Compensation (ADR-0016). Idempotent: refunding twice is the same refund.</summary>
     public Result Refund(DateTimeOffset at)
     {

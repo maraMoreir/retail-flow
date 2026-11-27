@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using RetailFlow.Cashier.Persistence;
 using RetailFlow.Payments.Persistence;
 using RetailFlow.Platform.Persistence;
+using RetailFlow.Returns.Persistence;
 using RetailFlow.Sales.Persistence;
 using RetailFlow.StockLedger.Persistence;
 using RetailFlow.StoreCatalog.Persistence;
@@ -23,5 +24,6 @@ internal static class SchemaMigrations
         await services.GetRequiredService<PaymentsDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<StockLedgerDbContext>().Database.MigrateAsync();
         await services.GetRequiredService<StoreCatalogDbContext>().Database.MigrateAsync();
+        await services.GetRequiredService<ReturnsDbContext>().Database.MigrateAsync();
     }
 }

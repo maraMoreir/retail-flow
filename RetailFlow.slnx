@@ -14,6 +14,7 @@
     <Project Path="src/Modules/RetailFlow.Payments/RetailFlow.Payments.csproj" />
     <Project Path="src/Modules/RetailFlow.Cashier/RetailFlow.Cashier.csproj" />
     <Project Path="src/Modules/RetailFlow.Returns/RetailFlow.Returns.csproj" />
+    <Project Path="src/Modules/RetailFlow.Returns.Persistence/RetailFlow.Returns.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.Sales.Persistence/RetailFlow.Sales.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.Sales/RetailFlow.Sales.csproj" />
     <Project Path="src/Modules/RetailFlow.StockLedger.Persistence/RetailFlow.StockLedger.Persistence.csproj" />

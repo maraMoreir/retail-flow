@@ -210,4 +210,17 @@ public class CashSessionTests
         Assert.Equal(CashSessionStatus.Reconciled, s.Status);
         Assert.True(s.AutoClose(T0).IsFailure);
     }
+
+    [Fact]
+    public void ARefund_LowersTheExpectedFigure_AndCashCannotLeaveAnEmptyDrawer()
+    {
+        var s = OpenWith(100m);
+
+        Assert.Equal("cashier.insufficient_cash", s.RecordRefund(PaymentMethod.Cash, Brl(101)).Error.Code);
+        Assert.True(s.RecordRefund(PaymentMethod.Cash, Brl(30)).IsSuccess);
+
+        // 70 left in the drawer: a withdrawal of 71 is now refused, 70 is not.
+        Assert.Equal("cashier.insufficient_cash", s.Withdraw(Brl(71), "cofre", Manager, T0).Error.Code);
+        Assert.True(s.Withdraw(Brl(70), "cofre", Manager, T0).IsSuccess);
+    }
 }

@@ -68,4 +68,29 @@ public class PaymentsAndStockTests
         Assert.Equal(0m, StockMovement.Balance([back]));
         Assert.Equal(1m, StockMovement.Balance([back], StockLocation.Quarantine));
     }
+
+    [Fact]
+    public void AReturnRefund_IsItsOwnTransaction_AndAnUnconfirmedOneStaysAwaiting()
+    {
+        var returnId = Guid.CreateVersion7();
+
+        var confirmed = PaymentTransaction.RefundForReturn(Tenant, Day, returnId, PaymentMethod.Debit, Brl(10), new TefReference("R1", "RS1"), confirmed: true, T0).Value;
+        var awaiting = PaymentTransaction.RefundForReturn(Tenant, Day, returnId, PaymentMethod.Credit, Brl(5), null, confirmed: false, T0).Value;
+
+        Assert.Equal((PaymentStatus.Refunded, returnId, (Guid?)null), (confirmed.Status, confirmed.ReturnId!.Value, confirmed.SaleId));
+        Assert.Equal(PaymentStatus.RefundFailed, awaiting.Status);
+        Assert.Null(awaiting.RefundedAt);
+        Assert.Equal("payments.tef_required",
+            PaymentTransaction.RefundForReturn(Tenant, Day, returnId, PaymentMethod.Credit, Brl(5), null, confirmed: true, T0).Error.Code);
+    }
+
+    [Fact]
+    public void ADefectiveReturn_LandsInQuarantine_NotOnTheSalesFloor()
+    {
+        var movement = StockMovement.ForReturn(Tenant, Store, Day, Guid.CreateVersion7(), new ProductCode("7891000100103"), Quantity.Of(1), defective: true, T0);
+
+        Assert.Equal(StockLocation.Quarantine, movement.Location);
+        Assert.Equal(0m, StockMovement.Balance([movement]));
+        Assert.Equal(1m, StockMovement.Balance([movement], StockLocation.Quarantine));
+    }
 }
