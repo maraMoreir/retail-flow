@@ -15,6 +15,8 @@ internal sealed record SyncResult(long Id, int Status, string? Detail);
 
 internal sealed record SyncResponse(IReadOnlyList<SyncResult> Results);
 
+internal sealed record ArchivedAnswer(string XmlUri);
+
 internal sealed record LeasedRange(Guid DeviceId, int Model, int Series, long Start, long End);
 
 /// <summary>
@@ -25,13 +27,15 @@ internal sealed record LeasedRange(Guid DeviceId, int Model, int Series, long St
 /// the cloud gave a verdict for it - accepted, already there, or rejected for a business
 /// reason (kept, flagged, never silently dropped);</item>
 /// <item>pull the catalog and price delta since the last watermark;</item>
-/// <item>lease more NFC-e numbers before the local range runs out.</item>
+/// <item>lease more NFC-e numbers before the local range runs out;</item>
+/// <item>hand every authorised NFC-e to the cloud's five-year archive.</item>
 /// </list>
 /// </summary>
 internal sealed partial class CloudSyncWorker(
     LocalOutbox outbox,
     EdgeCatalog catalog,
     NumberRangeStore numbers,
+    EdgeFiscalDocuments documents,
     FiscalSettings fiscal,
     IHttpClientFactory httpClients,
     IOptions<EdgeOptions> options,
@@ -42,6 +46,7 @@ internal sealed partial class CloudSyncWorker(
     public const string SyncPath = "api/edge/v1/sync";
     public const string CatalogPath = "api/edge/v1/catalog";
     public const string LeasePath = "fiscal/v1/number-ranges/lease";
+    public const string ArchivePath = "fiscal/v1/documents";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -59,6 +64,7 @@ internal sealed partial class CloudSyncWorker(
         BusinessMetrics.OutboxBacklog(await outbox.PendingCountAsync(cancellationToken));
         await Guard(() => PullCatalogAsync(cancellationToken), "catalog");
         await Guard(() => LeaseIfLowAsync(cancellationToken), "lease");
+        await Guard(() => ArchiveOnceAsync(cancellationToken), "archive");
     }
 
     /// <summary>One push. Returns how many messages got a verdict.</summary>
@@ -103,6 +109,42 @@ internal sealed partial class CloudSyncWorker(
             LogOffline(logger, batch.Count);
             return 0;
         }
+    }
+
+    /// <summary>
+    /// Hands the authorised NFC-e to the cloud archive, oldest first. The return NF-e is
+    /// built from that copy (ADR-0017), and the store may let a fiscal document go only
+    /// once it is archived (ADR-0027). Returns how many the archive took this time.
+    /// </summary>
+    public async Task<int> ArchiveOnceAsync(CancellationToken cancellationToken = default)
+    {
+        var pending = await documents.UnarchivedAsync(options.Value.SyncBatchSize, cancellationToken);
+        var archived = 0;
+        foreach (var document in pending)
+        {
+            using var response = await httpClients.CreateClient(HttpClientName).PostAsJsonAsync(ArchivePath, new
+            {
+                storeId = options.Value.StoreId,
+                accessKey = document.Key.Value,
+                saleId = document.SaleId,
+                issuedAt = document.IssuedAt,
+                protocol = document.Protocol,
+                xml = document.SignedXml,
+            }, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                // Kept and retried: a refused fiscal document is a problem to look at, never one to drop.
+                LogArchiveRefused(logger, document.Key.Value, (int)response.StatusCode);
+                continue;
+            }
+
+            var answer = await response.Content.ReadFromJsonAsync<ArchivedAnswer>(cancellationToken);
+            await documents.MarkArchivedAsync(document.Key, answer?.XmlUri ?? string.Empty, time.GetUtcNow(), cancellationToken);
+            archived++;
+        }
+
+        return archived;
     }
 
     public async Task<bool> PullCatalogAsync(CancellationToken cancellationToken = default)
@@ -162,6 +204,9 @@ internal sealed partial class CloudSyncWorker(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cloud rejected a batch of {Count} with HTTP {Status}; they stay pending")]
     private static partial void LogRejected(ILogger logger, int count, int status);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The cloud archive refused NFC-e {AccessKey} with HTTP {Status}; it stays on the store and is retried")]
+    private static partial void LogArchiveRefused(ILogger logger, string accessKey, int status);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Sync step {Step} skipped: cloud unreachable")]
     private static partial void LogStepOffline(ILogger logger, string step);

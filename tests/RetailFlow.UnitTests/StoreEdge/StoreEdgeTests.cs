@@ -218,6 +218,7 @@ public sealed class StoreEdgeTests : IAsyncLifetime
         outbox,
         new EdgeCatalog(_db),
         new NumberRangeStore(_db, Device),
+        new EdgeFiscalDocuments(_db),
         new FiscalSettings(),
         new StubHttpClientFactory(respond),
         Options.Create(new EdgeOptions { SyncBatchSize = 50 }),

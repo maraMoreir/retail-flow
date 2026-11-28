@@ -115,12 +115,29 @@ internal sealed class EdgeFiscalDocuments(LocalDatabase database)
     public Task<IReadOnlyList<FiscalDocument>> UnsettledAsync(CancellationToken cancellationToken = default) =>
         QueryAsync($"WHERE status IN ({string.Join(", ", Open.Select(s => $"'{s}'"))}) OR follow_up <> 'None'", null, cancellationToken);
 
-    private async Task<IReadOnlyList<FiscalDocument>> QueryAsync(string where, string? parameter, CancellationToken cancellationToken)
+    /// <summary>Authorised documents the cloud archive does not hold yet, oldest first.</summary>
+    public Task<IReadOnlyList<FiscalDocument>> UnarchivedAsync(int limit, CancellationToken cancellationToken = default) =>
+        QueryAsync(
+            $"WHERE status = '{nameof(FiscalDocumentStatus.Authorized)}' AND access_key NOT IN (SELECT access_key FROM fiscal_archive)",
+            null, cancellationToken, limit);
+
+    public async Task MarkArchivedAsync(AccessKey key, string xmlUri, DateTimeOffset at, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO fiscal_archive (access_key, archived_at, xml_uri) VALUES ($k, $at, $uri) ON CONFLICT (access_key) DO NOTHING";
+        command.Parameters.AddWithValue("$k", key.Value);
+        command.Parameters.AddWithValue("$at", at.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$uri", xmlUri);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<FiscalDocument>> QueryAsync(string where, string? parameter, CancellationToken cancellationToken, int? limit = null)
     {
         await using var connection = await database.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT access_key, sale_id, issued_at, signed_xml, status, follow_up, protocol, superseded_by, last_status, last_reason " +
-                              $"FROM fiscal_documents {where} ORDER BY issued_at";
+                              $"FROM fiscal_documents {where} ORDER BY issued_at" + (limit is int n ? " LIMIT " + n.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty);
         if (parameter is not null) command.Parameters.AddWithValue("$p", parameter);
 
         var documents = new List<FiscalDocument>();

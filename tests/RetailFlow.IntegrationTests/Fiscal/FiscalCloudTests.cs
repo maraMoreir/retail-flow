@@ -1,5 +1,7 @@
 extern alias fiscalhost;
 
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Amazon.S3;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
@@ -8,6 +10,8 @@ using Npgsql;
 using RetailFlow.Fiscal.Archive;
 using fiscalhost::RetailFlow.Fiscal.Host;
 using RetailFlow.Fiscal.Nfce;
+using RetailFlow.Fiscal.Signing;
+using RetailFlow.Fiscal.Taxation;
 using RetailFlow.SharedKernel.Identity;
 using Testcontainers.PostgreSql;
 
@@ -30,6 +34,8 @@ public sealed class FiscalCloudTests : IAsyncLifetime, IDisposable
     private NumberRangeAllocator _allocator = null!;
     private AmazonS3Client _s3Client = null!;
     private S3XmlArchive _archive = null!;
+    private FiscalDocumentStore _documents = null!;
+    private NfceArchiveIntake _intake = null!;
 
     public async Task InitializeAsync()
     {
@@ -42,6 +48,10 @@ public sealed class FiscalCloudTests : IAsyncLifetime, IDisposable
         _s3Client = new AmazonS3Client(options.AccessKey, options.SecretKey, new AmazonS3Config { ServiceURL = options.ServiceUrl.ToString(), ForcePathStyle = true });
         await _s3Client.PutBucketAsync(options.Bucket);
         _archive = new S3XmlArchive(_s3Client, options);
+        _documents = new FiscalDocumentStore(_db);
+        await _documents.EnsureSchemaAsync();
+        await _documents.EnsureSchemaAsync(); // the host runs it on every start
+        _intake = new NfceArchiveIntake(_archive, _documents);
     }
 
     public void Dispose() => _s3Client?.Dispose();
@@ -105,5 +115,72 @@ public sealed class FiscalCloudTests : IAsyncLifetime, IDisposable
         Assert.Equal(path, again);
         Assert.Equal(xml, await _archive.ReadAsync(path));
         await Assert.ThrowsAsync<ArchiveConflictException>(() => _archive.StoreAsync(Tenant, key, issued, "<nfeProc>tampered</nfeProc>"));
+    }
+
+    private static readonly DateTimeOffset SoldAt = new(2026, 11, 15, 10, 30, 0, TimeSpan.FromHours(-3));
+
+    /// <summary>A one-item NFC-e, signed with a throwaway A1 - what the store holds once SEFAZ authorised it.</summary>
+    private static (AccessKey Key, string Xml) SignedNfce(long number)
+    {
+        var store = new StoreTaxProfile("SP", TaxRegime.Normal, PisCofinsRegime.NonCumulative);
+        var coffee = new TaxClassification("09012100", null, 0, "5102", IcmsTreatment.Taxed, 18m);
+        var item = new NfceItem("C", null, "CAFE 500G", "UN", 2, 9.90m, 19.80m, 0m, coffee,
+            TaxEngine.ComputeItem(new TaxableItem(1, "C", 19.80m, coffee), store, IbsCbsRates.TestYear2026));
+        var document = new NfceDocument(
+            new Emitter(Cnpj, "LOJA DEMO LTDA", "123456789110", 3, new Address("Rua A", "100", "Centro", 3550308, "Sao Paulo", "SP", "01001000"), StateCode: 35),
+            Series: 1, number, RandomCode: 12345678, SoldAt, EmissionMode.Normal, NfceDocument.Homologation,
+            [item], [new NfcePayment(PaymentCode.Cash, 20m)], Change: 0.20m);
+
+        using var rsa = RSA.Create(2048);
+        using var a1 = new CertificateRequest("CN=LOJA DEMO LTDA:" + Cnpj, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        var signed = NfeSigner.Sign(NfceXmlBuilder.Build(document), a1);
+        return (document.Key, signed.Document.ToString(System.Xml.Linq.SaveOptions.DisableFormatting));
+    }
+
+    [Fact]
+    public async Task AnAuthorisedNfce_IsArchivedOnce_AndFoundByItsSale()
+    {
+        var (key, xml) = SignedNfce(2001);
+        var sale = Guid.CreateVersion7();
+        var upload = new NfceUpload(Guid.CreateVersion7(), key.Value, sale, SoldAt, "135260000012345", xml);
+
+        var first = await _intake.AcceptAsync(Tenant, upload);
+        var again = await _intake.AcceptAsync(Tenant, upload); // the store did not hear the first answer
+
+        Assert.Equal(IntakeOutcome.Archived, first.Outcome);
+        Assert.Equal(first, again);
+        Assert.Equal(first.XmlUri, await _documents.AuthorizedNfceOfSaleAsync(Tenant, sale));
+        Assert.Equal(xml, await _archive.ReadAsync(first.XmlUri!));
+        await using var count = _db.CreateCommand("select count(*) from fiscal.documents where access_key = @k");
+        count.Parameters.AddWithValue("k", key.Value);
+        Assert.Equal(1L, await count.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ADocumentAlteredAfterSigning_OrUnderAnotherKey_IsRefused()
+    {
+        var (key, xml) = SignedNfce(2002);
+        var (otherKey, _) = SignedNfce(2003);
+        var sale = Guid.CreateVersion7();
+
+        var tampered = await _intake.AcceptAsync(Tenant, new NfceUpload(Guid.CreateVersion7(), key.Value, sale, SoldAt, "1",
+            xml.Replace("<vNF>19.80</vNF>", "<vNF>1.98</vNF>", StringComparison.Ordinal)));
+        var mislabelled = await _intake.AcceptAsync(Tenant, new NfceUpload(Guid.CreateVersion7(), otherKey.Value, sale, SoldAt, "1", xml));
+
+        Assert.Equal((IntakeOutcome.Invalid, IntakeOutcome.Invalid), (tampered.Outcome, mislabelled.Outcome));
+        Assert.Null(await _documents.AuthorizedNfceOfSaleAsync(Tenant, sale));
+    }
+
+    [Fact]
+    public async Task ADifferentDocument_UnderAKeyAlreadyArchived_IsAConflict()
+    {
+        var (key, xml) = SignedNfce(2004);
+        await _intake.AcceptAsync(Tenant, new NfceUpload(Guid.CreateVersion7(), key.Value, Guid.CreateVersion7(), SoldAt, "1", xml));
+
+        var (_, resigned) = SignedNfce(2004); // same key, another signature: other bytes
+        var verdict = await _intake.AcceptAsync(Tenant, new NfceUpload(Guid.CreateVersion7(), key.Value, Guid.CreateVersion7(), SoldAt, "1", resigned));
+
+        Assert.Equal(IntakeOutcome.Conflict, verdict.Outcome);
     }
 }
