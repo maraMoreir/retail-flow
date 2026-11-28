@@ -86,7 +86,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         _desk = new CashDesk(sessions, _outbox, _db, _options, TimeProvider.System);
         _checkout = new Checkout(sales, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
-        _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
+        _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _documents, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
         _fiscalWorker = new FiscalTransmissionWorker(_sefaz, _contingency, _documents, certificate, _fiscal, _options, TimeProvider.System,
             NullLogger<FiscalTransmissionWorker>.Instance);
         _tef = new TefAdapter(new UnconfiguredConcentrator(), _db, TimeProvider.System, new TefOptions(50m));
@@ -157,6 +157,30 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         Assert.Empty(await _outbox.PendingAsync(10));
         Assert.Equal([LocalApiEndpoints.SessionOpenedType, LocalApiEndpoints.SaleCompletedType], _cloud.Received.Select(m => m.Type));
+
+        // 4. Only the authorised copy goes to the archive - the inutilized number does not -
+        // and it goes once: the next cycle finds nothing left to send.
+        var authorized = Assert.Single(documents, d => d.Status == FiscalDocumentStatus.Authorized);
+        Assert.Equal([(authorized.Key.Value, saleId, StoreGuid)], _cloud.Archived.Select(a => (a.AccessKey, a.SaleId, a.StoreId)));
+        await _sync.RunOnceAsync();
+        Assert.Single(_cloud.Archived);
+        Assert.Empty(await _documents.UnarchivedAsync(10));
+    }
+
+    [Fact]
+    public async Task ADocumentTheArchiveRefuses_StaysOnTheStore_AndIsSentAgain()
+    {
+        _sefaz.Down = false;
+        var register = await OpenRegisterAsync("008");
+        await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register));
+
+        _cloud.ArchiveStatus = HttpStatusCode.Conflict;
+        Assert.Equal(0, await _sync.ArchiveOnceAsync());
+        Assert.Single(await _documents.UnarchivedAsync(10));
+
+        _cloud.ArchiveStatus = HttpStatusCode.OK;
+        Assert.Equal(1, await _sync.ArchiveOnceAsync());
+        Assert.Empty(await _documents.UnarchivedAsync(10));
     }
 
     [Fact]
@@ -315,6 +339,10 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         public List<(long Id, string Type)> Received { get; } = [];
 
+        public List<Archived> Archived { get; } = [];
+
+        public HttpStatusCode ArchiveStatus { get; set; } = HttpStatusCode.OK;
+
         public HttpClient CreateClient(string name) => new(new Handler(this)) { BaseAddress = new Uri("http://gateway.test/") };
 
         private sealed class Handler(SwitchableCloud cloud) : HttpMessageHandler
@@ -332,10 +360,20 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
                     };
                 }
 
+                if (request.RequestUri.AbsolutePath.EndsWith(CloudSyncWorker.ArchivePath, StringComparison.Ordinal))
+                {
+                    if (cloud.ArchiveStatus != HttpStatusCode.OK) return new HttpResponseMessage(cloud.ArchiveStatus);
+                    var document = await request.Content!.ReadFromJsonAsync<Archived>(cancellationToken);
+                    cloud.Archived.Add(document!);
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { xmlUri = $"t/{document!.AccessKey}.xml" }) };
+                }
+
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
             }
         }
 
         private sealed record Pushed(long Id, Guid AggregateId, string Type, string Payload);
     }
+
+    private sealed record Archived(Guid StoreId, string AccessKey, Guid SaleId, string Protocol, string Xml);
 }

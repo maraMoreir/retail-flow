@@ -660,13 +660,17 @@ create table fiscal.documents (
                    check (status in ('pending', 'authorized', 'rejected',
                                      'cancelled', 'contingency_pending', 'indeterminate')),
     sefaz_status   varchar(3),                   -- cStat: 100 autorizado, 108/109 paralisado, 204 duplicidade
+    sefaz_reason   text,                         -- xMotivo da última resposta
     protocol       varchar(15),
     xml_uri        text,                         -- {tenant}/{cnpj}/{ano}/{mes}/{chave}.xml (ADR-0006)
+    pending_xml    text,                         -- só enquanto em trânsito para a SEFAZ (NF-e emitida na cloud)
     transmitted_at timestamptz,
     authorized_at  timestamptz,
     deadline_at    timestamptz,                  -- prazo de transmissão da contingência
     primary key (tenant_id, id, business_date),
-    constraint documents_number_ck check (number > 0)
+    constraint documents_number_ck check (number > 0),
+    -- Autorizado é arquivado: o XML está no object storage e não fica mais na tabela.
+    constraint documents_archived_ck check (status <> 'authorized' or (xml_uri is not null and pending_xml is null))
 ) partition by range (business_date);
 
 -- Numeração sequencial sem colisão: única por loja/modelo/série/número.
@@ -674,6 +678,12 @@ create unique index documents_numbering_uk
     on fiscal.documents (tenant_id, store_id, model, series, number, business_date);
 create unique index documents_access_key_uk
     on fiscal.documents (tenant_id, access_key, business_date) where access_key is not null;
+-- Uma NF-e por devolução, mesmo com o evento entregue duas vezes (ADR-0017).
+create unique index documents_return_uk
+    on fiscal.documents (tenant_id, reference_id, business_date) where reference_kind = 'return';
+-- A NF-e de devolução procura a NFC-e autorizada da venda original.
+create index documents_reference_ix
+    on fiscal.documents (tenant_id, reference_kind, reference_id);
 
 -- Os dois índices que o Reconciliation Job usa (ADR-0006).
 create index documents_indeterminate_ix on fiscal.documents (tenant_id, transmitted_at)

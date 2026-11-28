@@ -41,6 +41,13 @@ internal sealed class FiscalSchema : IEdgeSchema
             signed_xml  TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS fiscal_documents_open_ix ON fiscal_documents (status, issued_at);
+        -- An authorised NFC-e is kept here until the cloud archive holds it (ADR-0027: the
+        -- fiscal category leaves the store only once transmitted AND archived).
+        CREATE TABLE IF NOT EXISTS fiscal_archive (
+            access_key  TEXT PRIMARY KEY,
+            archived_at TEXT NOT NULL,
+            xml_uri     TEXT NOT NULL
+        );
         """;
 }
 

@@ -163,6 +163,20 @@ select pg_temp.must_fail('devolucao nao e venda negativa',
      values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
              gen_random_uuid(), gen_random_uuid(), 'k', gen_random_uuid(), 'completed', 'BRL', -10, now())$q$, '23514');
 
+-- ---------------------------------------------------------------- 8c. documento fiscal arquivado (ADR-0006)
+select pg_temp.must_fail('documento autorizado sem XML no arquivo',
+  $q$insert into fiscal.documents (tenant_id, business_date, store_id, model, series, number, reference_kind, reference_id, status)
+     values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', '00000000-0000-0000-0000-0000000000a1', 65, 1, 1, 'sale', gen_random_uuid(), 'authorized')$q$, '23514');
+
+insert into fiscal.documents (tenant_id, business_date, store_id, model, series, number, reference_kind, reference_id, status)
+values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', '00000000-0000-0000-0000-0000000000a1', 55, 2, 1, 'return',
+        '00000000-0000-0000-0000-0000000000e1', 'pending');
+
+select pg_temp.must_fail('uma devolucao, uma NF-e',
+  $q$insert into fiscal.documents (tenant_id, business_date, store_id, model, series, number, reference_kind, reference_id, status)
+     values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', '00000000-0000-0000-0000-0000000000a1', 55, 2, 2, 'return',
+             '00000000-0000-0000-0000-0000000000e1', 'pending')$q$, '23505');
+
 -- ---------------------------------------------------------------- 9. nenhuma outbox propria (ADR-0003)
 do $$
 declare n int;

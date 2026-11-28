@@ -37,14 +37,18 @@ builder.Services.AddSingleton(storage);
 builder.Services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(storage.AccessKey, storage.SecretKey,
     new AmazonS3Config { ServiceURL = storage.ServiceUrl.ToString(), ForcePathStyle = true }));
 builder.Services.AddSingleton<IXmlArchive, S3XmlArchive>();
+builder.Services.AddSingleton<FiscalDocumentStore>();
+builder.Services.AddSingleton<NfceArchiveIntake>();
 
 var app = builder.Build();
 
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
+await app.Services.GetRequiredService<FiscalDocumentStore>().EnsureSchemaAsync();
 
 app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new() { Predicate = check => check.Tags.Contains("ready") });
 app.MapNumberRangeEndpoints();
+app.MapNfceArchiveEndpoints();
 
 await app.RunAsync();
 
