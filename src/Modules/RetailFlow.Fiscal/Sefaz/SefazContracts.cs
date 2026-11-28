@@ -63,4 +63,12 @@ public sealed record SefazEndpoints(Uri Authorization, Uri Consultation, Uri Sta
         new Uri("https://homologacao.nfce.fazenda.sp.gov.br/ws/NFeStatusServico4.asmx"),
         new Uri("https://homologacao.nfce.fazenda.sp.gov.br/ws/NFeRecepcaoEvento4.asmx"),
         new Uri("https://homologacao.nfce.fazenda.sp.gov.br/ws/NFeInutilizacao4.asmx"));
+
+    /// <summary>São Paulo, NF-e (model 55), homologação - the return NF-e the cloud issues. Same caveat: confirm against the portal.</summary>
+    public static readonly SefazEndpoints SaoPauloNfeHomologation = new(
+        new Uri("https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeautorizacao4.asmx"),
+        new Uri("https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeconsultaprotocolo4.asmx"),
+        new Uri("https://homologacao.nfe.fazenda.sp.gov.br/ws/nfestatusservico4.asmx"),
+        new Uri("https://homologacao.nfe.fazenda.sp.gov.br/ws/nferecepcaoevento4.asmx"),
+        new Uri("https://homologacao.nfe.fazenda.sp.gov.br/ws/nfeinutilizacao4.asmx"));
 }

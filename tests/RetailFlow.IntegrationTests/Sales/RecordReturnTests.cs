@@ -56,8 +56,14 @@ public sealed class RecordReturnTests(SaleApiFixture api)
         return (client, register, saleId);
     }
 
+    private static readonly object Consumer = new
+    {
+        cpf = "12345678909", name = "MARIA DA SILVA", street = "Rua B", number = "20", district = "Vila Nova",
+        cityCode = 3550308, city = "Sao Paulo", state = "SP", zipCode = "02002000",
+    };
+
     private static object Return(Guid returnId, Guid saleId, string register, object[] items, object[]? refunds = null) =>
-        new { returnId, saleId, registerId = register, items, refunds = refunds ?? [] };
+        new { returnId, saleId, registerId = register, items, refunds = refunds ?? [], consumer = Consumer };
 
     private Task<long> Count(string sql, Guid id) => api.CountAsync(sql, ("id", id));
 
@@ -143,5 +149,26 @@ public sealed class RecordReturnTests(SaleApiFixture api)
 
         Assert.Equal(HttpStatusCode.NotFound, unknownSale.StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, unknownReason.StatusCode);
+    }
+
+    [Fact]
+    public async Task WithoutAConsumerTheNfeCanName_TheReturnIsRefused_AndTheCpfIsNotEchoed()
+    {
+        var (client, register, saleId) = await SoldAsync();
+        using var _ = client;
+        object[] items = [new { saleLine = 1, quantity = 1m, reason = "regret" }];
+
+        var none = await client.PostIdempotentAsync("/returns",
+            new { returnId = Guid.CreateVersion7(), saleId, registerId = register, items }, Guid.CreateVersion7());
+        var badCpf = await client.PostIdempotentAsync("/returns",
+            new { returnId = Guid.CreateVersion7(), saleId, registerId = register, items, consumer = new { cpf = "12345678900", name = "X" } },
+            Guid.CreateVersion7());
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, none.StatusCode);
+        Assert.Contains("returns.consumer_required", await none.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var badCpfBody = await badCpf.Content.ReadAsStringAsync();
+        Assert.Contains("returns.invalid_cpf", badCpfBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("12345678900", badCpfBody, StringComparison.Ordinal);
+        Assert.Equal(0, await Count("select count(*) from returns.returns where sale_id = @id", saleId));
     }
 }

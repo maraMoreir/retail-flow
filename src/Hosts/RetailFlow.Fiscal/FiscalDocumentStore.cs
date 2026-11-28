@@ -4,6 +4,9 @@ using RetailFlow.SharedKernel.Identity;
 
 namespace RetailFlow.Fiscal.Host;
 
+/// <summary>A return NF-e as the index holds it. <see cref="PendingXml"/> is the signed document while it is still in flight.</summary>
+public sealed record ReturnDocument(Guid Id, DateOnly BusinessDate, AccessKey Key, string Status, string? PendingXml, string? XmlUri);
+
 /// <summary>
 /// The cloud's index of fiscal documents (ADR-0006): key, numbering, what it refers to,
 /// status and where the XML lives. The XML itself is in object storage, never here; a
@@ -88,6 +91,82 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
         command.Parameters.AddWithValue("mode", (short)key.Mode);
         command.Parameters.AddWithValue("protocol", protocol);
         command.Parameters.AddWithValue("uri", xmlUri);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>The return NF-e of a return, in whatever state it reached, or null if none was numbered yet.</summary>
+    public async Task<ReturnDocument?> ReturnDocumentAsync(TenantId tenant, Guid returnId, DateOnly businessDate, CancellationToken cancellationToken = default)
+    {
+        await using var command = db.CreateCommand("""
+            select id, access_key, status, pending_xml, xml_uri from fiscal.documents
+            where tenant_id = @t and reference_kind = 'return' and reference_id = @r and business_date = @bd
+            """);
+        command.Parameters.AddWithValue("t", tenant.Value);
+        command.Parameters.AddWithValue("r", returnId);
+        command.Parameters.AddWithValue("bd", businessDate);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return new ReturnDocument(
+            reader.GetGuid(0), businessDate, AccessKey.Parse(reader.GetString(1)), reader.GetString(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4));
+    }
+
+    /// <summary>
+    /// Records a signed return NF-e before it goes to SEFAZ, so a crash mid-call finds it
+    /// again instead of numbering a second one. If the same return was recorded meanwhile
+    /// (the event delivered twice at once), that one wins and is returned.
+    /// </summary>
+    public async Task<ReturnDocument> AddReturnDocumentAsync(
+        TenantId tenant, Guid storeId, Guid returnId, DateOnly businessDate, AccessKey key, string signedXml,
+        CancellationToken cancellationToken = default)
+    {
+        await using (var command = db.CreateCommand("""
+            insert into fiscal.documents (tenant_id, id, business_date, store_id, model, series, number, access_key,
+                                          reference_kind, reference_id, status, pending_xml)
+            values (@t, @id, @bd, @store, @model, @series, @number, @key, 'return', @r, 'pending', @xml)
+            on conflict do nothing
+            """))
+        {
+            command.Parameters.AddWithValue("t", tenant.Value);
+            command.Parameters.AddWithValue("id", Guid.CreateVersion7());
+            command.Parameters.AddWithValue("bd", businessDate);
+            command.Parameters.AddWithValue("store", storeId);
+            command.Parameters.AddWithValue("model", (short)key.Model);
+            command.Parameters.AddWithValue("series", key.Series);
+            command.Parameters.AddWithValue("number", key.Number);
+            command.Parameters.AddWithValue("key", key.Value);
+            command.Parameters.AddWithValue("r", returnId);
+            command.Parameters.AddWithValue("xml", signedXml);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return await ReturnDocumentAsync(tenant, returnId, businessDate, cancellationToken)
+            ?? throw new InvalidOperationException($"Return {returnId} has no fiscal document after inserting it.");
+    }
+
+    /// <summary>What SEFAZ said. Authorised means archived: the in-flight XML leaves the table in the same statement.</summary>
+    public async Task MarkAsync(
+        TenantId tenant, ReturnDocument document, string status, int? sefazStatus, string? reason, string? protocol = null, string? xmlUri = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        await using var command = db.CreateCommand("""
+            update fiscal.documents
+            set status = @s, sefaz_status = @c, sefaz_reason = @reason,
+                protocol = coalesce(@p, protocol), xml_uri = coalesce(@u, xml_uri),
+                pending_xml = case when @s = 'authorized' then null else pending_xml end,
+                transmitted_at = coalesce(transmitted_at, now()),
+                authorized_at = case when @s = 'authorized' then now() else authorized_at end
+            where tenant_id = @t and id = @id and business_date = @bd
+            """);
+        command.Parameters.AddWithValue("t", tenant.Value);
+        command.Parameters.AddWithValue("id", document.Id);
+        command.Parameters.AddWithValue("bd", document.BusinessDate);
+        command.Parameters.AddWithValue("s", status);
+        command.Parameters.Add(new NpgsqlParameter<string?>("c", sefazStatus?.ToString("000", System.Globalization.CultureInfo.InvariantCulture)));
+        command.Parameters.Add(new NpgsqlParameter<string?>("reason", reason));
+        command.Parameters.Add(new NpgsqlParameter<string?>("p", protocol));
+        command.Parameters.Add(new NpgsqlParameter<string?>("u", xmlUri));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

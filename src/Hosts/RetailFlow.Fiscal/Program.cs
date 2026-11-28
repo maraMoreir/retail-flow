@@ -6,11 +6,11 @@ using RetailFlow.Fiscal.Host;
 using RetailFlow.Platform;
 using Serilog;
 
-// RetailFlow.Fiscal: issues return NF-e, leases fiscal number ranges to the stores,
+// RetailFlow.Fiscal: issues the return NF-e, leases fiscal number ranges to the stores,
 // reconciles with SEFAZ and archives the XML (object storage, five years).
 // NFC-e is NOT issued here - the store issues it locally (Store Edge), online or in
-// contingency. Skeleton: the host starts, exposes health and runs its workers.
-// Behaviour lands per docs/CRONOGRAMA.md.
+// contingency; the store sends the authorised XML here to be archived.
+// Still to land per docs/CRONOGRAMA.md: the SEFAZ reconciliation checks.
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((context, configuration) => configuration
@@ -22,6 +22,7 @@ builder.Host.UseSerilog((context, configuration) => configuration
 builder.AddRetailFlowTelemetry("RetailFlow.Fiscal");
 
 builder.AddRetailFlowInfrastructure(
+    typeof(ReturnCompletedHandler).Assembly,
     typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,
     typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
@@ -40,6 +41,12 @@ builder.Services.AddSingleton<IXmlArchive, S3XmlArchive>();
 builder.Services.AddSingleton<FiscalDocumentStore>();
 builder.Services.AddSingleton<NfceArchiveIntake>();
 
+// The return NF-e (ADR-0017), from ReturnCompletedV1 on this host's queue (Messaging:ListenQueue).
+builder.Services.AddSingleton(builder.Configuration.GetSection(ReturnNfeOptions.SectionName).Get<ReturnNfeOptions>() ?? new());
+builder.Services.AddSingleton<ICertificateVault, ConfiguredCertificateVault>();
+builder.Services.AddSingleton<ISefazClients, SoapSefazClients>();
+builder.Services.AddSingleton<ReturnNfeIssuer>();
+
 var app = builder.Build();
 
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
@@ -52,3 +59,6 @@ app.MapNfceArchiveEndpoints();
 
 await app.RunAsync();
 
+
+// The test host (WebApplicationFactory) needs the entry point to be visible.
+public partial class Program;
