@@ -46,7 +46,16 @@ internal sealed record RecordReturnRequest(
     IReadOnlyList<ReturnItemRequest> Items,
     IReadOnlyList<RefundResultRequest>? Refunds = null,
     Guid? ApprovedBy = null,
-    Guid? ExchangeId = null);
+    Guid? ExchangeId = null,
+    ReturnConsumerRequest? Consumer = null);
+
+/// <summary>
+/// The consumer, as the return NF-e names them (model 55 has a counterparty, address
+/// included). Typed at the counter; passed on to the fiscal document and not kept in the
+/// returns tables (ADR-0027).
+/// </summary>
+internal sealed record ReturnConsumerRequest(
+    string Cpf, string Name, string Street, string Number, string District, int CityCode, string City, string State, string ZipCode);
 
 internal sealed record ReturnRefundResponse(string Method, decimal Amount, string Status);
 
@@ -132,6 +141,8 @@ internal sealed class ReturnRecorder(
             return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "returns.malformed");
         }
 
+        if (ConsumerProblem(body.Consumer) is { } consumerProblem) return consumerProblem;
+
         await using var unit = await SharedTransaction.BeginAsync(returns, cancellationToken);
         unit.Join(sales);
         unit.Join(shared);
@@ -207,7 +218,7 @@ internal sealed class ReturnRecorder(
             await request.CompleteAsync(idempotency, context.Tenant, StatusCodes.Status201Created, responseJson, cancellationToken);
 
             outbox.Enroll(returns);
-            await outbox.PublishAsync(ToIntegrationEvent(completed, store, session.BusinessDate, refunds, now));
+            await outbox.PublishAsync(ToIntegrationEvent(completed, store, session.BusinessDate, refunds, body.Consumer!, now));
             await outbox.SaveChangesAndFlushMessagesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
@@ -267,8 +278,26 @@ internal sealed class ReturnRecorder(
         return completed.IsFailure ? (null, ApiOutcome.From(completed.Error)) : (ret, null);
     }
 
+    /// <summary>
+    /// The return NF-e cannot be issued without its counterparty, so a return without one is
+    /// refused here, at the counter, rather than discovered later by the Fiscal container.
+    /// The CPF never goes into the problem detail (ADR-0027).
+    /// </summary>
+    private static ApiOutcome? ConsumerProblem(ReturnConsumerRequest? consumer)
+    {
+        if (consumer is null) return ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.consumer_required",
+            "The return NF-e names the consumer: CPF, name and address.");
+        if (!Cpf.IsValid(consumer.Cpf)) return ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.invalid_cpf");
+
+        string[] required = [consumer.Name, consumer.Street, consumer.Number, consumer.District, consumer.City, consumer.State, consumer.ZipCode];
+        return required.Any(string.IsNullOrWhiteSpace) || consumer.CityCode <= 0 || consumer.State.Length != 2 || consumer.ZipCode.Length != 8
+            ? ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.incomplete_address", "Name, street, number, district, city (IBGE code), state and ZIP are required.")
+            : null;
+    }
+
     private static ReturnCompletedV1 ToIntegrationEvent(
-        Return completed, StoreId store, BusinessDate businessDate, IReadOnlyList<ReturnRefundResponse> refunds, DateTimeOffset now) => new(
+        Return completed, StoreId store, BusinessDate businessDate, IReadOnlyList<ReturnRefundResponse> refunds, ReturnConsumerRequest consumer,
+        DateTimeOffset now) => new(
         Guid.CreateVersion7(),
         completed.Tenant.Value,
         completed.Id.Value,
@@ -282,5 +311,7 @@ internal sealed class ReturnRecorder(
         completed.CompletedAt ?? now,
         [.. completed.Items.Select(i => new ReturnCompletedV1.Item(
             i.SaleLine, i.Product.Value, i.Quantity.Value, i.Reason.ToString().ToLowerInvariant(), i.ToQuarantine, i.Refund.Amount))],
-        [.. refunds.Select(r => new ReturnCompletedV1.Refund(r.Method, r.Amount, r.Status))]);
+        [.. refunds.Select(r => new ReturnCompletedV1.Refund(r.Method, r.Amount, r.Status))],
+        new ReturnCompletedV1.ConsumerData(
+            consumer.Cpf, consumer.Name, consumer.Street, consumer.Number, consumer.District, consumer.CityCode, consumer.City, consumer.State, consumer.ZipCode));
 }

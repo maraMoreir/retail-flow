@@ -108,6 +108,15 @@ public class ReturnNfeTests
     }
 
     [Fact]
+    public void TheStore_AndItsLocalTime_AreReadFromTheOriginal()
+    {
+        var original = Original();
+
+        Assert.Equal(Emitter, ReturnNfeBuilder.EmitterOf(original));
+        Assert.Equal(new DateTimeOffset(2026, 11, 15, 10, 30, 0, TimeSpan.FromHours(-3)), ReturnNfeBuilder.IssuedAtOf(original));
+    }
+
+    [Fact]
     public void ItSignsAndVerifies_LikeAnyNfe()
     {
         var (doc, _) = Build(new ReturnedNfceItem(1, 1m));

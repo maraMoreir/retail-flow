@@ -92,6 +92,35 @@ public static class ReturnNfeBuilder
         return (new XDocument(new XDeclaration("1.0", "UTF-8", null), new XElement(Ns + "NFe", infNFe)), key);
     }
 
+    /// <summary>
+    /// The store as the original NFC-e declared it. The return is issued by the same store
+    /// under the same identity, so it is read from the authorised document rather than from
+    /// configuration that may have moved on since the sale.
+    /// </summary>
+    public static Emitter EmitterOf(XDocument original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        var infNFe = original.Root?.Element(Ns + "infNFe") ?? throw new ArgumentException("Not an NF-e/NFC-e document.", nameof(original));
+        var emit = infNFe.Element(Ns + "emit") ?? throw new ArgumentException("The document has no emitter.", nameof(original));
+        var address = emit.Element(Ns + "enderEmit") ?? throw new ArgumentException("The emitter has no address.", nameof(original));
+        string Text(XElement scope, string name) => (string?)scope.Element(Ns + name) ?? throw new ArgumentException($"The emitter has no {name}.", nameof(original));
+        int Number(XElement scope, string name) => int.Parse(Text(scope, name), CultureInfo.InvariantCulture);
+
+        return new Emitter(
+            Text(emit, "CNPJ"), Text(emit, "xNome"), Text(emit, "IE"), Number(emit, "CRT"),
+            new Address(Text(address, "xLgr"), Text(address, "nro"), Text(address, "xBairro"), Number(address, "cMun"),
+                Text(address, "xMun"), Text(address, "UF"), Text(address, "CEP")),
+            Number(infNFe.Element(Ns + "ide")!, "cUF"));
+    }
+
+    /// <summary>When the original was issued, with the store's UTC offset - the return is dated in the same local time.</summary>
+    public static DateTimeOffset IssuedAtOf(XDocument original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        var dhEmi = original.Descendants(Ns + "dhEmi").FirstOrDefault() ?? throw new ArgumentException("The document has no dhEmi.", nameof(original));
+        return DateTimeOffset.Parse((string)dhEmi, CultureInfo.InvariantCulture);
+    }
+
     private static XElement Ide(ReturnNfeRequest r, AccessKey key, AccessKey original) => new(Ns + "ide",
         E("cUF", r.Emitter.StateCode.ToString("00", CultureInfo.InvariantCulture)),
         E("cNF", r.RandomCode.ToString("00000000", CultureInfo.InvariantCulture)),
