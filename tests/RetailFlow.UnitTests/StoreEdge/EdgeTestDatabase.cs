@@ -5,6 +5,7 @@ using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Tef;
@@ -16,7 +17,7 @@ internal static class EdgeTestDatabase
     public const string Key = "test-only-sqlcipher-key";
 
     public static IEdgeSchema[] Schemas =>
-        [new OutboxSchema(), new CashSchema(), new SalesSchema(), new CatalogSchema(), new FiscalSchema(), new TefSchema(), new DeviceSchema()];
+        [new OutboxSchema(), new CashSchema(), new SalesSchema(), new ReturnsSchema(), new CatalogSchema(), new FiscalSchema(), new TefSchema(), new DeviceSchema()];
 
     public static LocalDatabase Create(string file, string key = Key) => new(file, key, Schemas);
 

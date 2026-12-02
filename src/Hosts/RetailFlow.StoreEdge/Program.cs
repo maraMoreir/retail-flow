@@ -7,6 +7,7 @@ using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Sync;
@@ -48,6 +49,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IEdgeSchema, OutboxSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CashSchema>();
 builder.Services.AddSingleton<IEdgeSchema, SalesSchema>();
+builder.Services.AddSingleton<IEdgeSchema, ReturnsSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CatalogSchema>();
 builder.Services.AddSingleton<IEdgeSchema, FiscalSchema>();
 builder.Services.AddSingleton<IEdgeSchema, TefSchema>();
@@ -62,6 +64,7 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<LocalOutbox>();
 builder.Services.AddSingleton<EdgeCashSessions>();
 builder.Services.AddSingleton<EdgeSales>();
+builder.Services.AddSingleton<EdgeReturns>();
 builder.Services.AddSingleton<EdgeCatalog>();
 builder.Services.AddSingleton<EdgeFiscalDocuments>();
 builder.Services.AddSingleton<ContingencyController>();
@@ -73,6 +76,8 @@ builder.Services.AddSingleton<TefAdapter>();
 builder.Services.AddSingleton<ITefConcentrator, UnconfiguredConcentrator>();
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<Checkout>();
+builder.Services.AddSingleton<ReturnDesk>();
+builder.Services.AddSingleton(ReturnSettingsOf(builder.Configuration.GetSection("Returns")));
 
 // SEFAZ: short timeout (ADR-0006) - past it the document goes to contingency.
 builder.Services.AddHttpClient<ISefazClient, SefazSoapClient>((http, sp) =>
@@ -150,4 +155,9 @@ return 0;
 internal partial class Program
 {
     private const string TelemetryClient = "otlp";
+
+    /// <summary>The network's return policy - the same figures the cloud re-checks with on sync.</summary>
+    private static RetailFlow.Returns.ReturnSettings ReturnSettingsOf(IConfiguration section) => new(
+        section.GetValue("RegretWindowDays", RetailFlow.Returns.ReturnSettings.Default.RegretWindowDays),
+        section.GetValue("ApprovalLimit", RetailFlow.Returns.ReturnSettings.Default.ApprovalLimit));
 }

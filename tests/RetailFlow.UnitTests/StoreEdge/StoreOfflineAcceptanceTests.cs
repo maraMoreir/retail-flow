@@ -18,6 +18,7 @@ using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Sync;
 using RetailFlow.StoreEdge.Tef;
@@ -51,6 +52,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
     private ContingencyController _contingency = null!;
     private CashDesk _desk = null!;
     private Checkout _checkout = null!;
+    private ReturnDesk _returns = null!;
     private CloudSyncWorker _sync = null!;
     private FiscalTransmissionWorker _fiscalWorker = null!;
     private TefAdapter _tef = null!;
@@ -86,6 +88,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         _desk = new CashDesk(sessions, _outbox, _db, _options, TimeProvider.System);
         _checkout = new Checkout(sales, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
+        _returns = new ReturnDesk(sales, sessions, new EdgeReturns(_db), _outbox, _db, RetailFlow.Returns.ReturnSettings.Default, _options, TimeProvider.System);
         _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _documents, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
         _fiscalWorker = new FiscalTransmissionWorker(_sefaz, _contingency, _documents, certificate, _fiscal, _options, TimeProvider.System,
             NullLogger<FiscalTransmissionWorker>.Instance);
@@ -299,6 +302,100 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         Assert.Equal(123.88m, counts.Single().Expected); // 100 float + 23.88 kept
     }
 
+    private static readonly RetailFlow.Returns.Counterparty Consumer = new(
+        "12345678909", "MARIA DA SILVA", "Rua B", "20", "Vila Nova", 3550308, "Sao Paulo", "SP", "02002000");
+
+    /// <summary>Line 1 of <see cref="Cart"/>: the coffee, 12.90.</summary>
+    private static ReturnRequest CoffeeBack(Guid returnId, Guid saleId, string register, RetailFlow.Returns.Counterparty? consumer = null) => new(
+        returnId, saleId, register, [new ReturnItemRequest(1, 1m, "regret")], Consumer: consumer ?? Consumer);
+
+    private static async Task<decimal> ExpectedAsync(RetailFlow.StoreEdge.Storage.LocalDatabase db, string register, RetailFlow.SharedKernel.Payments.PaymentMethod method)
+    {
+        var loaded = await new EdgeCashSessions(db).GetActiveAsync(RegisterId.From(register));
+        loaded!.Session.BeginClosing();
+        return loaded.Session.Declare(Enum.GetValues<RetailFlow.SharedKernel.Payments.PaymentMethod>().ToDictionary(m => m, _ => 0m), DateTimeOffset.UtcNow).Value
+            .Single(c => c.Method == method).Expected;
+    }
+
+    [Fact]
+    public async Task WithTheNetworkDown_ACustomerReturnsAnItem_AndTheCloudGetsItAfterTheSale()
+    {
+        _sefaz.Down = true;
+        _cloud.Down = true;
+        var register = await OpenRegisterAsync("010");
+        var saleId = Guid.CreateVersion7();
+        await _checkout.RunAsync(Cart(saleId, register));
+        var returnId = Guid.CreateVersion7();
+
+        // At the counter, with nothing reachable: the coffee comes back, the cash leaves the drawer.
+        var returned = await _returns.RunAsync(CoffeeBack(returnId, saleId, register));
+        var replay = await _returns.RunAsync(CoffeeBack(returnId, saleId, register));
+
+        Assert.Equal((201, 200), (returned.Status, replay.Status));
+        Assert.Equal(returned.Json, replay.Json);
+        var answer = JsonSerializer.Deserialize<ReturnResponse>(returned.Json!, Web)!;
+        Assert.Equal(12.90m, answer.Total);
+        Assert.Equal([new ReturnRefundResponse("cash", 12.90m, "refunded")], answer.Refunds);
+
+        // Still offline, the same coffee cannot come back twice: the store's own history says so.
+        var again = await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), saleId, register));
+        Assert.Equal((409, "returns.more_than_sold"), (again.Status, again.Title));
+
+        // 100 float + 23.88 kept - 12.90 handed back.
+        Assert.Equal(110.98m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+
+        // The link comes back: the return reaches the cloud after its sale, with the counter's time.
+        _cloud.Down = false;
+        await _sync.RunOnceAsync();
+
+        Assert.Equal(
+            [LocalApiEndpoints.SessionOpenedType, LocalApiEndpoints.SaleCompletedType, LocalApiEndpoints.ReturnCompletedType],
+            _cloud.Received.Select(m => m.Type));
+        using var payload = JsonDocument.Parse(_cloud.Payloads[LocalApiEndpoints.ReturnCompletedType]);
+        Assert.Equal(returnId, payload.RootElement.GetProperty("returnId").GetGuid());
+        Assert.Equal("12345678909", payload.RootElement.GetProperty("consumer").GetProperty("cpf").GetString());
+        Assert.True(payload.RootElement.GetProperty("returnedAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task ACardRefundWithoutTheAcquirer_StaysOwed_AndNothingLeavesTheDrawer()
+    {
+        _sefaz.Down = true;
+        var register = await OpenRegisterAsync("011");
+        var saleId = Guid.CreateVersion7();
+        await _checkout.RunAsync(new CheckoutRequest(saleId, register,
+            [new CartLineRequest("7891000100103", 1), new CartLineRequest("7891000200200", 3)],
+            [new TenderRequest("debit", 23.88m, "OFFLINE-1", "TX-1", "A1")]));
+
+        var returned = await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), saleId, register));
+
+        Assert.Equal(201, returned.Status);
+        var answer = JsonSerializer.Deserialize<ReturnResponse>(returned.Json!, Web)!;
+        Assert.Equal([new ReturnRefundResponse("debit", 12.90m, "refund_failed")], answer.Refunds);
+        Assert.Equal(100m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+        Assert.Equal(23.88m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Debit));
+    }
+
+    [Fact]
+    public async Task AReturnTheRulesRefuse_LeavesNothingBehind()
+    {
+        var register = await OpenRegisterAsync("012");
+        var saleId = Guid.CreateVersion7();
+        await _checkout.RunAsync(Cart(saleId, register));
+        var pending = (await _outbox.PendingAsync(50)).Count;
+
+        var noCpf = await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), saleId, register, Consumer with { Cpf = "11111111111" }));
+        var unknownSale = await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), Guid.CreateVersion7(), register));
+        var unknownReason = await _returns.RunAsync(new ReturnRequest(Guid.CreateVersion7(), saleId, register, [new ReturnItemRequest(1, 1m, "bored")], Consumer: Consumer));
+
+        Assert.Equal((422, "returns.invalid_cpf"), (noCpf.Status, noCpf.Title));
+        Assert.DoesNotContain("11111111111", noCpf.Detail ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal((404, "returns.sale_not_found"), (unknownSale.Status, unknownSale.Title));
+        Assert.Equal((422, "returns.unknown_reason"), (unknownReason.Status, unknownReason.Title));
+        Assert.Equal(pending, (await _outbox.PendingAsync(50)).Count);
+        Assert.Equal(123.88m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+    }
+
     /// <summary>SEFAZ that can be switched off; when on, authorizes and answers "not found" for keys it never received.</summary>
     private sealed class SwitchableSefaz : ISefazClient
     {
@@ -339,6 +436,8 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         public List<(long Id, string Type)> Received { get; } = [];
 
+        public Dictionary<string, string> Payloads { get; } = [];
+
         public List<Archived> Archived { get; } = [];
 
         public HttpStatusCode ArchiveStatus { get; set; } = HttpStatusCode.OK;
@@ -354,6 +453,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
                 {
                     var batch = await request.Content!.ReadFromJsonAsync<List<Pushed>>(cancellationToken);
                     cloud.Received.AddRange(batch!.Select(m => (m.Id, m.Type)));
+                    foreach (var m in batch!) cloud.Payloads[m.Type] = m.Payload;
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = JsonContent.Create(new SyncResponse([.. batch!.Select(m => new SyncResult(m.Id, 201, null))])),

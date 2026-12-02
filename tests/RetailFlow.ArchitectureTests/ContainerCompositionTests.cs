@@ -29,6 +29,7 @@ public class ContainerCompositionTests
         ["RetailFlow.StoreEdge"] =
         [
             "RetailFlow.Sales", "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.Fiscal",
+            "RetailFlow.Returns", // the return at the counter, offline too (ADR-0005, ADR-0017)
             "RetailFlow.DeviceManagement", // the device half of enrollment and updates (ADR-0025/0026)
         ],
         ["RetailFlow.OutboxRelay"] = [],
