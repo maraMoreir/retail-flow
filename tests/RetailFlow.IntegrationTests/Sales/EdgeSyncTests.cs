@@ -132,6 +132,38 @@ public sealed class EdgeSyncTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task ADrawerClosedOffline_IsRecordedWithTheCloudsOwnExpectedFigures()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var register = "C" + Random.Shared.Next(100, 999);
+        var countedAt = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var batch = Batch(sessionId, saleId, register).Append(new
+        {
+            id = 3L, aggregateId = Guid.CreateVersion7(), type = "cash_session.closed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                sessionId, registerId = register, businessDate = "2026-11-14",
+                movements = new[] { new { kind = "withdrawal", amount = 50m, reason = "cofre", authorizedBy = Guid.CreateVersion7(), occurredAt = countedAt.AddMinutes(-60) } },
+                declared = new Dictionary<string, decimal> { ["cash"] = 60m },
+                countedAt, closedAt = countedAt.AddMinutes(1),
+                justification = (string?)null,
+            }, Web),
+        }).ToArray();
+
+        var response = await client.SendAsync(Sync(batch));
+
+        Assert.Equal([201, 201, 201], (await response.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal(1, await api.CountAsync("select count(*) from cashier.sessions where id = @id and status = 'closed'", ("id", sessionId)));
+        Assert.Equal(1, await api.CountAsync("select count(*) from cashier.movements where session_id = @id and kind = 'withdrawal' and amount = 50", ("id", sessionId)));
+
+        // 100 float + 12.90 kept - 50 to the safe = 62.90 expected; 60 declared.
+        Assert.Equal(1, await api.CountAsync(
+            "select count(*) from cashier.closing_counts where session_id = @id and payment_method = 'cash' and declared_amount = 60 and expected_amount = 62.90",
+            ("id", sessionId)));
+    }
+
+    [Fact]
     public async Task AnUnknownMessage_GetsAVerdict_AndDoesNotBlockTheOthers()
     {
         using var client = api.Client();
