@@ -273,4 +273,18 @@ public class SaleTests
 
         Assert.Equal("sales.currency_mismatch", sale.AddLine(Sku(), Quantity.Of(1), UnitPrice.Of(1m, Currency.USD)).Error.Code);
     }
+
+    [Fact]
+    public void TheNewHalfOfAnExchange_KeepsItsExchangeId_ThroughASnapshot()
+    {
+        var exchange = Guid.CreateVersion7();
+        var sale = Sale.Start(SaleId.New(), OpenSession(), 2, T0, exchange).Value;
+        sale.AddLine(Sku(), Quantity.Of(1m), Price(15m));
+        sale.AddPayment(PaymentMethod.StoreCredit, Brl(9.90m));
+        sale.AddPayment(PaymentMethod.Cash, Brl(5.10m));
+
+        Assert.True(sale.Complete(T0).IsSuccess);
+        Assert.Equal(exchange, Sale.Restore(sale.ToSnapshot()).ExchangeId);
+        Assert.Null(NewSale().ExchangeId);
+    }
 }

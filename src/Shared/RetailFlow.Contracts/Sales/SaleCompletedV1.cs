@@ -6,6 +6,9 @@ namespace RetailFlow.Contracts.Sales;
 ///
 /// Primitives only: consumers must not need the Sales assembly to read it, and the
 /// shape is a contract - additive changes only; anything else is SaleCompletedV2.
+///
+/// ExchangeId (added in place, optional): set when the sale is the new half of an exchange,
+/// paid in store credit by the return that carries the same id (ADR-0017).
 /// </summary>
 public sealed record SaleCompletedV1(
     Guid EventId,
@@ -22,7 +25,8 @@ public sealed record SaleCompletedV1(
     decimal Net,
     DateTimeOffset CompletedAt,
     IReadOnlyList<SaleCompletedV1.Line> Lines,
-    IReadOnlyList<SaleCompletedV1.Tender> Tenders) : IIntegrationEvent
+    IReadOnlyList<SaleCompletedV1.Tender> Tenders,
+    Guid? ExchangeId = null) : IIntegrationEvent
 {
     public sealed record Line(int Number, string ProductCode, decimal Quantity, decimal UnitPrice, decimal Discount, decimal Net);
 

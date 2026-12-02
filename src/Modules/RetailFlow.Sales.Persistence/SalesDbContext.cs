@@ -53,6 +53,8 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
             b.Property(s => s.CancelledAt).HasColumnName("cancelled_at");
             b.Property(s => s.CancellationReason).HasColumnName("cancellation_reason");
             b.Property(s => s.Tenders).HasColumnName("tenders").HasColumnType("jsonb");
+            b.Property(s => s.ExchangeId).HasColumnName("exchange_id");
+            b.HasIndex(s => new { s.TenantId, s.ExchangeId }).HasDatabaseName("sales_exchange_ix").HasFilter("exchange_id is not null");
 
             // The natural key (ADR-0016, C4): store + business date + register + the
             // register's sequence. A sale resent under a new idempotency key still cannot
@@ -131,6 +133,8 @@ internal sealed class SaleRow
     public string? CancellationReason { get; set; }
 
     public string Tenders { get; set; } = "[]";
+
+    public Guid? ExchangeId { get; set; }
 
     public List<SaleLineRow> Lines { get; set; } = [];
 }
