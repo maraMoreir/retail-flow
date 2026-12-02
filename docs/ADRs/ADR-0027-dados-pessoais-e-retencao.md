@@ -1,6 +1,33 @@
 # ADR-0027 — Dados pessoais, retenção e ciclo de vida do SQLite
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Proposto · **Data:** 2026-09-30 · **Revisado:** 2026-12-02
+
+> **Revisão 2026-12-02 — como foi implementado, e um ponto que endureceu.**
+> - **A réplica da cloud não guarda CPF.** Guarda `HMAC-SHA256(CPF)` sob uma chave de
+>   configuração (`Customers:FingerprintKey`) que o banco não conhece. Consulta é por
+>   igualdade, e um dump do schema `customers` é nome e texto opaco. Hash sem chave foi
+>   descartado pelo mesmo motivo da telemetria: ~10^9 CPFs caem em força bruta.
+>   Trocar a chave exige reprocessar do ERP, que é para isso que existe o snapshot.
+> - **Minimização na borda do ERP**: o adaptador SAP pede ao `API_BUSINESS_PARTNER` só
+>   código, CPF e nome (`$select`). Endereço e telefone nem trafegam.
+> - **Consulta pontual** em `POST /edge/v1/customers/lookup` (CPF no corpo, nunca na URL).
+>   Cada acesso, achado ou não, vai para `customers.access_log` na mesma transação da
+>   leitura: quem, de qual loja, por quê.
+> - **Eliminação por categoria** em `POST /admin/v1/customers/erasures`. A resposta sai
+>   de `RetentionPolicy`, ou seja, do mesmo código que aplica a regra: a réplica sai, e o
+>   documento fiscal e os registros que o sustentam ficam, com a base legal nomeada (CTN
+>   art. 173; LGPD art. 16, I). A eliminação vira lista de bloqueio: o próximo sync do ERP
+>   não traz o cliente de volta.
+> - **No Edge**, o cartão do cliente (`customer_cards`) sai na mesma transação da venda
+>   que o usou, ou por idade (24h). Cliente que a cloud deixou de conhecer sai da loja
+>   também, e nunca é servido de cache velho.
+> - **Retenção por categoria no Edge**: cada componente expurga o próprio prefixo, com
+>   regra própria, de hora em hora. A outbox sai só por confirmação; a rejeitada fica para
+>   uma pessoa; a não confirmada há mais de 24h gera alerta. NFC-e sai só autorizada **e**
+>   arquivada na cloud, após janela de reimpressão. Venda sai quando o manifesto do dia
+>   chegou à cloud **e** passou a janela de devolução, nunca só pela idade.
+> - **"CPF nunca em log ou URL" virou teste** (`PersonalDataTests`): placeholder de log ou
+>   rota com CPF quebra o build.
 
 ## Contexto
 
