@@ -35,6 +35,13 @@ public static class DependencyInjection
     /// <summary>The fanout exchange every integration event is published to.</summary>
     public const string IntegrationEventsExchange = "retailflow.integration-events";
 
+    /// <summary>
+    /// A direct, session-pooled connection to Postgres - for what needs session state:
+    /// the durable messaging agent and schema migrations. Optional; without it they use
+    /// <c>ConnectionStrings:Postgres</c>, as in development without PgBouncer.
+    /// </summary>
+    public const string SessionConnectionName = "PostgresSession";
+
     /// <param name="moduleAssemblies">
     /// Assemblies Wolverine should scan for handlers. Platform deliberately does not
     /// reference the modules - per docs/ADRs/ADR-0022, dependencies point from the
@@ -49,6 +56,13 @@ public static class DependencyInjection
 
         var postgresConnectionString = configuration.GetConnectionString("Postgres")
             ?? throw new InvalidOperationException("Missing required configuration: ConnectionStrings:Postgres.");
+
+        // Business data goes through PgBouncer in transaction pooling (ADR-0011). The durable
+        // messaging agent elects its leader with session-level advisory locks, which do not
+        // survive transaction pooling, so it takes a direct session connection when one is
+        // configured. The envelope itself is still written inside the business transaction,
+        // on the business connection - the outbox guarantee does not depend on this one.
+        var sessionConnectionString = configuration.GetConnectionString(SessionConnectionName) ?? postgresConnectionString;
 
         var rabbitMq = configuration.GetSection(RabbitMqOptions.SectionName).Get<RabbitMqOptions>()
             ?? throw new InvalidOperationException($"Missing required configuration section: {RabbitMqOptions.SectionName}.");
@@ -94,7 +108,7 @@ public static class DependencyInjection
             // Transactional outbox/inbox (ADR-0003): an envelope is persisted in Postgres
             // in the SAME transaction as the business change - a module DbContext enrolled
             // in IDbContextOutbox - and published to RabbitMQ only after that commit.
-            opts.PersistMessagesWithPostgresql(postgresConnectionString);
+            opts.PersistMessagesWithPostgresql(sessionConnectionString);
 
             // Without durable sending endpoints the envelope is never persisted, only
             // sent after the flush - which is exactly the dual write the outbox removes.

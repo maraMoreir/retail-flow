@@ -10,6 +10,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using DotNet.Testcontainers.Networks;
 using RabbitMQ.Client;
 using Testcontainers.PostgreSql;
 using Testcontainers.RabbitMq;
@@ -27,7 +30,9 @@ public sealed class SaleApiFixture : IAsyncLifetime
     public static readonly Guid StoreId = Guid.CreateVersion7();
     public const string ProbeQueue = "it.sale-events";
 
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:16-alpine").Build();
+    private readonly INetwork _network = new NetworkBuilder().Build();
+    private readonly PostgreSqlContainer _postgres;
+    private readonly IContainer _pgBouncer;
     private readonly RabbitMqContainer _rabbitMq = new RabbitMqBuilder("rabbitmq:4-management-alpine").Build();
     private readonly RedisContainer _redis = new RedisBuilder("redis:7-alpine").Build();
 
@@ -36,19 +41,58 @@ public sealed class SaleApiFixture : IAsyncLifetime
 
     public IChannel Probe { get; private set; } = null!;
 
+    public SaleApiFixture()
+    {
+        _postgres = new PostgreSqlBuilder("postgres:16-alpine").WithNetwork(_network).WithNetworkAliases(PostgresAlias).Build();
+
+        // ADR-0011: the Api reaches its data through PgBouncer in transaction pooling, as in
+        // production - so a session-state habit (SET, LISTEN, session advisory lock, a
+        // prepared statement assumed to stay on one backend) fails here, not under load.
+        _pgBouncer = new ContainerBuilder("edoburu/pgbouncer:v1.24.1-p1")
+            .WithNetwork(_network)
+            .WithEnvironment("DATABASE_URL", $"postgres://postgres:postgres@{PostgresAlias}:5432/postgres")
+            .WithEnvironment("POOL_MODE", "transaction")
+            .WithEnvironment("AUTH_TYPE", "scram-sha-256")
+            .WithEnvironment("DEFAULT_POOL_SIZE", "10")
+            .WithEnvironment("MAX_CLIENT_CONN", "500")
+            .WithEnvironment("MAX_PREPARED_STATEMENTS", "200")
+            .WithPortBinding(PgBouncerPort, assignRandomHostPort: true)
+            .WithWaitStrategy(Wait.ForUnixContainer().UntilInternalTcpPortIsAvailable(PgBouncerPort))
+            .Build();
+    }
+
+    private const string PostgresAlias = "postgres";
+    private const int PgBouncerPort = 5432;
+
+    /// <summary>Direct to Postgres: for the test's own assertions, and for what needs a session (migrations, the messaging agent).</summary>
     public string PostgresConnectionString => _postgres.GetConnectionString();
+
+    /// <summary>Through PgBouncer, in transaction pooling - what the Api uses for every business read and write.</summary>
+    public string PooledConnectionString => new NpgsqlConnectionStringBuilder
+    {
+        Host = _pgBouncer.Hostname,
+        Port = _pgBouncer.GetMappedPublicPort(PgBouncerPort),
+        Database = "postgres",
+        Username = "postgres",
+        Password = "postgres",
+        NoResetOnClose = true, // DISCARD ALL means nothing to a pooled server connection (ADR-0011)
+        MaxPoolSize = 20,
+    }.ConnectionString;
 
     /// <summary>The running host's services - to publish on its bus as another container would.</summary>
     public IServiceProvider Services => _factory.Services;
 
     public async Task InitializeAsync()
     {
+        await _network.CreateAsync();
         await Task.WhenAll(_postgres.StartAsync(), _rabbitMq.StartAsync(), _redis.StartAsync());
+        await _pgBouncer.StartAsync();
 
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:Postgres", _postgres.GetConnectionString());
+            builder.UseSetting("ConnectionStrings:Postgres", PooledConnectionString);
+            builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.DependencyInjection.SessionConnectionName, _postgres.GetConnectionString());
             builder.UseSetting("RabbitMq:Uri", _rabbitMq.GetConnectionString());
             builder.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
             builder.UseSetting("Database:MigrateOnStartup", "true");
@@ -111,7 +155,9 @@ public sealed class SaleApiFixture : IAsyncLifetime
         await Probe.DisposeAsync();
         await _rabbit.DisposeAsync();
         await _factory.DisposeAsync();
+        await _pgBouncer.DisposeAsync();
         await Task.WhenAll(_postgres.DisposeAsync().AsTask(), _rabbitMq.DisposeAsync().AsTask(), _redis.DisposeAsync().AsTask());
+        await _network.DisposeAsync();
     }
 
     /// <summary>A device token for <see cref="StoreId"/>, as the gateway would have validated.</summary>
