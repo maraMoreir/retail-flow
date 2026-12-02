@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddDbContext<SalesDbContext>(db => db.UseNpgsql(connectionString, npgsql => npgsql
             .MigrationsHistoryTable(MigrationsHistoryTable, SalesDbContext.Schema)));
         services.AddScoped<ISaleRepository, SaleRepository>();
+        services.AddScoped<RetailFlow.Sales.Audit.IDayAuditStore, DayAuditStore>();
         return services;
     }
 }

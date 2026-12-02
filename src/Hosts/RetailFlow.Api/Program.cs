@@ -72,6 +72,7 @@ try
     builder.Services.AddSingleton(builder.Configuration.GetSection("Returns").Get<RetailFlow.Api.Returns.ReturnOptions>() ?? new RetailFlow.Api.Returns.ReturnOptions());
     builder.Services.AddScoped<CashSessionOpener>();
     builder.Services.AddScoped<CashSessionCloser>();
+    builder.Services.AddScoped<RetailFlow.Api.Sales.DayAuditor>();
 
     builder.Services.AddSingleton(new ContractWindow(
         builder.Configuration.GetValue("EdgeContract:Minimum", 1),
@@ -175,6 +176,7 @@ try
     app.MapFleetEndpoints();
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
+    app.MapDayAuditEndpoints();
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();

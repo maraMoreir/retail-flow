@@ -164,6 +164,33 @@ public sealed class EdgeSyncTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task TheDaysManifest_FindsTheSaleTheCloudNeverRecorded()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId, refused) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var batch = Batch(sessionId, saleId, "D" + Random.Shared.Next(100, 999)).Append(new
+        {
+            id = 3L, aggregateId = Guid.CreateVersion7(), type = "sales.day_closed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                businessDate = "2026-11-14",
+                sales = new[] { new { saleId, total = 12.90m }, new { saleId = refused, total = 7.50m } }, // the second was set aside by the store
+            }, Web),
+        }).ToArray();
+
+        var response = await client.SendAsync(Sync(batch));
+
+        Assert.Equal([201, 201, 201], (await response.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal(1, await api.CountAsync(
+            "select count(*) from sales.day_audits where business_date = '2026-11-14' and status = 'diverged' " +
+            "and findings @> jsonb_build_array(jsonb_build_object('kind', 'missing_in_cloud', 'saleId', @id::text, 'storeTotal', 7.50))",
+            ("id", refused)));
+        Assert.Equal(0, await api.CountAsync(
+            "select count(*) from sales.day_audits, jsonb_array_elements(findings) f where business_date = '2026-11-14' and f->>'saleId' = @id::text",
+            ("id", saleId)));
+    }
+
+    [Fact]
     public async Task AnUnknownMessage_GetsAVerdict_AndDoesNotBlockTheOthers()
     {
         using var client = api.Client();

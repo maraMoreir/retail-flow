@@ -23,6 +23,63 @@ namespace RetailFlow.Sales.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("RetailFlow.Sales.Persistence.DayAuditRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("StoreId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("store_id");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date")
+                        .HasColumnName("business_date");
+
+                    b.Property<DateTimeOffset>("AuditedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("audited_at");
+
+                    b.Property<int>("CloudCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("cloud_count");
+
+                    b.Property<decimal>("CloudTotal")
+                        .HasColumnType("numeric(15,2)")
+                        .HasColumnName("cloud_total");
+
+                    b.Property<string>("Findings")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("findings");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("status");
+
+                    b.Property<int>("StoreCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("store_count");
+
+                    b.Property<decimal>("StoreTotal")
+                        .HasColumnType("numeric(15,2)")
+                        .HasColumnName("store_total");
+
+                    b.HasKey("TenantId", "StoreId", "BusinessDate");
+
+                    b.HasIndex("TenantId", "BusinessDate")
+                        .HasDatabaseName("day_audits_diverged_ix")
+                        .HasFilter("status = 'diverged'");
+
+                    b.ToTable("day_audits", "sales", t =>
+                        {
+                            t.HasCheckConstraint("day_audits_status_ck", "status in ('matched', 'diverged')");
+                        });
+                });
+
             modelBuilder.Entity("RetailFlow.Sales.Persistence.SaleLineRow", b =>
                 {
                     b.Property<Guid>("TenantId")

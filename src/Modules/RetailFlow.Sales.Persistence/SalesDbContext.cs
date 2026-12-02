@@ -14,6 +14,8 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
 
     internal DbSet<SaleRow> Sales => Set<SaleRow>();
 
+    internal DbSet<DayAuditRow> DayAudits => Set<DayAuditRow>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
@@ -67,6 +69,25 @@ public sealed class SalesDbContext(DbContextOptions<SalesDbContext> options) : D
                 .HasForeignKey(l => new { l.TenantId, l.SaleId, l.BusinessDate })
                 .HasPrincipalKey(s => new { s.TenantId, s.Id, s.BusinessDate });
             b.Navigation(s => s.Lines).AutoInclude();
+        });
+
+        // One row per store and business day; small, never partitioned.
+        modelBuilder.Entity<DayAuditRow>(b =>
+        {
+            b.ToTable("day_audits");
+            b.HasKey(a => new { a.TenantId, a.StoreId, a.BusinessDate });
+            b.Property(a => a.TenantId).HasColumnName("tenant_id");
+            b.Property(a => a.StoreId).HasColumnName("store_id");
+            b.Property(a => a.BusinessDate).HasColumnName("business_date");
+            b.Property(a => a.StoreCount).HasColumnName("store_count");
+            b.Property(a => a.StoreTotal).HasColumnName("store_total").HasColumnType("numeric(15,2)");
+            b.Property(a => a.CloudCount).HasColumnName("cloud_count");
+            b.Property(a => a.CloudTotal).HasColumnName("cloud_total").HasColumnType("numeric(15,2)");
+            b.Property(a => a.Status).HasColumnName("status").HasMaxLength(10);
+            b.Property(a => a.Findings).HasColumnName("findings").HasColumnType("jsonb");
+            b.Property(a => a.AuditedAt).HasColumnName("audited_at");
+            b.HasIndex(a => new { a.TenantId, a.BusinessDate }).HasDatabaseName("day_audits_diverged_ix").HasFilter("status = 'diverged'");
+            b.ToTable(t => t.HasCheckConstraint("day_audits_status_ck", "status in ('matched', 'diverged')"));
         });
 
         modelBuilder.Entity<SaleLineRow>(b =>
@@ -169,4 +190,27 @@ internal sealed class SaleLineRow
 
     /// <summary>Why the line costs what it costs (ADR-0009), as JSON.</summary>
     public string? PricingContext { get; set; }
+}
+
+internal sealed class DayAuditRow
+{
+    public Guid TenantId { get; set; }
+
+    public Guid StoreId { get; set; }
+
+    public DateOnly BusinessDate { get; set; }
+
+    public int StoreCount { get; set; }
+
+    public decimal StoreTotal { get; set; }
+
+    public int CloudCount { get; set; }
+
+    public decimal CloudTotal { get; set; }
+
+    public string Status { get; set; } = string.Empty;
+
+    public string Findings { get; set; } = "[]";
+
+    public DateTimeOffset AuditedAt { get; set; }
 }
