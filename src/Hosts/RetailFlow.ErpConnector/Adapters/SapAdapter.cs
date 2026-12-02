@@ -21,7 +21,7 @@ namespace RetailFlow.ErpConnector.Adapters;
 /// Watermark: "since|skip" - the change instant the cycle started from and how far into
 /// it the last saved page got, so a cycle that dies on page 40 resumes on page 41.
 /// </summary>
-internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ISalesPublisher, ISalesRegistry
+internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ICustomerProvider, ISalesPublisher, ISalesRegistry
 {
     public const int PageSize = 500;
 
@@ -32,6 +32,7 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
         Catalog = SyncMode.Delta,
         Pricing = SyncMode.Delta,
         Stock = SyncMode.Delta,
+        Customers = SyncMode.Delta,
         PublishesSales = true,
     };
 
@@ -83,6 +84,26 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
             r.GetProperty("Material").GetString()!, r.GetProperty("Plant").GetString()!,
             decimal.Parse(r.GetProperty("MatlWrhsStkQtyInMatlBaseUnit").GetString()!, CultureInfo.InvariantCulture))).ToList();
         return new Page<StockEntry>(items, more ? $"{since}|{skip + rows.Count}" : $"{since}|0", !more);
+    }
+
+    /// <summary>
+    /// Business partners that are people (category 1) with a CPF (tax type BR2). Only the
+    /// code, the CPF and the name are read - $select asks SAP for nothing more, so the rest
+    /// of the record does not even cross the wire (ADR-0027).
+    /// </summary>
+    public async Task<Page<CustomerEntry>> GetCustomersAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var (since, skip) = Position(watermark);
+        var url = $"API_BUSINESS_PARTNER/A_BusinessPartner?$format=json&$select=BusinessPartner,BusinessPartnerFullName,LastChangeDate,to_BusinessPartnerTax/BPTaxType,to_BusinessPartnerTax/BPTaxNumber" +
+                  $"&$expand=to_BusinessPartnerTax&$orderby=LastChangeDate&$top={PageSize}&$skip={skip}&$filter=BusinessPartnerCategory eq '1'" +
+                  (since is null ? string.Empty : $" and LastChangeDate ge datetime'{since[..10]}T00:00:00'");
+        var (rows, more) = await ODataAsync(url, cancellationToken);
+
+        var items = rows
+            .Select(r => (Code: r.GetProperty("BusinessPartner").GetString()!, Name: Text(r, "BusinessPartnerFullName"), Cpf: Cpf(r)))
+            .Where(c => c.Cpf is not null && c.Name is not null)
+            .Select(c => new CustomerEntry(c.Code, c.Cpf!, c.Name!)).ToList();
+        return Next(items, rows, since, skip, more, "LastChangeDate");
     }
 
     public async Task<SalePublication> PublishSaleAsync(CanonicalSale sale, CancellationToken cancellationToken = default)
@@ -156,6 +177,13 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
             ? list.EnumerateArray().Where(x => x.GetProperty("Language").GetString() is "PT" or "pt").Select(x => x.GetProperty("ProductDescription").GetString()).FirstOrDefault()
               ?? list.EnumerateArray().Select(x => x.GetProperty("ProductDescription").GetString()).FirstOrDefault() ?? string.Empty
             : string.Empty;
+
+    private static string? Cpf(JsonElement r) =>
+        r.TryGetProperty("to_BusinessPartnerTax", out var t) && t.TryGetProperty("results", out var list)
+            ? list.EnumerateArray().Where(x => x.GetProperty("BPTaxType").GetString() == "BR2")
+                .Select(x => new string((x.GetProperty("BPTaxNumber").GetString() ?? string.Empty).Where(char.IsAsciiDigit).ToArray()))
+                .FirstOrDefault(d => d.Length == 11)
+            : null;
 
     private static string? Text(JsonElement r, string name) =>
         r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } s ? s : null;

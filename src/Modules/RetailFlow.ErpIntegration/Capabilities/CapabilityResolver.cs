@@ -40,6 +40,7 @@ public static class CapabilityResolver
         }
 
         Add(SyncEntity.Stock, caps.Stock, adapter is IStockProvider);
+        Add(SyncEntity.Customer, caps.Customers, adapter is ICustomerProvider);
 
         if (caps.PublishesSales != adapter is ISalesPublisher)
         {

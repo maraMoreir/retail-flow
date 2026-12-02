@@ -20,7 +20,7 @@ public class ErpIntegrationTests
         var pipeline = CapabilityResolver.Resolve(new SapAdapter(Http));
 
         Assert.Equal(
-            [new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Price, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.Delta)],
+            [new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Price, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.Delta), new(SyncEntity.Customer, SyncMode.Delta)],
             pipeline.Steps);
         Assert.True(pipeline.PublishesSales);
     }
