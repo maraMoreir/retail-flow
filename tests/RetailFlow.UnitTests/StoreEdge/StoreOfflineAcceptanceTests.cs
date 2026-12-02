@@ -540,6 +540,42 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         Assert.Equal((409, "cashier.already_counted"), (again.Status, again.Title));
     }
 
+    [Fact]
+    public async Task TheDaysManifest_GoesOnceTheLastDrawerOfTheDayIsClosed_AndOnlyOnce()
+    {
+        var sessionId = await OpenSessionAsync("040");
+        var saleId = Guid.CreateVersion7();
+        await _checkout.RunAsync(Cart(saleId, "040"));
+        var tomorrow = new DateTimeOffset(DateOnly.FromDateTime(DateTime.Today).AddDays(1), new TimeOnly(12, 0), TimeSpan.Zero);
+        var endOfDay = new EndOfDay(new EdgeSales(_db), new EdgeCashSessions(_db), _outbox, _db, _options, new FixedClock(tomorrow),
+            NullLogger<EndOfDay>.Instance);
+
+        // Past midnight with the till still open: the day is not over.
+        Assert.Equal(0, await endOfDay.RunOnceAsync());
+
+        await _drawer.BeginClosingAsync(sessionId);
+        await _drawer.CountAsync(sessionId, new CashCountRequest(new Dictionary<string, decimal> { ["cash"] = 123.88m }));
+        await _drawer.CloseAsync(sessionId, new CashCloseRequest());
+
+        Assert.Equal(1, await endOfDay.RunOnceAsync());
+        Assert.Equal(0, await endOfDay.RunOnceAsync());
+
+        var manifest = Assert.Single(await _outbox.PendingAsync(50), m => m.Type == EndOfDay.DayClosedType);
+        using var payload = JsonDocument.Parse(manifest.Payload);
+        var sale = Assert.Single(payload.RootElement.GetProperty("sales").EnumerateArray());
+        Assert.Equal((saleId, 23.88m), (sale.GetProperty("saleId").GetGuid(), sale.GetProperty("total").GetDecimal()));
+
+        // Behind every message of the day: the cloud audits after it has everything.
+        Assert.Equal(EndOfDay.DayClosedType, (await _outbox.PendingAsync(50))[^1].Type);
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
     /// <summary>SEFAZ that can be switched off; when on, authorizes and answers "not found" for keys it never received.</summary>
     private sealed class SwitchableSefaz : ISefazClient
     {
