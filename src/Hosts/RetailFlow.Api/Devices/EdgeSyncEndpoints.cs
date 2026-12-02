@@ -30,6 +30,7 @@ internal static class EdgeSyncEndpoints
     public const string SaleCompleted = "sale.completed.v1";
     public const string SessionOpened = "cash_session.opened.v1";
     public const string ReturnCompleted = "return.completed.v1";
+    public const string ExchangeCompleted = "exchange.completed.v1";
 
     public static IEndpointRouteBuilder MapEdgeSyncEndpoints(this IEndpointRouteBuilder app)
     {
@@ -65,6 +66,8 @@ internal static class EdgeSyncEndpoints
                         .OpenAsync(store, IdempotentRequest.For(key, CashSessionEndpoints.OpenEndpoint, body), ct),
                     ReturnCompleted => await scope.ServiceProvider.GetRequiredService<ReturnRecorder>()
                         .RecordAsync(store, IdempotentRequest.For(key, ReturnEndpoints.Endpoint, body), fromStoreEdge: true, ct),
+                    ExchangeCompleted => await scope.ServiceProvider.GetRequiredService<ExchangeRecorder>()
+                        .RecordAsync(store, IdempotentRequest.For(key, ExchangeEndpoints.Endpoint, body), fromStoreEdge: true, ct),
                     _ => ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "edge.unknown_message", message.Type),
                 };
 
