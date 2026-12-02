@@ -53,6 +53,7 @@ internal static class LocalApiEndpoints
 {
     public const string SaleCompletedType = "sale.completed.v1";
     public const string SessionOpenedType = "cash_session.opened.v1";
+    public const string SessionClosedType = "cash_session.closed.v1";
     public const string ReturnCompletedType = "return.completed.v1";
     public const string ExchangeCompletedType = "exchange.completed.v1";
 
@@ -62,6 +63,10 @@ internal static class LocalApiEndpoints
 
         var api = app.MapGroup("/local/v1");
         api.MapPost("/cash-sessions", async (OpenSessionRequest body, CashDesk desk, CancellationToken ct) => ToResult(await desk.OpenAsync(body, ct)));
+        api.MapPost("/cash-sessions/{sessionId:guid}/movements", async (Guid sessionId, CashMovementRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.MoveAsync(sessionId, body, ct)));
+        api.MapPost("/cash-sessions/{sessionId:guid}/closing", async (Guid sessionId, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.BeginClosingAsync(sessionId, ct)));
+        api.MapPost("/cash-sessions/{sessionId:guid}/count", async (Guid sessionId, CashCountRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CountAsync(sessionId, body, ct)));
+        api.MapPost("/cash-sessions/{sessionId:guid}/close", async (Guid sessionId, CashCloseRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CloseAsync(sessionId, body, ct)));
         api.MapGet("/prices/{product}", Price);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
@@ -104,6 +109,18 @@ internal sealed record LocalOutcome(int Status, string? Json, string? Title = nu
     public static LocalOutcome Ok(string json, int status) => new(status, json);
 
     public static LocalOutcome Fail(int status, string title, string? detail = null) => new(status, null, title, detail);
+
+    /// <summary>A domain error as the till sees it: a conflict with the state, something not found, or a refusal.</summary>
+    public static LocalOutcome From(RetailFlow.SharedKernel.Results.Error error) => Fail(
+        error.Type switch
+        {
+            RetailFlow.SharedKernel.Results.ErrorType.Conflict => StatusCodes.Status409Conflict,
+            RetailFlow.SharedKernel.Results.ErrorType.NotFound => StatusCodes.Status404NotFound,
+            RetailFlow.SharedKernel.Results.ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+            _ => StatusCodes.Status422UnprocessableEntity,
+        },
+        error.Code,
+        error.Message);
 }
 
 /// <summary>Opens a register's cash session and tells the cloud, in one SQLite transaction.</summary>

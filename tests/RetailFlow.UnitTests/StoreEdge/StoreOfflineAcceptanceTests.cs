@@ -54,6 +54,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
     private Checkout _checkout = null!;
     private ReturnDesk _returns = null!;
     private ExchangeDesk _exchanges = null!;
+    private CashDrawer _drawer = null!;
     private CloudSyncWorker _sync = null!;
     private FiscalTransmissionWorker _fiscalWorker = null!;
     private TefAdapter _tef = null!;
@@ -93,6 +94,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         var locks = new ReturnLocks();
         _returns = new ReturnDesk(sales, sessions, returns, locks, _outbox, _db, RetailFlow.Returns.ReturnSettings.Default, _options, TimeProvider.System);
         _exchanges = new ExchangeDesk(_returns, _checkout, sales, sessions, returns, locks, _outbox, _db, _options, TimeProvider.System);
+        _drawer = new CashDrawer(sessions, _outbox, _db, _options, TimeProvider.System);
         _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _documents, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
         _fiscalWorker = new FiscalTransmissionWorker(_sefaz, _contingency, _documents, certificate, _fiscal, _options, TimeProvider.System,
             NullLogger<FiscalTransmissionWorker>.Instance);
@@ -464,6 +466,78 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         // Nothing of the refused attempts holds the coffee.
         Assert.Equal(201, (await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), soldId, register))).Status);
+    }
+
+    private async Task<Guid> OpenSessionAsync(string register)
+    {
+        var sessionId = Guid.CreateVersion7();
+        var opened = await _desk.OpenAsync(new OpenSessionRequest(sessionId, register, Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 100m));
+        Assert.Equal(201, opened.Status);
+        return sessionId;
+    }
+
+    [Fact]
+    public async Task WithTheNetworkDown_TheDrawerIsCountedBlind_AndTheCloseReachesTheCloud()
+    {
+        _sefaz.Down = true;
+        _cloud.Down = true;
+        var sessionId = await OpenSessionAsync("030");
+        await _checkout.RunAsync(Cart(Guid.CreateVersion7(), "030")); // keeps 23.88 in cash
+
+        var sangria = await _drawer.MoveAsync(sessionId, new CashMovementRequest("withdrawal", 50m, "cofre", Guid.CreateVersion7()));
+        var closing = await _drawer.BeginClosingAsync(sessionId);
+
+        Assert.Equal((200, 200), (sangria.Status, closing.Status));
+        Assert.DoesNotContain("expected", closing.Json!, StringComparison.OrdinalIgnoreCase); // blind: nothing to copy back
+        var sold = await _checkout.RunAsync(Cart(Guid.CreateVersion7(), "030"));
+        Assert.Equal((409, "cashier.session_not_open"), (sold.Status, sold.Title)); // no sales while counting
+
+        // Declared first; only the answer shows what was expected: 100 + 23.88 - 50.
+        var counted = await _drawer.CountAsync(sessionId, new CashCountRequest(new Dictionary<string, decimal> { ["cash"] = 70m }));
+        Assert.Equal(200, counted.Status);
+        var line = Assert.Single(JsonSerializer.Deserialize<CashCountResponse>(counted.Json!, Web)!.Counts);
+        Assert.Equal(new CashCountLine("cash", 70m, 73.88m, -3.88m), line);
+
+        var closed = await _drawer.CloseAsync(sessionId, new CashCloseRequest());
+        var retried = await _drawer.CloseAsync(sessionId, new CashCloseRequest());
+        Assert.Equal((201, 200), (closed.Status, retried.Status));
+        Assert.Equal(closed.Json, retried.Json);
+
+        _cloud.Down = false;
+        await _sync.RunOnceAsync();
+        Assert.Equal(LocalApiEndpoints.SessionClosedType, _cloud.Received[^1].Type);
+        using var payload = JsonDocument.Parse(_cloud.Payloads[LocalApiEndpoints.SessionClosedType]);
+        Assert.Equal(70m, payload.RootElement.GetProperty("declared").GetProperty("cash").GetDecimal());
+        Assert.Equal("withdrawal", payload.RootElement.GetProperty("movements")[0].GetProperty("kind").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("expected", out _));
+    }
+
+    [Fact]
+    public async Task ADifferenceAboveTheTolerance_ClosesOnlyWithAJustification()
+    {
+        var sessionId = await OpenSessionAsync("031");
+        await _drawer.BeginClosingAsync(sessionId);
+        await _drawer.CountAsync(sessionId, new CashCountRequest(new Dictionary<string, decimal> { ["cash"] = 80m }));
+
+        var unexplained = await _drawer.CloseAsync(sessionId, new CashCloseRequest());
+        var explained = await _drawer.CloseAsync(sessionId, new CashCloseRequest("troco dado a mais, conferido com o gerente"));
+
+        Assert.Equal((422, "cashier.justification_required"), (unexplained.Status, unexplained.Title));
+        Assert.Equal(201, explained.Status);
+        Assert.Contains("troco dado a mais", explained.Json!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheCount_IsDeclaredOnce()
+    {
+        var sessionId = await OpenSessionAsync("032");
+        await _drawer.BeginClosingAsync(sessionId);
+        await _drawer.CountAsync(sessionId, new CashCountRequest(new Dictionary<string, decimal> { ["cash"] = 90m }));
+
+        // Having seen the expected 100, the operator cannot declare again and copy it back.
+        var again = await _drawer.CountAsync(sessionId, new CashCountRequest(new Dictionary<string, decimal> { ["cash"] = 100m }));
+
+        Assert.Equal((409, "cashier.already_counted"), (again.Status, again.Title));
     }
 
     /// <summary>SEFAZ that can be switched off; when on, authorizes and answers "not found" for keys it never received.</summary>

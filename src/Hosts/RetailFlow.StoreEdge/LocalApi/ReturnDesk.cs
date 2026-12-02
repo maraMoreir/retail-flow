@@ -168,14 +168,5 @@ internal sealed class ReturnDesk(
         returnedAt = at,
     };
 
-    internal static LocalOutcome Fail(Error error) => LocalOutcome.Fail(
-        error.Type switch
-        {
-            ErrorType.Conflict => StatusCodes.Status409Conflict,
-            ErrorType.NotFound => StatusCodes.Status404NotFound,
-            ErrorType.Forbidden => StatusCodes.Status403Forbidden,
-            _ => StatusCodes.Status422UnprocessableEntity,
-        },
-        error.Code,
-        error.Message);
+    internal static LocalOutcome Fail(Error error) => LocalOutcome.From(error);
 }

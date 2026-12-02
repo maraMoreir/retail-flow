@@ -63,6 +63,38 @@ internal sealed class EdgeCashSessions(LocalDatabase database)
         return found;
     }
 
+    /// <summary>A session in any state - the till retrying a close finds it closed, not missing.</summary>
+    public async Task<Loaded?> GetAsync(CashSessionId id, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document, version FROM cash_sessions WHERE id = $id";
+        command.Parameters.AddWithValue("$id", id.Value.ToString());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new Loaded(CashSession.Restore(EdgeJson.Read<CashSessionSnapshot>(reader.GetString(0))), reader.GetInt64(1))
+            : null;
+    }
+
+    /// <summary>
+    /// The business dates some register of this store is still working on - a day is not
+    /// over while one of its sessions is open or being counted.
+    /// </summary>
+    public async Task<IReadOnlySet<DateOnly>> ActiveBusinessDatesAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document FROM cash_sessions WHERE status IN ('Open', 'Closing')";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var dates = new HashSet<DateOnly>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            dates.Add(EdgeJson.Read<CashSessionSnapshot>(reader.GetString(0)).BusinessDate.Value);
+        }
+
+        return dates;
+    }
+
     /// <summary>Saves only if nobody else did since <paramref name="expectedVersion"/>.</summary>
     public async Task SaveAsync(CashSession session, long expectedVersion, SqliteTransaction? transaction = null, CancellationToken cancellationToken = default)
     {
