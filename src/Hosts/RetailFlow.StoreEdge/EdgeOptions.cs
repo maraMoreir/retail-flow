@@ -50,4 +50,7 @@ internal sealed class EdgeOptions
     /// above it a justification is required and stays on record (ADR-0018).
     /// </summary>
     public decimal CashTolerance { get; init; } = 5m;
+
+    /// <summary>How long a till waits on the cloud to identify a customer before falling back to the cache.</summary>
+    public TimeSpan CustomerLookupTimeout { get; init; } = TimeSpan.FromSeconds(2);
 }

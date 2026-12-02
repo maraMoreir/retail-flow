@@ -17,6 +17,7 @@ using RetailFlow.StoreEdge.Cashier;
 using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.LocalApi;
+using RetailFlow.StoreEdge.Customers;
 using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
@@ -55,6 +56,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
     private ReturnDesk _returns = null!;
     private ExchangeDesk _exchanges = null!;
     private CashDrawer _drawer = null!;
+    private CustomerDesk _customers = null!;
     private CloudSyncWorker _sync = null!;
     private FiscalTransmissionWorker _fiscalWorker = null!;
     private TefAdapter _tef = null!;
@@ -89,7 +91,9 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         var emitter = new NfceEmitter(_fiscal, numbers, certificate, _sefaz, _contingency, _documents, TimeProvider.System);
 
         _desk = new CashDesk(sessions, _outbox, _db, _options, TimeProvider.System);
-        _checkout = new Checkout(sales, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
+        var customers = new EdgeCustomers(_db);
+        _customers = new CustomerDesk(new CloudCustomerLookup(_cloud), customers, _options, TimeProvider.System);
+        _checkout = new Checkout(sales, customers, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
         var returns = new EdgeReturns(_db);
         var locks = new ReturnLocks();
         _returns = new ReturnDesk(sales, sessions, returns, locks, _outbox, _db, RetailFlow.Returns.ReturnSettings.Default, _options, TimeProvider.System);
@@ -126,6 +130,49 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
     private static CheckoutResponse Read(LocalOutcome outcome) =>
         JsonSerializer.Deserialize<CheckoutResponse>(outcome.Json!, Web)!;
+
+    [Fact]
+    public async Task AnIdentifiedSale_StartedOnline_FinishesOffline_AndTheCardLeavesWithIt()
+    {
+        const string cpf = "52998224725";
+        _cloud.Customers[cpf] = new CloudCustomer(Guid.CreateVersion7(), "1000042", "ANA PEREIRA");
+        var register = await OpenRegisterAsync();
+
+        // Identified with the cloud up: the card is cached for this sale.
+        var online = await _customers.LookupAsync(new CustomerLookupRequest("529.982.247-25"));
+        Assert.Equal(200, online.Status);
+        Assert.Contains("\"source\":\"cloud\"", online.Json, StringComparison.Ordinal);
+        Assert.All(_cloud.LookupUrls, url => Assert.DoesNotContain(cpf, url, StringComparison.Ordinal)); // the CPF travelled in the body
+
+        // The link drops mid-sale: the till asks again and the cache answers.
+        _cloud.Down = true;
+        var offline = await _customers.LookupAsync(new CustomerLookupRequest(cpf));
+        Assert.Equal(200, offline.Status);
+        Assert.Contains("ANA PEREIRA", offline.Json, StringComparison.Ordinal);
+        Assert.Contains("\"source\":\"cache\"", offline.Json, StringComparison.Ordinal);
+
+        // The sale closes with the CPF on the NFC-e - and the card is gone with it.
+        var sold = await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register) with { ConsumerCpf = cpf });
+        Assert.Equal(201, sold.Status);
+        var after = await _customers.LookupAsync(new CustomerLookupRequest(cpf));
+        Assert.Equal(503, after.Status);
+        Assert.Equal("customers.offline", after.Title);
+    }
+
+    [Fact]
+    public async Task ACustomerTheCloudNoLongerKnows_IsDroppedFromTheStore()
+    {
+        const string cpf = "52998224725";
+        _cloud.Customers[cpf] = new CloudCustomer(Guid.CreateVersion7(), "1000042", "ANA PEREIRA");
+        Assert.Equal(200, (await _customers.LookupAsync(new CustomerLookupRequest(cpf))).Status);
+
+        _cloud.Customers.Remove(cpf); // erased in the cloud
+        Assert.Equal(404, (await _customers.LookupAsync(new CustomerLookupRequest(cpf))).Status);
+
+        _cloud.Down = true;
+        Assert.Equal(503, (await _customers.LookupAsync(new CustomerLookupRequest(cpf))).Status); // not served from a stale cache
+        Assert.Equal(400, (await _customers.LookupAsync(new CustomerLookupRequest("52998224700"))).Status);
+    }
 
     [Fact]
     public async Task WithTheNetworkDown_TheStoreSells_IssuesInContingency_AndReconcilesWhenItComesBack()
@@ -622,6 +669,11 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         public HttpStatusCode ArchiveStatus { get; set; } = HttpStatusCode.OK;
 
+        /// <summary>The cloud's customer replica, by CPF.</summary>
+        public Dictionary<string, CloudCustomer> Customers { get; } = [];
+
+        public List<string> LookupUrls { get; } = [];
+
         public HttpClient CreateClient(string name) => new(new Handler(this)) { BaseAddress = new Uri("http://gateway.test/") };
 
         private sealed class Handler(SwitchableCloud cloud) : HttpMessageHandler
@@ -646,6 +698,15 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
                     var document = await request.Content!.ReadFromJsonAsync<Archived>(cancellationToken);
                     cloud.Archived.Add(document!);
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { xmlUri = $"t/{document!.AccessKey}.xml" }) };
+                }
+
+                if (request.RequestUri.AbsolutePath.EndsWith(CloudCustomerLookup.Path, StringComparison.Ordinal))
+                {
+                    cloud.LookupUrls.Add(request.RequestUri.PathAndQuery);
+                    var asked = await request.Content!.ReadFromJsonAsync<Dictionary<string, string>>(cancellationToken);
+                    return cloud.Customers.TryGetValue(asked!["document"], out var known)
+                        ? new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(known) }
+                        : new HttpResponseMessage(HttpStatusCode.NotFound);
                 }
 
                 return new HttpResponseMessage(HttpStatusCode.NoContent);
