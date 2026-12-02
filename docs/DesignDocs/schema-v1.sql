@@ -508,6 +508,25 @@ comment on column sales.sale_items.pricing_context is
     'Guardar QUAIS regras se aplicaram, não só o valor final — é o que permite responder '
     '"por que esse item saiu por esse preço" numa reclamação ou auditoria (ADR-0009).';
 
+-- Auditoria do dia (Fase 7): o que a loja diz ter vendido × o que a cloud gravou, venda a
+-- venda. Uma linha por loja e dia de movimento; o manifesto reenviado substitui o resultado.
+-- A divergência fica registrada com loja e data — nunca é corrigida em silêncio.
+create table sales.day_audits (
+    tenant_id      uuid           not null,
+    store_id       uuid           not null,
+    business_date  date           not null,
+    store_count    int            not null,
+    store_total    numeric(15,2)  not null,
+    cloud_count    int            not null,
+    cloud_total    numeric(15,2)  not null,
+    status         varchar(10)    not null,
+    findings       jsonb          not null,          -- [{kind, saleId, storeTotal, cloudTotal}]
+    audited_at     timestamptz    not null,
+    primary key (tenant_id, store_id, business_date),
+    constraint day_audits_status_ck check (status in ('matched', 'diverged'))
+);
+create index day_audits_diverged_ix on sales.day_audits (tenant_id, business_date) where status = 'diverged';
+
 -- -----------------------------------------------------------------------------
 -- 8.1 Devolução — agregado próprio, NÃO venda negativa (ADR-0017)
 -- -----------------------------------------------------------------------------
