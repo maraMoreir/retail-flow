@@ -36,7 +36,7 @@ internal sealed class CloudCustomerLookup(IHttpClientFactory clients)
                 _ => (CloudAnswer.Unreachable, null),
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return (CloudAnswer.Unreachable, null);
         }

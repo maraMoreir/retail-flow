@@ -109,6 +109,14 @@ internal sealed partial class CloudSyncWorker(
             LogOffline(logger, batch.Count);
             return 0;
         }
+        catch (System.Text.Json.JsonException)
+        {
+            // A 200 whose body does not parse is not a confirmation of anything: the batch
+            // stays pending, and the cloud's idempotency absorbs the resend (ADR-0030).
+            await outbox.RecordFailureAsync(ids, "unreadable answer", cancellationToken);
+            LogUnreadable(logger, batch.Count);
+            return 0;
+        }
     }
 
     /// <summary>
@@ -193,11 +201,14 @@ internal sealed partial class CloudSyncWorker(
         {
             await step();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
             LogStepOffline(logger, name);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Cloud answered a batch of {Count} with an unreadable body; they stay pending")]
+    private static partial void LogUnreadable(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Cloud unreachable; {Count} messages stay in the local outbox")]
     private static partial void LogOffline(ILogger logger, int count);

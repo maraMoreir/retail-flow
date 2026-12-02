@@ -24,6 +24,9 @@ internal interface IEdgeSchema
 /// </summary>
 internal sealed class LocalDatabase
 {
+    /// <summary>The longest a write waits for another writer before it fails, cleanly, as SQLITE_BUSY.</summary>
+    public const int BusyTimeoutSeconds = 5;
+
     private readonly string _connectionString;
     private readonly string _key;
     private readonly IReadOnlyList<IEdgeSchema> _schemas;
@@ -39,6 +42,11 @@ internal sealed class LocalDatabase
             DataSource = dataSource,
             Password = key,       // SQLCipher: PRAGMA key on open
             Pooling = true,       // SQLCipher derives the key (PBKDF2) on every physical open; pooled connections keep it
+
+            // Microsoft.Data.Sqlite retries SQLITE_BUSY on its own until the command timeout,
+            // 30s by default, whatever busy_timeout says. A till frozen for half a minute is
+            // worse than a refusal it can retry: both limits are the same 5s (ADR-0030 chaos).
+            DefaultTimeout = BusyTimeoutSeconds,
         }.ToString();
         _schemas = [.. schemas];
     }
@@ -48,7 +56,7 @@ internal sealed class LocalDatabase
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var pragma = connection.CreateCommand();
-        pragma.CommandText = "PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;";
+        pragma.CommandText = $"PRAGMA busy_timeout = {BusyTimeoutSeconds * 1000}; PRAGMA foreign_keys = ON;";
         await pragma.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }
