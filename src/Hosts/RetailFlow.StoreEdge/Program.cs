@@ -126,6 +126,8 @@ builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
 builder.Services.AddSingleton<FiscalTransmissionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FiscalTransmissionWorker>());
+builder.Services.AddSingleton<EndOfDay>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<EndOfDay>());
 builder.Services.AddHostedService<TelemetryBuffer>();
 
 var app = builder.Build();

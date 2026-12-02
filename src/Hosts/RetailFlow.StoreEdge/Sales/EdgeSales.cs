@@ -23,6 +23,10 @@ internal sealed class SalesSchema : IEdgeSchema
             register  TEXT PRIMARY KEY,
             next      INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS sales_days (
+            business_date TEXT PRIMARY KEY,
+            sent_at       TEXT NOT NULL
+        );
         """;
 }
 
@@ -74,6 +78,57 @@ internal sealed class EdgeSales(LocalDatabase database)
         command.CommandText = "SELECT response FROM sales_sales WHERE id = $id";
         command.Parameters.AddWithValue("$id", saleId.ToString());
         return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    /// <summary>Business days with sales, before <paramref name="before"/>, whose manifest has not gone to the cloud yet.</summary>
+    public async Task<IReadOnlyList<DateOnly>> UnsentDaysAsync(DateOnly before, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT DISTINCT s.business_date FROM sales_sales s
+            WHERE s.business_date < $before
+              AND NOT EXISTS (SELECT 1 FROM sales_days d WHERE d.business_date = s.business_date)
+            ORDER BY s.business_date
+            """;
+        command.Parameters.AddWithValue("$before", BusinessDate.From(before).ToString());
+        var days = new List<DateOnly>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            days.Add(DateOnly.ParseExact(reader.GetString(0), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return days;
+    }
+
+    /// <summary>The completed sales of a business day, as the audit compares them: id and total.</summary>
+    public async Task<IReadOnlyList<Sale>> OfDayAsync(DateOnly businessDate, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document FROM sales_sales WHERE business_date = $d ORDER BY register, sequence";
+        command.Parameters.AddWithValue("$d", BusinessDate.From(businessDate).ToString());
+        var sales = new List<Sale>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var sale = Sale.Restore(EdgeJson.Read<SaleSnapshot>(reader.GetString(0)));
+            if (sale.Status == SaleStatus.Completed) sales.Add(sale);
+        }
+
+        return sales;
+    }
+
+    public async Task MarkDaySentAsync(DateOnly businessDate, DateTimeOffset at, SqliteTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO sales_days (business_date, sent_at) VALUES ($d, $at)";
+        command.Parameters.AddWithValue("$d", BusinessDate.From(businessDate).ToString());
+        command.Parameters.AddWithValue("$at", at.ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     public async Task<Sale?> GetAsync(Guid saleId, CancellationToken cancellationToken = default)
