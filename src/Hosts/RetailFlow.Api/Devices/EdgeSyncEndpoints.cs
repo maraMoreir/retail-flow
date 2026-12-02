@@ -40,18 +40,8 @@ internal static class EdgeSyncEndpoints
 
         edge.MapPost("/sync", async (IReadOnlyList<EdgeMessage> batch, HttpContext http, IServiceScopeFactory scopes, DeviceRegistry devices, CancellationToken ct) =>
         {
-            if (RequestContext.StoreOf(http.User) is not { } store)
-            {
-                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "The token carries no store");
-            }
-
-            // A device revoked while its token is still valid stops at its next attempt (ADR-0026).
-            if (http.User.FindFirst("typ")?.Value == "device"
-                && (!Guid.TryParse(http.User.FindFirst("sub")?.Value, out var deviceId)
-                    || await devices.GetAsync(deviceId, ct) is not { Device.Status: DeviceManagement.DeviceStatus.Active }))
-            {
-                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "devices.not_active");
-            }
+            var (store, refused) = await EdgeCaller.StoreOfAsync(http, devices, ct);
+            if (refused is not null) return refused;
 
             var verdicts = new List<EdgeVerdict>(batch.Count);
             foreach (var message in batch.OrderBy(m => m.Id))

@@ -35,6 +35,8 @@
     <ProjectReference Include="..\..\src\Modules\RetailFlow.StockLedger.Persistence\RetailFlow.StockLedger.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.StoreCatalog.Persistence\RetailFlow.StoreCatalog.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Returns.Persistence\RetailFlow.Returns.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Customers\RetailFlow.Customers.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Customers.Persistence\RetailFlow.Customers.Persistence.csproj" />
   </ItemGroup>
 
 </Project>
