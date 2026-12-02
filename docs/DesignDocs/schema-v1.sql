@@ -59,6 +59,7 @@ create schema if not exists store_catalog;   -- réplica de catálogo e preço d
 create schema if not exists stock_ledger;
 create schema if not exists sales;
 create schema if not exists returns;
+create schema if not exists customers;     -- réplica de clientes por fingerprint (ADR-0027)
 create schema if not exists erp_integration;
 create schema if not exists fiscal;
 create schema if not exists payments;
@@ -631,6 +632,58 @@ comment on column sales.saga_state.past_no_return is
     'processo de negócio: cancelamento na janela da UF ou devolução (ADR-0016).';
 
 -- =============================================================================
+-- 8.1 CLIENTES  (ADR-0027) — espelha a migração InitialCustomers (fonte da verdade)
+--
+-- Nenhuma coluna guarda CPF. `fingerprint` é HMAC-SHA256 do CPF sob uma chave que o
+-- banco não conhece (configuração Customers:FingerprintKey): consulta por igualdade
+-- funciona, e um dump da tabela é nome e texto opaco. Hash sem chave não serve — o
+-- espaço de CPFs (~10^9) cai em força bruta em minutos.
+-- =============================================================================
+
+-- Réplica operacional, alimentada por CustomersChangedV1. Só código, fingerprint e nome
+-- (minimização: o adaptador do ERP nem pede o resto). fingerprint NÃO é único: ERPs
+-- têm CPF duplicado, e recusar o segundo pararia o sync pelo dado do próprio ERP.
+create table customers.customers (
+    tenant_id    uuid        not null,
+    customer_id  uuid        not null,
+    code         varchar(64) not null,
+    fingerprint  varchar(64) not null,
+    name         text        not null,
+    source       text        not null,
+    updated_at   timestamptz not null,
+    primary key (tenant_id, customer_id)
+);
+create index customers_fingerprint_ix on customers.customers (tenant_id, fingerprint);
+
+-- Quem consultou, quando, de onde, por quê — gravado na MESMA transação da leitura.
+-- Achou ou não: uma consulta sem resultado também é acesso.
+create table customers.access_log (
+    id           uuid        primary key,
+    tenant_id    uuid        not null,
+    fingerprint  varchar(64) not null,
+    customer_id  uuid,
+    actor        text        not null,
+    store_id     uuid,
+    purpose      text        not null,   -- sale_identification | erasure | access_review
+    found        boolean     not null,
+    at           timestamptz not null
+);
+create index access_log_subject_ix on customers.access_log (tenant_id, fingerprint, at);
+
+-- Pedidos de eliminação (LGPD art. 18, VI) e a resposta dada, por categoria. Também é a
+-- lista que a réplica consulta antes de gravar: o próximo sync do ERP não ressuscita
+-- quem pediu para sair.
+create table customers.erasures (
+    id            uuid        primary key,
+    tenant_id     uuid        not null,
+    fingerprint   varchar(64) not null,
+    requested_by  text        not null,
+    at            timestamptz not null,
+    answer        jsonb       not null
+);
+create unique index erasures_subject_uk on customers.erasures (tenant_id, fingerprint);
+
+-- =============================================================================
 -- 9. FISCAL  (ADR-0006)
 -- =============================================================================
 
@@ -989,7 +1042,7 @@ create table staging.import_rejections (
 --
 --   create role rf_api login password :'rf_api_password';
 --   grant usage on schema sales, returns, stock_ledger, store_catalog, fiscal,
---                         payments, cashier, shared to rf_api;
+--                         payments, cashier, customers, shared to rf_api;
 --   grant select, insert, update on all tables in schema sales to rf_api;
 --   -- sem DELETE: o ledger é append-only (ADR-0007) e nada de transacional
 --   -- é apagado pela aplicação; expurgo é por DETACH PARTITION.

@@ -14,6 +14,7 @@ using RetailFlow.Api.Persistence;
 using RetailFlow.Api.Tenancy;
 using RetailFlow.Payments.Persistence;
 using RetailFlow.Sales.Persistence;
+using RetailFlow.Customers.Persistence;
 using RetailFlow.Returns.Persistence;
 using RetailFlow.StockLedger.Persistence;
 using RetailFlow.StoreCatalog.Persistence;
@@ -53,7 +54,7 @@ try
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly,
         typeof(RetailFlow.Api.Catalog.CatalogChangedHandler).Assembly);
 
-    // The Api hosts sales, returns, cash, payments, the catalog replica and devices (C4).
+    // The Api hosts sales, returns, cash, payments, the catalog and customer replicas and devices (C4).
     // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
     var postgres = builder.Configuration.GetConnectionString("Postgres")!;
     builder.Services
@@ -62,7 +63,9 @@ try
         .AddPaymentsPersistence(postgres)
         .AddStockLedgerPersistence(postgres)
         .AddStoreCatalogPersistence(postgres)
-        .AddReturnsPersistence(postgres);
+        .AddReturnsPersistence(postgres)
+        .AddCustomersPersistence(postgres, builder.Configuration["Customers:FingerprintKey"]
+            ?? throw new InvalidOperationException("Missing required configuration: Customers:FingerprintKey."));
     builder.Services.AddSingleton<RequestContext>();
     builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
     builder.Services.AddSingleton<DeviceRegistry>();
@@ -180,6 +183,7 @@ try
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
+    RetailFlow.Api.Customers.CustomerEndpoints.MapCustomerEndpoints(app);
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
     app.MapHealthChecks("/health/live", new HealthCheckOptions

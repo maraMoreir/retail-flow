@@ -20,6 +20,8 @@
     <Project Path="src/Modules/RetailFlow.StockLedger.Persistence/RetailFlow.StockLedger.Persistence.csproj" />
     <Project Path="src/Modules/RetailFlow.StockLedger/RetailFlow.StockLedger.csproj" />
     <Project Path="src/Modules/RetailFlow.Fiscal/RetailFlow.Fiscal.csproj" />
+    <Project Path="src/Modules/RetailFlow.Customers/RetailFlow.Customers.csproj" />
+    <Project Path="src/Modules/RetailFlow.Customers.Persistence/RetailFlow.Customers.Persistence.csproj" />
   </Folder>
   <Folder Name="/src/Platform/">
     <Project Path="src/Platform/RetailFlow.Platform/RetailFlow.Platform.csproj" />

@@ -15,13 +15,14 @@ public class ContainerCompositionTests
     /// </summary>
     private static readonly Dictionary<string, string[]> HostedModules = new()
     {
-        // "venda, devolução, caixa, pagamentos, réplica de catálogo e dispositivos"
+        // "venda, devolução, caixa, pagamentos, réplicas de catálogo e de clientes, e dispositivos"
         ["RetailFlow.Api"] =
         [
             "RetailFlow.Sales", "RetailFlow.Returns", "RetailFlow.Cashier", "RetailFlow.Cashier.Persistence",
             "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.StockLedger", "RetailFlow.DeviceManagement",
             "RetailFlow.Sales.Persistence", "RetailFlow.Payments.Persistence", "RetailFlow.StockLedger.Persistence", "RetailFlow.StoreCatalog.Persistence",
             "RetailFlow.Returns.Persistence",
+            "RetailFlow.Customers", "RetailFlow.Customers.Persistence", // the customer replica, one lookup at a time (ADR-0027)
         ],
         ["RetailFlow.Fiscal.Host"] = ["RetailFlow.Fiscal"],
         ["RetailFlow.Workers"] = ["RetailFlow.Sales", "RetailFlow.StockLedger"],

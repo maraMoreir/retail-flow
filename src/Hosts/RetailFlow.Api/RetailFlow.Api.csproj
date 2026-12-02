@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\Modules\RetailFlow.StockLedger.Persistence\RetailFlow.StockLedger.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.StoreCatalog.Persistence\RetailFlow.StoreCatalog.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Customers\RetailFlow.Customers.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Customers.Persistence\RetailFlow.Customers.Persistence.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
     <ProjectReference Include="..\..\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
     <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
