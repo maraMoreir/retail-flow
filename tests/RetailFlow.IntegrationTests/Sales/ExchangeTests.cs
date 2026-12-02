@@ -76,8 +76,10 @@ public sealed class ExchangeTests(SaleApiFixture api)
         var newSaleId = Guid.CreateVersion7();
         var key = Guid.CreateVersion7();
 
-        var first = await client.PostIdempotentAsync("/exchanges", Exchange(exchangeId, soldId, register, newSaleId), key);
-        var replay = await client.PostIdempotentAsync("/exchanges", Exchange(exchangeId, soldId, register, newSaleId), key);
+        var body = Exchange(exchangeId, soldId, register, newSaleId); // the same body: a replay, not a second exchange
+
+        var first = await client.PostIdempotentAsync("/exchanges", body, key);
+        var replay = await client.PostIdempotentAsync("/exchanges", body, key);
 
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
         Assert.Equal(await first.Content.ReadAsStringAsync(), await replay.Content.ReadAsStringAsync());
