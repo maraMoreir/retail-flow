@@ -37,6 +37,9 @@ internal sealed record ReturnRefundResponse(string Method, decimal Amount, strin
 
 internal sealed record ReturnResponse(Guid ReturnId, Guid SaleId, decimal Total, IReadOnlyList<ReturnRefundResponse> Refunds);
 
+/// <summary>A return checked and completed at the counter, with the register's session it will be saved with.</summary>
+internal sealed record CountedReturn(Return Return, EdgeCashSessions.Loaded Session);
+
 /// <summary>
 /// A return at the counter, with or without the cloud (ADR-0005, ADR-0017). The rules run
 /// here against the sale and the earlier returns this store recorded, so the customer
@@ -51,6 +54,7 @@ internal sealed class ReturnDesk(
     EdgeSales sales,
     EdgeCashSessions sessions,
     EdgeReturns returns,
+    ReturnLocks locks,
     LocalOutbox outbox,
     LocalDatabase db,
     ReturnSettings settings,
@@ -65,36 +69,15 @@ internal sealed class ReturnDesk(
     /// </summary>
     public async Task<LocalOutcome> RunAsync(ReturnRequest body, CancellationToken ct = default)
     {
-        if (body is null || body.ReturnId == Guid.Empty || body.SaleId == Guid.Empty || body.Items is not { Count: > 0 })
-        {
-            return LocalOutcome.Fail(StatusCodes.Status400BadRequest, "returns.malformed");
-        }
+        if (Problems(body) is { } problem) return problem;
 
-        if (Counterparty.ProblemOf(body.Consumer) is { } consumer) return Fail(consumer);
+        await using var held = await locks.AcquireAsync(body.SaleId, ct);
         if (await returns.ResponseOfAsync(body.ReturnId, ct) is { } recorded) return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
 
-        // Only sales made at this Edge are here. One older than the store's database, or
-        // made at another store, is returned through the cloud.
-        if (await sales.GetAsync(body.SaleId, ct) is not { } sale)
-        {
-            return LocalOutcome.Fail(StatusCodes.Status404NotFound, "returns.sale_not_found", "Not a sale of this store's Edge.");
-        }
-
-        if (await sessions.GetActiveAsync(RegisterId.From(body.RegisterId), null, ct) is not { } loaded)
-        {
-            return LocalOutcome.Fail(StatusCodes.Status409Conflict, "returns.no_open_session");
-        }
-
         var now = time.GetUtcNow();
-        await using var connection = await db.OpenAsync(ct);
-        await using var tx = connection.BeginTransaction();
-        var history = await returns.HistoryAsync(sale.Id.Value, tx, ct);
-        var counted = ReturnAtCounter.Record(
-            ReturnId.From(body.ReturnId), sale, history, loaded.Session.OperatorId,
-            body.Items.Select(i => new CountedItem(i.SaleLine, i.Quantity, i.Reason)),
-            body.ApprovedBy, exchangeId: null, settings, now);
-        if (counted.IsFailure) return Fail(counted.Error);
-        var completed = counted.Value;
+        var (counted, failure) = await CountAsync(body, exchangeId: null, now, ct);
+        if (counted is null) return failure!;
+        var (completed, loaded) = counted;
 
         var refunds = new List<ReturnRefundResponse>();
         foreach (var share in completed.RefundPlan())
@@ -109,12 +92,15 @@ internal sealed class ReturnDesk(
             refunds.Add(new ReturnRefundResponse(TenderCodes.Of(share.Method), share.Amount.Amount, confirmed ? "refunded" : "refund_failed"));
         }
 
-        var response = JsonSerializer.Serialize(new ReturnResponse(completed.Id.Value, sale.Id.Value, completed.Total.Amount, refunds), Json);
+        var response = JsonSerializer.Serialize(new ReturnResponse(completed.Id.Value, completed.SaleId, completed.Total.Amount, refunds), Json);
         try
         {
+            await using var connection = await db.OpenAsync(ct);
+            await using var tx = connection.BeginTransaction();
             await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
             await returns.AddAsync(completed, response, tx, ct);
-            await outbox.EnqueueAsync(Checkout.Message(options.Value, completed.Id.Value, LocalApiEndpoints.ReturnCompletedType, CloudPayload(body, now), time), tx, ct);
+            await outbox.EnqueueAsync(Checkout.Message(options.Value, completed.Id.Value, LocalApiEndpoints.ReturnCompletedType,
+                JsonSerializer.Serialize(CloudPayload(body, now), Json), time), tx, ct);
             await tx.CommitAsync(ct);
         }
         catch (EdgeConcurrencyException)
@@ -125,12 +111,52 @@ internal sealed class ReturnDesk(
         return LocalOutcome.Ok(response, StatusCodes.Status201Created);
     }
 
+    /// <summary>What makes a return unusable before anything is read: its shape, and the consumer the NF-e must name.</summary>
+    public static LocalOutcome? Problems(ReturnRequest? body)
+    {
+        if (body is null || body.ReturnId == Guid.Empty || body.SaleId == Guid.Empty || body.Items is not { Count: > 0 })
+        {
+            return LocalOutcome.Fail(StatusCodes.Status400BadRequest, "returns.malformed");
+        }
+
+        return Counterparty.ProblemOf(body.Consumer) is { } consumer ? Fail(consumer) : null;
+    }
+
+    /// <summary>
+    /// The return checked and completed against this store's sale and the returns already
+    /// taken from it. The caller holds the sale's <see cref="ReturnLocks"/> until it has
+    /// written the result, and saves the session it gets back.
+    /// </summary>
+    public async Task<(CountedReturn? Counted, LocalOutcome? Failure)> CountAsync(
+        ReturnRequest body, Guid? exchangeId, DateTimeOffset now, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        // Only sales made at this Edge are here. One older than the store's database, or
+        // made at another store, is returned through the cloud.
+        if (await sales.GetAsync(body.SaleId, ct) is not { } sale)
+        {
+            return (null, LocalOutcome.Fail(StatusCodes.Status404NotFound, "returns.sale_not_found", "Not a sale of this store's Edge."));
+        }
+
+        if (await sessions.GetActiveAsync(RegisterId.From(body.RegisterId), null, ct) is not { } loaded)
+        {
+            return (null, LocalOutcome.Fail(StatusCodes.Status409Conflict, "returns.no_open_session"));
+        }
+
+        var counted = ReturnAtCounter.Record(
+            ReturnId.From(body.ReturnId), sale, await returns.HistoryAsync(sale.Id.Value, ct), loaded.Session.OperatorId,
+            body.Items.Select(i => new CountedItem(i.SaleLine, i.Quantity, i.Reason)),
+            body.ApprovedBy, exchangeId, settings, now);
+        return counted.IsFailure ? (null, Fail(counted.Error)) : (new CountedReturn(counted.Value, loaded), null);
+    }
+
     /// <summary>
     /// What the cloud's POST /returns expects - the till's request as it was, plus the
     /// counter's time: the cloud measures the regret window against it, not against the
     /// moment the link came back.
     /// </summary>
-    private static string CloudPayload(ReturnRequest body, DateTimeOffset at) => JsonSerializer.Serialize(new
+    internal static object CloudPayload(ReturnRequest body, DateTimeOffset at) => new
     {
         returnId = body.ReturnId,
         saleId = body.SaleId,
@@ -140,9 +166,9 @@ internal sealed class ReturnDesk(
         approvedBy = body.ApprovedBy,
         consumer = body.Consumer,
         returnedAt = at,
-    }, Json);
+    };
 
-    private static LocalOutcome Fail(Error error) => LocalOutcome.Fail(
+    internal static LocalOutcome Fail(Error error) => LocalOutcome.Fail(
         error.Type switch
         {
             ErrorType.Conflict => StatusCodes.Status409Conflict,

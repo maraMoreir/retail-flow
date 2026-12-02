@@ -30,6 +30,10 @@ internal sealed class ReturnsSchema : IEdgeSchema
             amount        TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS returns_refunds_sale_ix ON returns_refunds (sale_id);
+        CREATE TABLE IF NOT EXISTS returns_exchanges (
+            id        TEXT PRIMARY KEY,
+            response  TEXT NOT NULL
+        );
         """;
 }
 
@@ -51,16 +55,29 @@ internal sealed class EdgeReturns(LocalDatabase database)
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
-    /// <summary>
-    /// What earlier returns took from the sale. Read inside the write transaction that will
-    /// record the next one: SQLite has one writer, so nobody records in between.
-    /// </summary>
-    public async Task<ReturnHistory> HistoryAsync(Guid saleId, SqliteTransaction transaction, CancellationToken cancellationToken = default)
+    /// <summary>The answer an exchange got: the till retrying it gets the same, never a second exchange.</summary>
+    public async Task<string?> ExchangeResponseOfAsync(Guid exchangeId, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(transaction);
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT response FROM returns_exchanges WHERE id = $id";
+        command.Parameters.AddWithValue("$id", exchangeId.ToString());
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    public Task AddExchangeAsync(Guid exchangeId, string responseJson, SqliteTransaction transaction, CancellationToken cancellationToken = default) =>
+        ExecuteAsync(transaction, "INSERT INTO returns_exchanges (id, response) VALUES ($id, $r)", [("$id", exchangeId.ToString()), ("$r", responseJson)], cancellationToken);
+
+    /// <summary>
+    /// What earlier returns took from the sale. Read while holding the sale's
+    /// <see cref="ReturnLocks"/>: nobody records a return of it between this read and the write.
+    /// </summary>
+    public async Task<ReturnHistory> HistoryAsync(Guid saleId, CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
         return new ReturnHistory(
-            await SumAsync("SELECT sale_line, quantity FROM returns_items WHERE sale_id = $s", saleId, transaction, cancellationToken),
-            await SumAsync("SELECT payment_index, amount FROM returns_refunds WHERE sale_id = $s", saleId, transaction, cancellationToken));
+            await SumAsync(connection, "SELECT sale_line, quantity FROM returns_items WHERE sale_id = $s", saleId, cancellationToken),
+            await SumAsync(connection, "SELECT payment_index, amount FROM returns_refunds WHERE sale_id = $s", saleId, cancellationToken));
     }
 
     /// <summary>
@@ -90,10 +107,9 @@ internal sealed class EdgeReturns(LocalDatabase database)
         }
     }
 
-    private static async Task<Dictionary<int, decimal>> SumAsync(string sql, Guid saleId, SqliteTransaction transaction, CancellationToken cancellationToken)
+    private static async Task<Dictionary<int, decimal>> SumAsync(SqliteConnection connection, string sql, Guid saleId, CancellationToken cancellationToken)
     {
-        await using var command = transaction.Connection!.CreateCommand();
-        command.Transaction = transaction;
+        await using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.Parameters.AddWithValue("$s", saleId.ToString());
         var sums = new Dictionary<int, decimal>();
