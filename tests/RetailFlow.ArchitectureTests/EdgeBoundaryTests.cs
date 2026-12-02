@@ -24,6 +24,7 @@ public partial class EdgeBoundaryTests
         ["Sales"] = ["Catalog", "Cashier", "Outbox", "Storage"],
         ["Cashier"] = ["Outbox", "Storage"],
         ["Returns"] = ["Storage"],
+        ["Customers"] = ["Storage"], // the customer cache: filled by LocalApi from the cloud, purged by age (ADR-0027)
         ["Fiscal"] = ["Outbox", "Storage"],
         ["Catalog"] = ["Storage"],
         ["Sync"] = ["Outbox", "Catalog", "Fiscal", "Storage"],
@@ -40,6 +41,7 @@ public partial class EdgeBoundaryTests
         ["Sales"] = "sales_",
         ["Cashier"] = "cash_",
         ["Returns"] = "returns_",
+        ["Customers"] = "customer_",
         ["Fiscal"] = "fiscal_",
         ["Catalog"] = "catalog_",
         ["Outbox"] = "outbox_",

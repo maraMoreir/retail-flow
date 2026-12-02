@@ -15,6 +15,7 @@ using RetailFlow.SharedKernel.ValueObjects;
 using RetailFlow.StoreCatalog.Pricing;
 using RetailFlow.StoreEdge.Cashier;
 using RetailFlow.StoreEdge.Catalog;
+using RetailFlow.StoreEdge.Customers;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Sales;
@@ -72,6 +73,7 @@ internal static class LocalApiEndpoints
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
         api.MapPost("/returns", async (ReturnRequest body, ReturnDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         api.MapPost("/exchanges", async (ExchangeRequest body, ExchangeDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
+        api.MapPost("/customers/lookup", async (CustomerLookupRequest body, CustomerDesk desk, CancellationToken ct) => ToResult(await desk.LookupAsync(body, ct)));
         return app;
     }
 
@@ -159,6 +161,7 @@ internal sealed class CashDesk(EdgeCashSessions sessions, LocalOutbox outbox, Lo
 /// </summary>
 internal sealed class Checkout(
     EdgeSales sales,
+    EdgeCustomers customers,
     EdgeCashSessions sessions,
     EdgeCatalog catalog,
     NfceEmitter emitter,
@@ -202,6 +205,7 @@ internal sealed class Checkout(
         await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
         await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
         await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
+        if (body.ConsumerCpf is { } cpf) await customers.ForgetAsync(CustomerDesk.Digits(cpf), tx, ct); // the card leaves with its sale (ADR-0027)
         await tx.CommitAsync(ct);
 
         BusinessMetrics.SaleClosed(time.GetElapsedTime(started), prepared.Receipt.Emission);
