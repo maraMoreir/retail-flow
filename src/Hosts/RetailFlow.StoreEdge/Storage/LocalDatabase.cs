@@ -27,6 +27,15 @@ internal sealed class LocalDatabase
     /// <summary>The longest a write waits for another writer before it fails, cleanly, as SQLITE_BUSY.</summary>
     public const int BusyTimeoutSeconds = 5;
 
+    /// <summary>
+    /// How long one SQLite step blocks on a lock before handing control back to
+    /// Microsoft.Data.Sqlite's retry loop. Kept short: that loop only checks its clock
+    /// between steps, so a long slice stacks on top of the command timeout (a 5s slice
+    /// made the real wait up to ~10s - ADR-0030 chaos). Total wait is about
+    /// <see cref="BusyTimeoutSeconds"/> plus one slice.
+    /// </summary>
+    public const int BusySliceMilliseconds = 250;
+
     private readonly string _connectionString;
     private readonly string _key;
     private readonly IReadOnlyList<IEdgeSchema> _schemas;
@@ -45,7 +54,7 @@ internal sealed class LocalDatabase
 
             // Microsoft.Data.Sqlite retries SQLITE_BUSY on its own until the command timeout,
             // 30s by default, whatever busy_timeout says. A till frozen for half a minute is
-            // worse than a refusal it can retry: both limits are the same 5s (ADR-0030 chaos).
+            // worse than a refusal it can retry: this is the limit, busy_timeout only a slice of it.
             DefaultTimeout = BusyTimeoutSeconds,
         }.ToString();
         _schemas = [.. schemas];
@@ -56,7 +65,7 @@ internal sealed class LocalDatabase
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var pragma = connection.CreateCommand();
-        pragma.CommandText = $"PRAGMA busy_timeout = {BusyTimeoutSeconds * 1000}; PRAGMA foreign_keys = ON;";
+        pragma.CommandText = $"PRAGMA busy_timeout = {BusySliceMilliseconds}; PRAGMA foreign_keys = ON;";
         await pragma.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }

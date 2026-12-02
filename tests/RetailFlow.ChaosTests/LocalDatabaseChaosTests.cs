@@ -49,7 +49,7 @@ public sealed class LocalDatabaseChaosTests : IAsyncLifetime
     [Fact]
     public async Task AWriterHoldingItTooLong_FailsTheWholeUnit_AndTheRetrySucceeds()
     {
-        var holding = await HoldTheWriteLockAsync(TimeSpan.FromSeconds(6.5)); // past the 5s busy timeout
+        var holding = await HoldTheWriteLockAsync(TimeSpan.FromSeconds(LocalDatabase.BusyTimeoutSeconds + 3)); // well past the busy limit
         var outbox = new LocalOutbox(_db);
 
         // A sale and its message: two writes that must land together or not at all.
