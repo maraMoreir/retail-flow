@@ -109,7 +109,7 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 ## Fase 7 — Completar o varejo · 3 a 4 semanas
 
-- [ ] Devolução e troca com nota de devolução e quarentena (ADR-0017)
+- [x] Devolução e troca com nota de devolução e quarentena (ADR-0017): na cloud (regras, estoque em quarentena por motivo, estorno às formas originais, NF-e modelo 55 emitida pelo container Fiscal a partir da NFC-e autorizada) e no balcão offline (Store Edge registra, devolve o dinheiro, deixa o cartão como devido e sincroniza; troca = devolução em crédito + venda nova, as duas ou nenhuma) — ⏳ devolução entre lojas recusada explicitamente
 - [ ] Auditoria de vendas e fechamento do dia (batch EOD além do trickle)
 - [ ] LGPD: réplica de cliente sob demanda, expurgo por categoria
 - [ ] Testes offline e chaos da lista do ADR-0030; integração através do PgBouncer
