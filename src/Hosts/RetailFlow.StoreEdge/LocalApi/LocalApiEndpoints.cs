@@ -50,6 +50,7 @@ internal static class LocalApiEndpoints
 {
     public const string SaleCompletedType = "sale.completed.v1";
     public const string SessionOpenedType = "cash_session.opened.v1";
+    public const string ReturnCompletedType = "return.completed.v1";
 
     public static IEndpointRouteBuilder MapLocalApi(this IEndpointRouteBuilder app)
     {
@@ -60,6 +61,7 @@ internal static class LocalApiEndpoints
         api.MapGet("/prices/{product}", Price);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
+        api.MapPost("/returns", async (ReturnRequest body, ReturnDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         return app;
     }
 

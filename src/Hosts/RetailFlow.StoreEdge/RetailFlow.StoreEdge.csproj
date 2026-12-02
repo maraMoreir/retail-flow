@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\Shared\RetailFlow.Coordination\RetailFlow.Coordination.csproj" />
     <ProjectReference Include="..\..\Shared\RetailFlow.Contracts\RetailFlow.Contracts.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.Sales\RetailFlow.Sales.csproj" />
+    <ProjectReference Include="..\..\Modules\RetailFlow.Returns\RetailFlow.Returns.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
     <ProjectReference Include="..\..\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />

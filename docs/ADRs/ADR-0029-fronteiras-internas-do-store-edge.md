@@ -12,6 +12,18 @@
 > `Synchronization → Fiscal` (o Cloud Sync Worker arrenda faixas no Number Range Store).
 > A orquestração do checkout fica em `LocalApi`, a raiz de composição — `Sales` não chama
 > `Fiscal`.
+>
+> **Revisão 2026-12-02 — devolução no balcão.** Entra o componente `Returns` (prefixo
+> `returns_`, depende só de `Storage`), para a devolução funcionar com a cloud fora
+> ([ADR-0005](ADR-0005-store-edge-operacao-offline.md), [ADR-0017](ADR-0017-devolucao-troca-cancelamento.md)).
+> Ele guarda o que cada devolução tirou da venda, por linha e por forma de pagamento, e com
+> isso a segunda devolução do mesmo item, ainda offline, é recusada. Quem compõe é o
+> `LocalApi`, como no checkout: lê a venda em `Sales`, o caixa em `Cashier` e enfileira
+> `return.completed.v1` na `Outbox`, tudo numa transação SQLite. As regras são as do módulo
+> `RetailFlow.Returns`, as mesmas que a cloud roda de novo quando a mensagem chega.
+> A NF-e de devolução continua sendo emitida na cloud
+> ([ADR-0006](ADR-0006-fiscal-contexto-isolado.md)). O estorno em cartão sem o adquirente
+> fica registrado como não confirmado e continua devido ao cliente.
 
 ## Contexto
 

@@ -23,6 +23,7 @@ public partial class EdgeBoundaryTests
     {
         ["Sales"] = ["Catalog", "Cashier", "Outbox", "Storage"],
         ["Cashier"] = ["Outbox", "Storage"],
+        ["Returns"] = ["Storage"],
         ["Fiscal"] = ["Outbox", "Storage"],
         ["Catalog"] = ["Storage"],
         ["Sync"] = ["Outbox", "Catalog", "Fiscal", "Storage"],
@@ -38,6 +39,7 @@ public partial class EdgeBoundaryTests
     {
         ["Sales"] = "sales_",
         ["Cashier"] = "cash_",
+        ["Returns"] = "returns_",
         ["Fiscal"] = "fiscal_",
         ["Catalog"] = "catalog_",
         ["Outbox"] = "outbox_",
