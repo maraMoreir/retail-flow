@@ -21,6 +21,14 @@ public sealed record PriceEntry(string ErpCode, decimal UnitPrice, DateTimeOffse
 
 public sealed record StockEntry(string ErpCode, string StoreCode, decimal Available);
 
+/// <summary>
+/// A customer, minimised at the boundary (ADR-0027): the ERP's code, the CPF and the name -
+/// what a till needs to identify a sale - and nothing else. Address, phone, purchase
+/// history and credit stay in the ERP even when it exposes them: there is no field here to
+/// put them in, so no adapter can let them through by accident.
+/// </summary>
+public sealed record CustomerEntry(string ErpCode, string Document, string Name);
+
 /// <summary>A sale as an ERP is told about it - nothing of the POS's internals.</summary>
 public sealed record CanonicalSale(
     Guid SaleId,
@@ -48,4 +56,5 @@ public enum SyncEntity
     Catalog,
     Price,
     Stock,
+    Customer,
 }

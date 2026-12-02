@@ -6,7 +6,8 @@ using RetailFlow.SharedKernel.Identity;
 namespace RetailFlow.ErpIntegration.Strategies;
 
 /// <summary>Where each entity's canonical data goes once it leaves the adapter.</summary>
-public sealed record ReplicaSinks(IReplicaSink<CatalogEntry> Catalog, IReplicaSink<PriceEntry> Prices, IReplicaSink<StockEntry> Stock);
+public sealed record ReplicaSinks(
+    IReplicaSink<CatalogEntry> Catalog, IReplicaSink<PriceEntry> Prices, IReplicaSink<StockEntry> Stock, IReplicaSink<CustomerEntry> Customers);
 
 /// <summary>
 /// Runs a resolved pipeline once: each pull step with its strategy, against its port. Push
@@ -36,6 +37,7 @@ public sealed class PipelineRunner(IWatermarkStore watermarks)
                     SyncEntity.Catalog => await Run(client, step, ((ICatalogProvider)adapter).GetCatalogAsync, sinks.Catalog, cancellationToken),
                     SyncEntity.Price => await Run(client, step, ((IPriceProvider)adapter).GetPricesAsync, sinks.Prices, cancellationToken),
                     SyncEntity.Stock => await Run(client, step, ((IStockProvider)adapter).GetStockAsync, sinks.Stock, cancellationToken),
+                    SyncEntity.Customer => await Run(client, step, ((ICustomerProvider)adapter).GetCustomersAsync, sinks.Customers, cancellationToken),
                     _ => throw new InvalidOperationException($"Unknown entity {step.Entity}."),
                 };
                 results.Add((step, outcome, null));

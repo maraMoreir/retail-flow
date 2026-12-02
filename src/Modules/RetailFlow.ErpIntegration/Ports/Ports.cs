@@ -22,6 +22,12 @@ public interface IStockProvider
     Task<Page<StockEntry>> GetStockAsync(string? watermark, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Customers by delta (ADR-0027): the cloud keeps a minimal replica the stores query one by one.</summary>
+public interface ICustomerProvider
+{
+    Task<Page<CustomerEntry>> GetCustomersAsync(string? watermark, CancellationToken cancellationToken = default);
+}
+
 /// <summary>Outbound: idempotent per sale (the ERP must accept the same sale twice as once), never awaited by the till.</summary>
 public interface ISalesPublisher
 {

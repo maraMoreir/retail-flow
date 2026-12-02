@@ -162,6 +162,19 @@ public class ErpContractTests
         Assert.Empty((await sankhya.GetPricesAsync(null)).Items);
     }
 
+    [Fact]
+    public async Task Sap_Customers_AskOnlyForCodeCpfAndName_AndSkipPartnersWithoutACpf()
+    {
+        var replay = new Replay(_ => Json(Recorded("sap-business-partners.json")));
+        var sap = new SapAdapter(Http(replay));
+
+        var page = await sap.GetCustomersAsync(null);
+
+        Assert.Equal([new CustomerEntry("1000042", "12345678909", "MARIA DA SILVA")], page.Items);
+        Assert.Contains("$select=BusinessPartner,BusinessPartnerFullName,LastChangeDate,to_BusinessPartnerTax/BPTaxType,to_BusinessPartnerTax/BPTaxNumber", replay.Asked[0], StringComparison.Ordinal);
+        Assert.Contains(new SyncStep(SyncEntity.Customer, SyncMode.Delta), CapabilityResolver.Resolve(sap).Steps);
+    }
+
     // --- the pipeline, end to end on recordings --------------------------------------
 
     [Fact]
@@ -177,7 +190,7 @@ public class ErpContractTests
         var prices = new Collect<PriceEntry>();
 
         var results = await new PipelineRunner(new Watermarks()).RunAsync(Client, sap, CapabilityResolver.Resolve(sap),
-            new ReplicaSinks(catalog, prices, new Collect<StockEntry>()));
+            new ReplicaSinks(catalog, prices, new Collect<StockEntry>(), new Collect<CustomerEntry>()));
 
         Assert.Single(catalog.Items);
         Assert.Equal(2, prices.Items.Count);

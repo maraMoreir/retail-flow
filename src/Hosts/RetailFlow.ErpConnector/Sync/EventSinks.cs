@@ -1,5 +1,6 @@
 using System.Globalization;
 using RetailFlow.Contracts.Catalog;
+using RetailFlow.Contracts.Customers;
 using RetailFlow.ErpIntegration.Canonical;
 using RetailFlow.ErpIntegration.Mapping;
 using RetailFlow.ErpIntegration.Strategies;
@@ -23,7 +24,7 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
     private Task SnapshotCompletedAsync(TenantId client) =>
         bus.PublishAsync(new CatalogSnapshotCompletedV1(Guid.CreateVersion7(), client.Value, source, _snapshotStartedAt)).AsTask();
 
-    public ReplicaSinks For() => new(new CatalogSink(this), new PriceSink(this), new StockSink());
+    public ReplicaSinks For() => new(new CatalogSink(this), new PriceSink(this), new StockSink(), new CustomerSink(this));
 
     private async Task PublishCatalogAsync(TenantId client, IReadOnlyList<CatalogEntry> items, CancellationToken ct)
     {
@@ -45,6 +46,19 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
         items.Count == 0
             ? Task.CompletedTask
             : bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, [], [.. items.Select(Price)])).AsTask();
+
+    private async Task PublishCustomersAsync(TenantId client, IReadOnlyList<CustomerEntry> items, CancellationToken ct)
+    {
+        if (items.Count == 0) return;
+        var customers = new List<CustomersChangedV1.Customer>(items.Count);
+        foreach (var item in items)
+        {
+            var id = await mappings.GetOrCreateAsync(client, SyncEntity.Customer, item.ErpCode, ct);
+            customers.Add(new CustomersChangedV1.Customer(id, item.ErpCode, item.Document, item.Name));
+        }
+
+        await bus.PublishAsync(new CustomersChangedV1(Guid.CreateVersion7(), client.Value, source, customers));
+    }
 
     /// <summary>A rule id stable across syncs: the same ERP price, sent twice, is the same rule.</summary>
     private CatalogChangedV1.Price Price(PriceEntry p) => new(
@@ -69,6 +83,16 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
     {
         public Task UpsertAsync(TenantId client, IReadOnlyList<PriceEntry> items, CancellationToken cancellationToken = default) =>
             owner.PublishPricesAsync(client, items, cancellationToken);
+
+        public Task BeginSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task CompleteSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class CustomerSink(EventSinks owner) : IReplicaSink<CustomerEntry>
+    {
+        public Task UpsertAsync(TenantId client, IReadOnlyList<CustomerEntry> items, CancellationToken cancellationToken = default) =>
+            owner.PublishCustomersAsync(client, items, cancellationToken);
 
         public Task BeginSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
