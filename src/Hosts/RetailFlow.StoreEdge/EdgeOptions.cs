@@ -44,4 +44,10 @@ internal sealed class EdgeOptions
 
     /// <summary>The acquirer's floor limit for offline card acceptance.</summary>
     public decimal TefFloorLimit { get; init; }
+
+    /// <summary>
+    /// The largest difference per payment method a cash count may close with unexplained;
+    /// above it a justification is required and stays on record (ADR-0018).
+    /// </summary>
+    public decimal CashTolerance { get; init; } = 5m;
 }

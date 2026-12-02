@@ -75,6 +75,7 @@ builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOption
 builder.Services.AddSingleton<TefAdapter>();
 builder.Services.AddSingleton<ITefConcentrator, UnconfiguredConcentrator>();
 builder.Services.AddSingleton<CashDesk>();
+builder.Services.AddSingleton<CashDrawer>();
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
 builder.Services.AddSingleton<ReturnLocks>();
