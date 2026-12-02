@@ -132,6 +132,37 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         JsonSerializer.Deserialize<CheckoutResponse>(outcome.Json!, Web)!;
 
     [Fact]
+    public async Task TheCloudDown_IsNotSefazDown_TheNfceIsIssuedNormally()
+    {
+        // ADR-0030's "most likely confusion": a store without the cloud is not a store
+        // without SEFAZ. Going to contingency here would start a transmission deadline and
+        // a fiscal risk for nothing.
+        _cloud.Down = true;
+        var register = await OpenRegisterAsync();
+
+        var sold = Read(await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register)));
+        await _sync.RunOnceAsync();
+
+        Assert.Equal("normal", sold.Emission);
+        Assert.NotNull(sold.Protocol);
+        Assert.Equal(2, (await _outbox.PendingAsync(10)).Count); // the cloud gets it later
+    }
+
+    [Fact]
+    public async Task SefazDown_IsNotTheCloudDown_TheSaleReachesTheCloudAtOnce()
+    {
+        _sefaz.Down = true;
+        var register = await OpenRegisterAsync();
+
+        var sold = Read(await _checkout.RunAsync(Cart(Guid.CreateVersion7(), register)));
+        await _sync.RunOnceAsync();
+
+        Assert.Equal("contingency", sold.Emission);
+        Assert.Empty(await _outbox.PendingAsync(10)); // contingency is fiscal, not connectivity
+        Assert.Equal([LocalApiEndpoints.SessionOpenedType, LocalApiEndpoints.SaleCompletedType], _cloud.Received.Select(m => m.Type));
+    }
+
+    [Fact]
     public async Task AnIdentifiedSale_StartedOnline_FinishesOffline_AndTheCardLeavesWithIt()
     {
         const string cpf = "52998224725";
