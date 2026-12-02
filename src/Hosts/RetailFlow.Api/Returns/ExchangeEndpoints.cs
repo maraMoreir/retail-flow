@@ -73,7 +73,11 @@ internal sealed class ExchangeRecorder(
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public async Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken)
+    public Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken) =>
+        RecordAsync(store, request, fromStoreEdge: false, cancellationToken);
+
+    /// <param name="fromStoreEdge">Replayed from a Store Edge outbox: the counter's time is honoured (see <see cref="ReturnRecorder.WhenOf"/>).</param>
+    public async Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, bool fromStoreEdge, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         RecordExchangeRequest? body;
@@ -117,7 +121,7 @@ internal sealed class ExchangeRecorder(
             return shortCircuit;
         }
 
-        var now = time.GetUtcNow();
+        var now = ReturnRecorder.WhenOf(body.Return, fromStoreEdge, time.GetUtcNow());
         var (returned, returnFailure) = await returnRecorder.StageAsync(
             store, body.Return with { ExchangeId = body.ExchangeId }, asStoreCredit: true, now, cancellationToken);
         if (returnFailure is not null) return returnFailure;

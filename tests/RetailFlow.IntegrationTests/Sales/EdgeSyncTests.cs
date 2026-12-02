@@ -93,6 +93,45 @@ public sealed class EdgeSyncTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task AnExchangeDoneOffline_IsRecordedWhole_AsOneMessage()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId, exchangeId, newSaleId) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var register = "X" + Random.Shared.Next(100, 999);
+        var batch = Batch(sessionId, saleId, register).Append(new
+        {
+            id = 3L, aggregateId = exchangeId, type = "exchange.completed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                exchangeId,
+                @return = new
+                {
+                    returnId = Guid.CreateVersion7(), saleId, registerId = register,
+                    items = new[] { new { saleLine = 1, quantity = 1m, reason = "regret" } },
+                    consumer = new
+                    {
+                        cpf = "12345678909", name = "MARIA DA SILVA", street = "Rua B", number = "20", district = "Vila Nova",
+                        cityCode = 3550308, city = "Sao Paulo", state = "SP", zipCode = "02002000",
+                    },
+                    returnedAt = DateTimeOffset.UtcNow.AddHours(-1),
+                },
+                sale = new
+                {
+                    saleId = newSaleId, registerId = register, sequence = 2L,
+                    lines = new[] { new { product = "7891000100103", quantity = 2m, unitPrice = 12.90m, discount = 0m } },
+                    payments = new[] { new { method = "store_credit", amount = 12.90m }, new { method = "cash", amount = 12.90m } },
+                },
+            }, Web),
+        }).ToArray();
+
+        var response = await client.SendAsync(Sync(batch));
+
+        Assert.Equal([201, 201, 201], (await response.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal(1, await api.CountAsync("select count(*) from returns.returns where exchange_id = @id and total = 12.90", ("id", exchangeId)));
+        Assert.Equal(1, await api.CountAsync("select count(*) from sales.sales where exchange_id = @id", ("id", exchangeId)));
+    }
+
+    [Fact]
     public async Task AnUnknownMessage_GetsAVerdict_AndDoesNotBlockTheOthers()
     {
         using var client = api.Client();
