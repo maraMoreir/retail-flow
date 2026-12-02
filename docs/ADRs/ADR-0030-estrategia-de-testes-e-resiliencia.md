@@ -1,6 +1,36 @@
 # ADR-0030 — Estratégia de testes e resiliência
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Proposto · **Data:** 2026-09-30 · **Revisado:** 2026-12-02
+
+> **Revisão 2026-12-02 — o que a lista virou, e o que ficou de fora.**
+>
+> **Integração através do PgBouncer.** O `SaleApiFixture` sobe PgBouncer em `transaction`
+> entre a Api e o Postgres: toda a suíte de venda, devolução, sync do Edge e clientes roda
+> pelo caminho de produção. O que precisa de sessão vai direto, por configuração
+> (`ConnectionStrings:PostgresSession`): o agente de durabilidade do Wolverine, que elege
+> líder com advisory lock de sessão, e as migrações. `PgBouncerTests` provam o caminho.
+>
+> **Chaos no Edge com a rede quebrada de verdade.** Um proxy TCP entre o Edge real e um
+> servidor HTTP real (`ChaosTests/Network`), sem mock de `IsOnline`. Achou dois defeitos,
+> corrigidos: um 200 com JSON quebrado matava o `CloudSyncWorker` (a loja parava de
+> sincronizar até reiniciar), e o `busy_timeout` de 5s do SQLite era na prática 30s,
+> porque o driver tem retry próprio até o timeout do comando.
+>
+> | Falha da lista | Coberta por |
+> |---|---|
+> | Cloud indisponível | `StoreLinkChaosTests` (reset), `StoreOfflineAcceptanceTests` |
+> | ERP indisponível | `ErpContractTests`: um passo falhando não para os outros |
+> | SEFAZ fora / histerese | `IssuanceTests`, `StoreEdgeTests.Contingency_*` |
+> | Timeout ≠ erro | `IssuanceTests` (consulta pela chave, nunca reemite); link pendurado em `StoreLinkChaosTests` |
+> | Resposta perdida / truncada | `StoreLinkChaosTests`: reenvio com as mesmas chaves; corte no corpo e JSON quebrado não confirmam |
+> | `SQLITE_BUSY` | `LocalDatabaseChaosTests`: espera curta passa; longa falha inteira, sem meia escrita |
+> | Health check pós-migração | `EdgeFleetTests`: rollback com snapshot |
+> | Cloud fora ≠ SEFAZ fora | `StoreOfflineAcceptanceTests`, nos dois sentidos |
+>
+> **Ainda sem teste:** mensagem fora de ordem no consumidor da cloud, processo morto no
+> meio da saga (só a transação local desfeita está coberta), disco quase cheio na loja e
+> relógio desajustado além da vigência de preço. E a suíte de chaos roda **em todo
+> commit**, não à noite: com proxy local em vez de container, ela leva ~20s.
 
 ## Contexto
 
