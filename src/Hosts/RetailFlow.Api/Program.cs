@@ -68,6 +68,7 @@ try
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
+    builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
     builder.Services.AddSingleton(builder.Configuration.GetSection("Returns").Get<RetailFlow.Api.Returns.ReturnOptions>() ?? new RetailFlow.Api.Returns.ReturnOptions());
     builder.Services.AddScoped<CashSessionOpener>();
 
@@ -174,6 +175,7 @@ try
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
+    RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
 
     // /health/live: is the process itself up - no dependency checks, always cheap.

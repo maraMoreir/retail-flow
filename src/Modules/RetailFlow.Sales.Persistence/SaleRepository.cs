@@ -64,6 +64,7 @@ internal sealed class SaleRepository(SalesDbContext db) : ISaleRepository
         CompletedAt = sale.CompletedAt,
         CancelledAt = sale.CancelledAt,
         CancellationReason = sale.CancellationReason,
+        ExchangeId = sale.ExchangeId,
         Tenders = JsonSerializer.Serialize(sale.Payments.Select(p => new TenderJson(
             StoredCodes.PaymentMethods[p.Method], p.Amount.Amount,
             p.Tef?.AcquirerNsu, p.Tef?.ConcentratorTransactionId, p.Tef?.AuthorizationCode))),
@@ -112,7 +113,8 @@ internal sealed class SaleRepository(SalesDbContext db) : ISaleRepository
             [.. tenders.Select(t => new SalePayment(
                 StoredCodes.Parse(StoredCodes.PaymentMethods, t.Method),
                 new Money(t.Amount, currency),
-                t.Nsu is null || t.TefId is null ? null : new TefReference(t.Nsu, t.TefId, t.Auth)))]));
+                t.Nsu is null || t.TefId is null ? null : new TefReference(t.Nsu, t.TefId, t.Auth)))],
+            row.ExchangeId));
     }
 
     private sealed record TenderJson(string Method, decimal Amount, string? Nsu, string? TefId, string? Auth);

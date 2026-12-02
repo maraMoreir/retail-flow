@@ -49,6 +49,9 @@ internal sealed record RecordSaleRequest(
 
 internal sealed record SaleRecordedResponse(Guid SaleId, string TransactionKey, decimal Total, decimal Change, string Currency);
 
+/// <summary>A sale staged on an open unit, with what to answer and what to publish once it commits.</summary>
+internal sealed record StagedSale(Sale Sale, SaleRecordedResponse Response, SaleCompletedV1 Event);
+
 internal static class SaleEndpoints
 {
     public const string Endpoint = "POST /sales";
@@ -120,46 +123,9 @@ internal sealed class SaleRecorder(
             return shortCircuit;
         }
 
-        var session = await sessions.GetActiveAsync(store, RegisterId.From(body.RegisterId), cancellationToken);
-        if (session is null)
-        {
-            return ApiOutcome.Conflict("sales.no_open_session", $"Register {body.RegisterId} has no open cash session (ADR-0018).");
-        }
-
-        var now = time.GetUtcNow();
-        var built = Build(body, session, now);
-        if (built.IsFailure) return ApiOutcome.From(built.Error);
-        var sale = built.Value;
-
-        foreach (var (method, amount) in IntoTheDrawer(sale))
-        {
-            var recorded = session.RecordPayment(method, amount);
-            if (recorded.IsFailure) return ApiOutcome.From(recorded.Error);
-        }
-
-        foreach (var tender in sale.Payments)
-        {
-            var transaction = PaymentTransaction.ApprovedForSale(
-                sale.Tenant, sale.BusinessDate, sale.Id.Value, tender.Method, tender.Amount, tender.Tef, now);
-            if (transaction.IsFailure) return ApiOutcome.From(transaction.Error);
-            payments.Transactions.Add(transaction.Value);
-        }
-
-        stock.Movements.AddRange(sale.Lines.Where(l => !l.Cancelled).Select(l =>
-            StockMovement.ForSale(sale.Tenant, sale.Store, sale.BusinessDate, sale.Id.Value, l.Product, l.Quantity, now)));
-
-        // The natural key, checked explicitly: on a partitioned table Postgres reports the
-        // partition's generated constraint name, so a violation cannot be told apart by name.
-        // The unique index stays as the backstop for two first attempts racing.
-        if (await saleRepository.GetByKeyAsync(sale.Key, cancellationToken) is not null)
-        {
-            return ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} already exists under another Idempotency-Key.");
-        }
-
-        await saleRepository.AddAsync(sale, cancellationToken);
-
-        var response = new SaleRecordedResponse(sale.Id.Value, sale.Key.ToString(), sale.Total.Amount, sale.Change.Amount, sale.Currency.ToString());
-        var responseJson = JsonSerializer.Serialize(response, Json);
+        var (staged, failure) = await StageAsync(store, body, null, time.GetUtcNow(), cancellationToken);
+        if (failure is not null) return failure;
+        var responseJson = JsonSerializer.Serialize(staged!.Response, Json);
 
         try
         {
@@ -172,12 +138,12 @@ internal sealed class SaleRecorder(
             // transaction; SaveChangesAndFlushMessagesAsync saves the sale, commits, and only
             // then hands the message to RabbitMQ.
             outbox.Enroll(sales);
-            await outbox.PublishAsync(ToIntegrationEvent(sale, now));
+            await outbox.PublishAsync(staged.Event);
             await outbox.SaveChangesAndFlushMessagesAsync(cancellationToken);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            return ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} was recorded concurrently under another Idempotency-Key.");
+            return ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {staged.Sale.Key} was recorded concurrently under another Idempotency-Key.");
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -187,9 +153,60 @@ internal sealed class SaleRecorder(
         return ApiOutcome.Ok(StatusCodes.Status201Created, responseJson);
     }
 
-    private static Result<Sale> Build(RecordSaleRequest body, CashSession session, DateTimeOffset now)
+    /// <summary>
+    /// Everything a sale changes, staged on the contexts of a unit the caller opened and
+    /// will commit: the sale, its payments, its stock movements and the cash session's
+    /// expected figures. The exchange stages a sale this way next to its return, so the
+    /// two commit together or not at all.
+    /// </summary>
+    public async Task<(StagedSale? Staged, ApiOutcome? Failure)> StageAsync(
+        StoreId store, RecordSaleRequest body, Guid? exchangeId, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var started = Sale.Start(SaleId.From(body.SaleId), session, body.Sequence, now);
+        ArgumentNullException.ThrowIfNull(body);
+        var session = await sessions.GetActiveAsync(store, RegisterId.From(body.RegisterId), cancellationToken);
+        if (session is null)
+        {
+            return (null, ApiOutcome.Conflict("sales.no_open_session", $"Register {body.RegisterId} has no open cash session (ADR-0018)."));
+        }
+
+        var built = Build(body, session, exchangeId, now);
+        if (built.IsFailure) return (null, ApiOutcome.From(built.Error));
+        var sale = built.Value;
+
+        foreach (var (method, amount) in IntoTheDrawer(sale))
+        {
+            var recorded = session.RecordPayment(method, amount);
+            if (recorded.IsFailure) return (null, ApiOutcome.From(recorded.Error));
+        }
+
+        foreach (var tender in sale.Payments)
+        {
+            var transaction = PaymentTransaction.ApprovedForSale(
+                sale.Tenant, sale.BusinessDate, sale.Id.Value, tender.Method, tender.Amount, tender.Tef, now);
+            if (transaction.IsFailure) return (null, ApiOutcome.From(transaction.Error));
+            payments.Transactions.Add(transaction.Value);
+        }
+
+        stock.Movements.AddRange(sale.Lines.Where(l => !l.Cancelled).Select(l =>
+            StockMovement.ForSale(sale.Tenant, sale.Store, sale.BusinessDate, sale.Id.Value, l.Product, l.Quantity, now)));
+
+        // The natural key, checked explicitly: on a partitioned table Postgres reports the
+        // partition's generated constraint name, so a violation cannot be told apart by name.
+        // The unique index stays as the backstop for two first attempts racing.
+        if (await saleRepository.GetByKeyAsync(sale.Key, cancellationToken) is not null)
+        {
+            return (null, ApiOutcome.Conflict("sales.duplicate_transaction", $"Sale {sale.Key} already exists under another Idempotency-Key."));
+        }
+
+        await saleRepository.AddAsync(sale, cancellationToken);
+
+        var response = new SaleRecordedResponse(sale.Id.Value, sale.Key.ToString(), sale.Total.Amount, sale.Change.Amount, sale.Currency.ToString());
+        return (new StagedSale(sale, response, ToIntegrationEvent(sale, now)), null);
+    }
+
+    private static Result<Sale> Build(RecordSaleRequest body, CashSession session, Guid? exchangeId, DateTimeOffset now)
+    {
+        var started = Sale.Start(SaleId.From(body.SaleId), session, body.Sequence, now, exchangeId);
         if (started.IsFailure) return started;
         var sale = started.Value;
         var currency = sale.Currency;
@@ -276,5 +293,6 @@ internal sealed class SaleRecorder(
         [.. sale.Lines.Where(l => !l.Cancelled).Select(l => new SaleCompletedV1.Line(
             l.Number, l.Product.Value, l.Quantity.Value, l.UnitPrice.Value, (l.LineDiscount + l.AllocatedDiscount).Amount, l.Net.Amount))],
         [.. sale.Payments.Select(p => new SaleCompletedV1.Tender(
-            StoredCodes.PaymentMethods[p.Method], p.Amount.Amount, p.Tef?.AcquirerNsu, p.Tef?.ConcentratorTransactionId))]);
+            StoredCodes.PaymentMethods[p.Method], p.Amount.Amount, p.Tef?.AcquirerNsu, p.Tef?.ConcentratorTransactionId))],
+        sale.ExchangeId);
 }

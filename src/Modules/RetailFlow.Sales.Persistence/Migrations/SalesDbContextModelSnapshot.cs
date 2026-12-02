@@ -134,6 +134,10 @@ namespace RetailFlow.Sales.Persistence.Migrations
                         .HasColumnType("numeric(15,2)")
                         .HasColumnName("discount_amount");
 
+                    b.Property<Guid?>("ExchangeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("exchange_id");
+
                     b.Property<decimal>("GrossAmount")
                         .HasColumnType("numeric(15,2)")
                         .HasColumnName("gross_amount");
@@ -182,6 +186,10 @@ namespace RetailFlow.Sales.Persistence.Migrations
                         .HasColumnName("tran_seq");
 
                     b.HasKey("TenantId", "Id", "BusinessDate");
+
+                    b.HasIndex("TenantId", "ExchangeId")
+                        .HasDatabaseName("sales_exchange_ix")
+                        .HasFilter("exchange_id is not null");
 
                     b.HasIndex("TenantId", "StoreId", "BusinessDate", "RegisterId", "TranSeq")
                         .IsUnique()

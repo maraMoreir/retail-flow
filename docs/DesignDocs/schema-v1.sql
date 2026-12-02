@@ -452,6 +452,7 @@ create table sales.sales (   -- espelha a migração InitialSales
     cancelled_at        timestamptz,
     cancellation_reason text,
     tenders             jsonb          not null default '[]',  -- formas de pagamento como o caixa registrou
+    exchange_id         uuid,          -- troca (ADR-0017): a devolução com o mesmo id pagou esta venda em crédito
     primary key (tenant_id, id, business_date),
     -- Chave natural (C4 p.12; Oracle ReSA usa STORE+DAY_DT+TRAN_SEQ_NO+REGISTER_ID).
     -- Sequência por caixa: dois caixas nunca colidem, sem coordenação entre eles.
@@ -462,6 +463,7 @@ create table sales.sales (   -- espelha a migração InitialSales
 ) partition by range (business_date);
 
 create index sales_session_ix on sales.sales (tenant_id, session_id);
+create index sales_exchange_ix on sales.sales (tenant_id, exchange_id) where exchange_id is not null;
 
 create table sales.sales_2026_11 partition of sales.sales
     for values from ('2026-11-01') to ('2026-12-01');

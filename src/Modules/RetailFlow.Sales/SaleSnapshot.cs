@@ -22,7 +22,8 @@ public sealed record SaleSnapshot(
     string? CancellationReason,
     decimal SaleDiscount,
     IReadOnlyList<SaleLineSnapshot> Lines,
-    IReadOnlyList<SalePayment> Payments);
+    IReadOnlyList<SalePayment> Payments,
+    Guid? ExchangeId = null);
 
 public sealed record SaleLineSnapshot(
     int Number,

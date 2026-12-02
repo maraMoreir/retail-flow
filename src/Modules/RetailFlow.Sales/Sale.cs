@@ -54,6 +54,9 @@ public sealed class Sale : AggregateRoot<SaleId>
 
     public SaleStatus Status { get; private set; }
 
+    /// <summary>Set when the sale is the new half of an exchange (ADR-0017): the return sharing this id paid for it in store credit.</summary>
+    public Guid? ExchangeId { get; private set; }
+
     public DateTimeOffset StartedAt { get; private set; }
 
     public DateTimeOffset? CompletedAt { get; private set; }
@@ -94,7 +97,7 @@ public sealed class Sale : AggregateRoot<SaleId>
     {
     }
 
-    public static Result<Sale> Start(SaleId id, CashSession session, long sequence, DateTimeOffset at)
+    public static Result<Sale> Start(SaleId id, CashSession session, long sequence, DateTimeOffset at, Guid? exchangeId = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         var accepts = session.EnsureAcceptsSales();
@@ -110,6 +113,7 @@ public sealed class Sale : AggregateRoot<SaleId>
             BusinessDate = session.BusinessDate,
             Sequence = sequence,
             Session = session.Id,
+            ExchangeId = exchangeId,
             OperatorId = session.OperatorId,
             Currency = currency,
             Status = SaleStatus.Open,
@@ -262,6 +266,7 @@ public sealed class Sale : AggregateRoot<SaleId>
             BusinessDate = state.BusinessDate,
             Sequence = state.Sequence,
             Session = state.Session,
+            ExchangeId = state.ExchangeId,
             OperatorId = state.OperatorId,
             Currency = state.Currency,
             Status = state.Status,
@@ -291,7 +296,8 @@ public sealed class Sale : AggregateRoot<SaleId>
         CancellationReason, SaleDiscount.Amount,
         [.. _lines.Select(l => new SaleLineSnapshot(l.Number, l.Product.Value, l.Quantity.Value, l.UnitPrice.Value, l.LineDiscount.Amount,
             l.AllocatedDiscount.Amount, l.Cancelled, l.CancellationReason, l.Pricing))],
-        [.. _payments]);
+        [.. _payments],
+        ExchangeId);
 
     private Result EnsureOpen() =>
         Status == SaleStatus.Open ? Result.Success() : Result.Failure(SalesErrors.NotOpen(Status));
