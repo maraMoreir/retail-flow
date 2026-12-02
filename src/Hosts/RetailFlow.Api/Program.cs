@@ -71,6 +71,7 @@ try
     builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
     builder.Services.AddSingleton(builder.Configuration.GetSection("Returns").Get<RetailFlow.Api.Returns.ReturnOptions>() ?? new RetailFlow.Api.Returns.ReturnOptions());
     builder.Services.AddScoped<CashSessionOpener>();
+    builder.Services.AddScoped<CashSessionCloser>();
 
     builder.Services.AddSingleton(new ContractWindow(
         builder.Configuration.GetValue("EdgeContract:Minimum", 1),
