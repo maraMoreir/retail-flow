@@ -53,6 +53,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
     private CashDesk _desk = null!;
     private Checkout _checkout = null!;
     private ReturnDesk _returns = null!;
+    private ExchangeDesk _exchanges = null!;
     private CloudSyncWorker _sync = null!;
     private FiscalTransmissionWorker _fiscalWorker = null!;
     private TefAdapter _tef = null!;
@@ -88,7 +89,10 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         _desk = new CashDesk(sessions, _outbox, _db, _options, TimeProvider.System);
         _checkout = new Checkout(sales, sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System);
-        _returns = new ReturnDesk(sales, sessions, new EdgeReturns(_db), _outbox, _db, RetailFlow.Returns.ReturnSettings.Default, _options, TimeProvider.System);
+        var returns = new EdgeReturns(_db);
+        var locks = new ReturnLocks();
+        _returns = new ReturnDesk(sales, sessions, returns, locks, _outbox, _db, RetailFlow.Returns.ReturnSettings.Default, _options, TimeProvider.System);
+        _exchanges = new ExchangeDesk(_returns, _checkout, sales, sessions, returns, locks, _outbox, _db, _options, TimeProvider.System);
         _sync = new CloudSyncWorker(_outbox, _catalog, numbers, _documents, _fiscal, _cloud, _options, TimeProvider.System, NullLogger<CloudSyncWorker>.Instance);
         _fiscalWorker = new FiscalTransmissionWorker(_sefaz, _contingency, _documents, certificate, _fiscal, _options, TimeProvider.System,
             NullLogger<FiscalTransmissionWorker>.Instance);
@@ -394,6 +398,72 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         Assert.Equal((422, "returns.unknown_reason"), (unknownReason.Status, unknownReason.Title));
         Assert.Equal(pending, (await _outbox.PendingAsync(50)).Count);
         Assert.Equal(123.88m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+    }
+
+    /// <summary>The coffee (12.90 of credit) back for two coffees (25.80): the credit and 12.90 in cash.</summary>
+    private static ExchangeRequest TwoCoffeesForOne(Guid exchangeId, Guid soldId, string register, Guid newSaleId, string product = "7891000100103", decimal credit = 12.90m) => new(
+        exchangeId,
+        CoffeeBack(Guid.CreateVersion7(), soldId, register),
+        new CheckoutRequest(newSaleId, register, [new CartLineRequest(product, 2)], [new TenderRequest("store_credit", credit), new TenderRequest("cash", 25.80m - credit)]));
+
+    [Fact]
+    public async Task WithTheNetworkDown_AnExchange_IsAReturnAndASale_SentAsOne()
+    {
+        _sefaz.Down = true;
+        _cloud.Down = true;
+        var register = await OpenRegisterAsync("020");
+        var soldId = Guid.CreateVersion7();
+        await _checkout.RunAsync(Cart(soldId, register));
+        var (exchangeId, newSaleId) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        var body = TwoCoffeesForOne(exchangeId, soldId, register, newSaleId);
+        var exchanged = await _exchanges.RunAsync(body);
+        var replay = await _exchanges.RunAsync(body);
+
+        Assert.Equal((201, 200), (exchanged.Status, replay.Status));
+        Assert.Equal(exchanged.Json, replay.Json);
+        var answer = JsonSerializer.Deserialize<ExchangeResponse>(exchanged.Json!, Web)!;
+        Assert.Equal([new ReturnRefundResponse("store_credit", 12.90m, "refunded")], answer.Return.Refunds);
+        Assert.Equal(("contingency", 25.80m), (answer.Sale.Emission, answer.Sale.Total));
+        Assert.Single(await _documents.OfSaleAsync(newSaleId), d => d.IsContingency); // issued once - the replay did not issue again
+
+        // The credit came in and went out on the same session; only the difference is cash.
+        Assert.Equal(136.78m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+        Assert.Equal(0m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.StoreCredit));
+
+        // The coffee is gone from the sale: a plain return of it is refused, still offline.
+        var again = await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), soldId, register));
+        Assert.Equal((409, "returns.more_than_sold"), (again.Status, again.Title));
+
+        _cloud.Down = false;
+        await _sync.RunOnceAsync();
+        Assert.Equal(
+            [LocalApiEndpoints.SessionOpenedType, LocalApiEndpoints.SaleCompletedType, LocalApiEndpoints.ExchangeCompletedType],
+            _cloud.Received.Select(m => m.Type));
+        using var payload = JsonDocument.Parse(_cloud.Payloads[LocalApiEndpoints.ExchangeCompletedType]);
+        Assert.Equal(exchangeId, payload.RootElement.GetProperty("exchangeId").GetGuid());
+        Assert.Equal(soldId, payload.RootElement.GetProperty("return").GetProperty("saleId").GetGuid());
+        Assert.Equal(newSaleId, payload.RootElement.GetProperty("sale").GetProperty("saleId").GetGuid());
+    }
+
+    [Fact]
+    public async Task WhenTheNewSaleIsRefused_TheReturnDoesNotHappenEither()
+    {
+        var register = await OpenRegisterAsync("021");
+        var soldId = Guid.CreateVersion7();
+        await _checkout.RunAsync(Cart(soldId, register));
+        var pending = (await _outbox.PendingAsync(50)).Count;
+
+        var unpriced = await _exchanges.RunAsync(TwoCoffeesForOne(Guid.CreateVersion7(), soldId, register, Guid.CreateVersion7(), product: "0000000000000"));
+        var shortCredit = await _exchanges.RunAsync(TwoCoffeesForOne(Guid.CreateVersion7(), soldId, register, Guid.CreateVersion7(), credit: 10m));
+
+        Assert.Equal((422, "sales.unpriced"), (unpriced.Status, unpriced.Title));
+        Assert.Equal((422, "exchanges.credit_mismatch"), (shortCredit.Status, shortCredit.Title));
+        Assert.Equal(pending, (await _outbox.PendingAsync(50)).Count);
+        Assert.Equal(123.88m, await ExpectedAsync(_db, register, RetailFlow.SharedKernel.Payments.PaymentMethod.Cash));
+
+        // Nothing of the refused attempts holds the coffee.
+        Assert.Equal(201, (await _returns.RunAsync(CoffeeBack(Guid.CreateVersion7(), soldId, register))).Status);
     }
 
     /// <summary>SEFAZ that can be switched off; when on, authorizes and answers "not found" for keys it never received.</summary>

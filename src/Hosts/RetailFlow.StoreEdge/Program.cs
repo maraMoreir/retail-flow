@@ -77,6 +77,8 @@ builder.Services.AddSingleton<ITefConcentrator, UnconfiguredConcentrator>();
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
+builder.Services.AddSingleton<ReturnLocks>();
+builder.Services.AddSingleton<ExchangeDesk>();
 builder.Services.AddSingleton(ReturnSettingsOf(builder.Configuration.GetSection("Returns")));
 
 // SEFAZ: short timeout (ADR-0006) - past it the document goes to contingency.

@@ -37,6 +37,9 @@ internal sealed record TefAuthorizeRequest(Guid Key, string Method, decimal Amou
 internal sealed record CheckoutResponse(
     Guid SaleId, string TransactionKey, decimal Total, decimal Change, string AccessKey, string Emission, string? Protocol, string QrCode, string ConsultationUrl);
 
+/// <summary>A sale priced, completed and issued, not yet written: the till's answer and the cloud's payload ready.</summary>
+internal sealed record PreparedSale(Sale Sale, CheckoutResponse Receipt, string Response, string CloudPayload);
+
 /// <summary>
 /// C4 "Local API": the POS App's only contract. The same with the link up or down - there
 /// is deliberately no "online/offline" endpoint, and nothing here asks whether the cloud is
@@ -51,6 +54,7 @@ internal static class LocalApiEndpoints
     public const string SaleCompletedType = "sale.completed.v1";
     public const string SessionOpenedType = "cash_session.opened.v1";
     public const string ReturnCompletedType = "return.completed.v1";
+    public const string ExchangeCompletedType = "exchange.completed.v1";
 
     public static IEndpointRouteBuilder MapLocalApi(this IEndpointRouteBuilder app)
     {
@@ -62,6 +66,7 @@ internal static class LocalApiEndpoints
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
         api.MapPost("/returns", async (ReturnRequest body, ReturnDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
+        api.MapPost("/exchanges", async (ExchangeRequest body, ExchangeDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         return app;
     }
 
@@ -165,19 +170,48 @@ internal sealed class Checkout(
             return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
         }
 
-        var edge = options.Value;
         var register = RegisterId.From(body.RegisterId);
         if (await sessions.GetActiveAsync(register, null, ct) is not { } loaded)
         {
             return LocalOutcome.Fail(StatusCodes.Status409Conflict, "sales.no_open_session");
         }
 
+        var (prepared, failure) = await PrepareAsync(body, loaded.Session, exchangeId: null, ct);
+        if (prepared is null) return failure!;
+
+        // Sale, cash figures and the message to the cloud: together or not at all.
+        await using var connection = await db.OpenAsync(ct);
+        await using var tx = connection.BeginTransaction();
+        await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
+        await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
+        await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
+        await tx.CommitAsync(ct);
+
+        BusinessMetrics.SaleClosed(time.GetElapsedTime(started), prepared.Receipt.Emission);
+        activity?.SetTag("fiscal.key", prepared.Receipt.AccessKey);
+        return LocalOutcome.Ok(prepared.Response, StatusCodes.Status201Created);
+    }
+
+    /// <summary>
+    /// Everything of a sale that happens before it is written: priced from the replica,
+    /// built and completed on <paramref name="session"/> (whose figures it moves, for the
+    /// caller to save), and its NFC-e issued - normal or contingency. Nothing is written
+    /// here but the register's sequence and the fiscal document, so a caller composing the
+    /// sale with something else (an exchange) writes both in its own transaction.
+    /// </summary>
+    public async Task<(PreparedSale? Prepared, LocalOutcome? Failure)> PrepareAsync(
+        CheckoutRequest body, CashSession session, Guid? exchangeId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(session);
+        var edge = options.Value;
+        var register = session.Register;
         var now = time.GetUtcNow();
         var priced = catalog.Price([.. body.Lines.Select((l, i) => new CartLine(i + 1, new ProductCode(l.Product), Quantity.Of(l.Quantity)))], edge.Store, now, Currency.BRL);
         if (!priced.IsComplete)
         {
-            return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unpriced",
-                "No valid price for: " + string.Join(", ", priced.Unpriced.Select(p => p.Value)));
+            return (null, LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unpriced",
+                "No valid price for: " + string.Join(", ", priced.Unpriced.Select(p => p.Value))));
         }
 
         // SQLite has one writer, and other tills are waiting on it: no write transaction is
@@ -193,28 +227,28 @@ internal sealed class Checkout(
             await reserveTx.CommitAsync(ct);
         }
 
-        var sale = Sale.Start(SaleId.From(body.SaleId), loaded.Session, sequence, now);
-        if (sale.IsFailure) return Fail(sale.Error);
+        var sale = Sale.Start(SaleId.From(body.SaleId), session, sequence, now, exchangeId);
+        if (sale.IsFailure) return (null, Fail(sale.Error));
         foreach (var line in priced.Lines)
         {
             var added = sale.Value.AddPricedLine(line);
-            if (added.IsFailure) return Fail(added.Error);
+            if (added.IsFailure) return (null, Fail(added.Error));
         }
 
         foreach (var tender in body.Payments)
         {
             if (!TenderCodes.TryParse(tender.Method, out var method))
             {
-                return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unknown_method", tender.Method);
+                return (null, LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unknown_method", tender.Method));
             }
 
             var tef = tender.AcquirerNsu is null || tender.TefTransactionId is null ? null : new TefReference(tender.AcquirerNsu, tender.TefTransactionId, tender.AuthorizationCode);
             var paid = sale.Value.AddPayment(method, new Money(tender.Amount, Currency.BRL), tef);
-            if (paid.IsFailure) return Fail(paid.Error);
+            if (paid.IsFailure) return (null, Fail(paid.Error));
         }
 
         var completed = sale.Value.Complete(now);
-        if (completed.IsFailure) return Fail(completed.Error);
+        if (completed.IsFailure) return (null, Fail(completed.Error));
         var done = sale.Value;
         var evt = done.DomainEvents.OfType<SaleCompleted>().Single();
 
@@ -222,7 +256,7 @@ internal sealed class Checkout(
         {
             var kept = group.Aggregate(Money.Zero(done.Currency), (a, p) => a + p.Amount);
             if (group.Key == PaymentMethod.Cash) kept -= done.Change;
-            if (kept.Amount > 0m) loaded.Session.RecordPayment(group.Key, kept);
+            if (kept.Amount > 0m) session.RecordPayment(group.Key, kept);
         }
 
         // The NFC-e: a document already issued for this sale (the till retried after a crash)
@@ -238,30 +272,21 @@ internal sealed class Checkout(
         }
         catch (FiscalNumbersExhaustedException ex)
         {
-            return LocalOutcome.Fail(StatusCodes.Status503ServiceUnavailable, "fiscal.numbers_exhausted", ex.Message);
+            return (null, LocalOutcome.Fail(StatusCodes.Status503ServiceUnavailable, "fiscal.numbers_exhausted", ex.Message));
         }
 
         if (receipt.Document.Status == RetailFlow.Fiscal.Issuance.FiscalDocumentStatus.Rejected)
         {
-            return LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "fiscal.rejected",
-                $"SEFAZ {receipt.Document.LastStatusCode}: {receipt.Document.LastReason}");
+            return (null, LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "fiscal.rejected",
+                $"SEFAZ {receipt.Document.LastStatusCode}: {receipt.Document.LastReason}"));
         }
 
-        var response = JsonSerializer.Serialize(new CheckoutResponse(
+        var receiptResponse = new CheckoutResponse(
             done.Id.Value, done.Key.ToString(), done.Total.Amount, done.Change.Amount, receipt.Document.Key.Value,
-            receipt.Document.IsContingency ? "contingency" : "normal", receipt.Document.Protocol, receipt.QrCode, receipt.ConsultationUrl), Json);
+            receipt.Document.IsContingency ? "contingency" : "normal", receipt.Document.Protocol, receipt.QrCode, receipt.ConsultationUrl);
 
-        // Sale, cash figures and the message to the cloud: together or not at all.
-        await using var connection = await db.OpenAsync(ct);
-        await using var tx = connection.BeginTransaction();
-        await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
-        await sales.AddAsync(done, response, tx, ct);
-        await outbox.EnqueueAsync(Message(edge, done.Id.Value, LocalApiEndpoints.SaleCompletedType, CloudPayload(body, done, evt, sequence), time), tx, ct);
-        await tx.CommitAsync(ct);
-
-        BusinessMetrics.SaleClosed(time.GetElapsedTime(started), receipt.Document.IsContingency ? "contingency" : "normal");
-        activity?.SetTag("fiscal.key", receipt.Document.Key.Value);
-        return LocalOutcome.Ok(response, StatusCodes.Status201Created);
+        var response = JsonSerializer.Serialize(receiptResponse, Json);
+        return (new PreparedSale(done, receiptResponse, response, CloudPayload(body, done, evt, sequence)), null);
     }
 
     private static List<NfceItem> Items(SaleCompleted sale, EdgeCatalog catalog, FiscalSettings fiscal) =>
