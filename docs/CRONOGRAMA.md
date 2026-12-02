@@ -110,7 +110,7 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 ## Fase 7 — Completar o varejo · 3 a 4 semanas
 
 - [x] Devolução e troca com nota de devolução e quarentena (ADR-0017): na cloud (regras, estoque em quarentena por motivo, estorno às formas originais, NF-e modelo 55 emitida pelo container Fiscal a partir da NFC-e autorizada) e no balcão offline (Store Edge registra, devolve o dinheiro, deixa o cartão como devido e sincroniza; troca = devolução em crédito + venda nova, as duas ou nenhuma) — ⏳ devolução entre lojas recusada explicitamente
-- [ ] Auditoria de vendas e fechamento do dia (batch EOD além do trickle)
+- [x] Auditoria de vendas e fechamento do dia (batch EOD além do trickle): no Store Edge, sangria, suprimento e conferência cega por meio de pagamento (ADR-0018), fechamento sincronizado e regravado na cloud contra os valores esperados dela; manifesto do dia enviado quando o dia passou e nenhum caixa ainda está nele, e auditoria venda a venda na cloud (`sales.day_audits`: faltando na cloud, desconhecida da loja, valor diferente) listada para a operação — ⏳ tela no Admin e fechamento automático por tempo (o agregado já tem `AutoClose`)
 - [ ] LGPD: réplica de cliente sob demanda, expurgo por categoria
 - [ ] Testes offline e chaos da lista do ADR-0030; integração através do PgBouncer
 
