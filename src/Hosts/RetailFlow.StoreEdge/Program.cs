@@ -133,6 +133,17 @@ builder.Services.AddSingleton<FiscalTransmissionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FiscalTransmissionWorker>());
 builder.Services.AddSingleton<EndOfDay>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EndOfDay>());
+
+// Retention by category (ADR-0027): each component purges its own tables, on its own rule.
+builder.Services.AddSingleton(builder.Configuration.GetSection("Retention").Get<RetentionSettings>() ?? new RetentionSettings());
+builder.Services.AddSingleton<OutboxRetention>();
+builder.Services.AddSingleton<ISyncHorizon>(sp => sp.GetRequiredService<OutboxRetention>());
+builder.Services.AddSingleton<IEdgeRetention>(sp => sp.GetRequiredService<OutboxRetention>());
+builder.Services.AddSingleton<IEdgeRetention, FiscalRetention>();
+builder.Services.AddSingleton<IEdgeRetention, SalesRetention>();
+builder.Services.AddSingleton<IEdgeRetention, CustomerRetention>();
+builder.Services.AddSingleton<RetentionWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionWorker>());
 builder.Services.AddHostedService<TelemetryBuffer>();
 
 var app = builder.Build();
