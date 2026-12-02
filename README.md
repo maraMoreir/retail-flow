@@ -127,6 +127,9 @@ src/
     RetailFlow.DeviceManagement  enrollment, device identity, edge-cloud contract window
     RetailFlow.ErpIntegration    canonical model, segregated ports, strategies, resolver,
                                  De-Para, reconciliation, divergence queue
+    RetailFlow.Customers (+ .Persistence)
+                                 LGPD: CPF kept only as an HMAC fingerprint (ADR-0027),
+                                 audited lookups, erasure by category, retention policy
   Platform/
     RetailFlow.Platform          persistence, messaging, resilience. Knows no module.
   Hosts/                         one per C4 container - the only place that composes modules
@@ -139,12 +142,16 @@ src/
     RetailFlow.ErpConnector      ERP adapters (SAP, Protheus, Sankhya) + sync orchestrator
     RetailFlow.StoreEdge         in the store: Local API, sale/cash sessions, replica,
                                  NFC-e emitter, signer, number ranges, contingency, TEF,
-                                 local outbox (SQLite), cloud sync, telemetry buffer
+                                 local outbox (SQLite), cloud sync, telemetry buffer,
+                                 customer cache, per-category data retention
 tests/
   RetailFlow.UnitTests           domain, coordination, ERP strategies, Store Edge on SQLite
-  RetailFlow.ArchitectureTests   module graph (ADR-0022) and container composition (C4)
-  RetailFlow.IntegrationTests    real Postgres via Testcontainers
-  RetailFlow.ChaosTests          resilience under dependency failure
+  RetailFlow.ArchitectureTests   module graph (ADR-0022), container composition (C4),
+                                 no personal data in logs or routes
+  RetailFlow.IntegrationTests    real Postgres behind PgBouncer (transaction mode) and
+                                 RabbitMQ, via Testcontainers
+  RetailFlow.ChaosTests          ADR-0030: link faults injected at the socket by a TCP
+                                 proxy (reset, blackhole, lost/cut response), SQLITE_BUSY
   RetailFlow.PerformanceTests
 docker/                          Keycloak realm, OTel Collector config
 docker-compose.yml               Postgres, PgBouncer, RabbitMQ, Redis, Object Storage (S3),
@@ -173,6 +180,9 @@ Code never lands on `main` directly: it goes through a pull request from `dev` i
 ## Roadmap
 
 Phase by phase, from skeleton to a complete POS: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
+Every phase is delivered on `dev`, including LGPD (customers, retention) and resilience
+(PgBouncer, chaos suite). Known gaps in chaos coverage — out-of-order messages, a process
+killed mid-saga, a nearly full disk, clock skew — are listed in ADR-0030.
 
 ## License
 
