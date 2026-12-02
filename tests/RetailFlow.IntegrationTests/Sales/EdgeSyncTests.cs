@@ -61,6 +61,38 @@ public sealed class EdgeSyncTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task AReturnDoneOffline_IsRecordedAtTheCountersTime_AfterItsSale()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId, returnId) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        var register = "R" + Random.Shared.Next(100, 999);
+        var returnedAt = DateTimeOffset.UtcNow.AddHours(-3); // the link was down for hours
+        var batch = Batch(sessionId, saleId, register).Append(new
+        {
+            id = 3L, aggregateId = returnId, type = "return.completed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                returnId, saleId, registerId = register,
+                items = new[] { new { saleLine = 1, quantity = 1m, reason = "regret" } },
+                consumer = new
+                {
+                    cpf = "12345678909", name = "MARIA DA SILVA", street = "Rua B", number = "20", district = "Vila Nova",
+                    cityCode = 3550308, city = "Sao Paulo", state = "SP", zipCode = "02002000",
+                },
+                returnedAt,
+            }, Web),
+        }).ToArray();
+
+        var first = await client.SendAsync(Sync(batch));
+        var resent = await client.SendAsync(Sync(batch));
+
+        Assert.Equal([201, 201, 201], (await first.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal([201, 201, 201], (await resent.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal(1, await api.CountAsync(
+            "select count(*) from returns.returns where id = @id and total = 12.90 and completed_at < now() - interval '2 hours'", ("id", returnId)));
+    }
+
+    [Fact]
     public async Task AnUnknownMessage_GetsAVerdict_AndDoesNotBlockTheOthers()
     {
         using var client = api.Client();

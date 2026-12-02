@@ -48,7 +48,8 @@ internal sealed record RecordReturnRequest(
     IReadOnlyList<RefundResultRequest>? Refunds = null,
     Guid? ApprovedBy = null,
     Guid? ExchangeId = null,
-    ReturnConsumerRequest? Consumer = null);
+    ReturnConsumerRequest? Consumer = null,
+    DateTimeOffset? ReturnedAt = null);
 
 /// <summary>
 /// The consumer, as the return NF-e names them (model 55 has a counterparty, address
@@ -113,21 +114,17 @@ internal sealed class ReturnRecorder(
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private static readonly Dictionary<string, ReturnReason> Reasons = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["defect"] = ReturnReason.Defect,
-        ["regret"] = ReturnReason.Regret,
-        ["divergence"] = ReturnReason.Divergence,
-        ["warranty"] = ReturnReason.Warranty,
-    };
-
     /// <summary>
     /// One transaction: idempotency key, the return, the refund transactions, the cash
     /// session's expected figures, the stock coming back (sellable or quarantine) and the
     /// ReturnCompletedV1 envelope. Returns of the same sale are serialised by a lock taken
     /// before the history is read.
     /// </summary>
-    public async Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken)
+    public Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, CancellationToken cancellationToken) =>
+        RecordAsync(store, request, fromStoreEdge: false, cancellationToken);
+
+    /// <param name="fromStoreEdge">Replayed from a Store Edge outbox: the counter's time is honoured (see <see cref="WhenOf"/>).</param>
+    public async Task<ApiOutcome> RecordAsync(StoreId store, IdempotentRequest request, bool fromStoreEdge, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         RecordReturnRequest? body;
@@ -154,7 +151,7 @@ internal sealed class ReturnRecorder(
             return shortCircuit;
         }
 
-        var (staged, failure) = await StageAsync(store, body!, asStoreCredit: false, time.GetUtcNow(), cancellationToken);
+        var (staged, failure) = await StageAsync(store, body!, asStoreCredit: false, WhenOf(body!, fromStoreEdge, time.GetUtcNow()), cancellationToken);
         if (failure is not null) return failure;
         var responseJson = JsonSerializer.Serialize(staged!.Response, Json);
 
@@ -263,65 +260,26 @@ internal sealed class ReturnRecorder(
 
     private (Return? Return, ApiOutcome? Failure) Build(RecordReturnRequest body, Sale sale, ReturnHistory history, Guid operatorId, DateTimeOffset now)
     {
-        var settings = options.Settings;
-        var started = Return.Start(ReturnId.From(body.ReturnId), sale, history, operatorId, now, body.ExchangeId);
-        if (started.IsFailure) return (null, ApiOutcome.From(started.Error));
-        var ret = started.Value;
-
-        foreach (var item in body.Items)
-        {
-            if (!Reasons.TryGetValue(item.Reason ?? string.Empty, out var reason))
-            {
-                return (null, ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.unknown_reason", item.Reason));
-            }
-
-            Quantity quantity;
-            try
-            {
-                quantity = Quantity.Of(item.Quantity);
-            }
-            catch (ArgumentOutOfRangeException ex)
-            {
-                return (null, ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.invalid_quantity", ex.Message));
-            }
-
-            var added = ret.AddItem(item.SaleLine, quantity, reason, settings);
-            if (added.IsFailure) return (null, ApiOutcome.From(added.Error));
-        }
-
-        var submitted = ret.Submit(settings);
-        if (submitted.IsFailure) return (null, ApiOutcome.From(submitted.Error));
-        if (ret.Status == ReturnStatus.AwaitingApproval)
-        {
-            if (body.ApprovedBy is not { } manager)
-            {
-                return (null, ApiOutcome.Conflict("returns.approval_required", $"Returns above {settings.ApprovalLimit:F2} need a manager's approval."));
-            }
-
-            var approved = ret.Approve(manager);
-            if (approved.IsFailure) return (null, ApiOutcome.From(approved.Error));
-        }
-
-        var completed = ret.Complete(now);
-        return completed.IsFailure ? (null, ApiOutcome.From(completed.Error)) : (ret, null);
+        var recorded = ReturnAtCounter.Record(
+            ReturnId.From(body.ReturnId), sale, history, operatorId,
+            body.Items.Select(i => new CountedItem(i.SaleLine, i.Quantity, i.Reason)),
+            body.ApprovedBy, body.ExchangeId, options.Settings, now);
+        return recorded.IsFailure ? (null, ApiOutcome.From(recorded.Error)) : (recorded.Value, null);
     }
 
     /// <summary>
-    /// The return NF-e cannot be issued without its counterparty, so a return without one is
-    /// refused here, at the counter, rather than discovered later by the Fiscal container.
-    /// The CPF never goes into the problem detail (ADR-0027).
+    /// When the return happened. A till calling the cloud directly is answered now, so now
+    /// it is. A Store Edge syncing its outbox may be days late: the counter's time is what
+    /// the regret window is measured against, never later than now (a clock ahead of the
+    /// cloud's is not trusted to extend the window).
     /// </summary>
-    private static ApiOutcome? ConsumerProblem(ReturnConsumerRequest? consumer)
-    {
-        if (consumer is null) return ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.consumer_required",
-            "The return NF-e names the consumer: CPF, name and address.");
-        if (!Cpf.IsValid(consumer.Cpf)) return ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.invalid_cpf");
+    public static DateTimeOffset WhenOf(RecordReturnRequest body, bool fromStoreEdge, DateTimeOffset now) =>
+        fromStoreEdge && body.ReturnedAt is { } at && at < now ? at : now;
 
-        string[] required = [consumer.Name, consumer.Street, consumer.Number, consumer.District, consumer.City, consumer.State, consumer.ZipCode];
-        return required.Any(string.IsNullOrWhiteSpace) || consumer.CityCode <= 0 || consumer.State.Length != 2 || consumer.ZipCode.Length != 8
-            ? ApiOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "returns.incomplete_address", "Name, street, number, district, city (IBGE code), state and ZIP are required.")
-            : null;
-    }
+    /// <summary>The counterparty the return NF-e needs, checked the way the Store Edge checks it (<see cref="Counterparty"/>).</summary>
+    private static ApiOutcome? ConsumerProblem(ReturnConsumerRequest? c) =>
+        Counterparty.ProblemOf(c is null ? null : new Counterparty(c.Cpf, c.Name, c.Street, c.Number, c.District, c.CityCode, c.City, c.State, c.ZipCode))
+            is { } error ? ApiOutcome.From(error) : null;
 
     private static ReturnCompletedV1 ToIntegrationEvent(
         Return completed, StoreId store, BusinessDate businessDate, IReadOnlyList<ReturnRefundResponse> refunds, ReturnConsumerRequest consumer,
@@ -338,7 +296,7 @@ internal sealed class ReturnRecorder(
         completed.Total.Amount,
         completed.CompletedAt ?? now,
         [.. completed.Items.Select(i => new ReturnCompletedV1.Item(
-            i.SaleLine, i.Product.Value, i.Quantity.Value, i.Reason.ToString().ToLowerInvariant(), i.ToQuarantine, i.Refund.Amount))],
+            i.SaleLine, i.Product.Value, i.Quantity.Value, ReturnAtCounter.CodeOf(i.Reason), i.ToQuarantine, i.Refund.Amount))],
         [.. refunds.Select(r => new ReturnCompletedV1.Refund(r.Method, r.Amount, r.Status))],
         new ReturnCompletedV1.ConsumerData(
             consumer.Cpf, consumer.Name, consumer.Street, consumer.Number, consumer.District, consumer.CityCode, consumer.City, consumer.State, consumer.ZipCode));
