@@ -102,7 +102,7 @@ internal sealed partial class CloudSyncWorker(
             if (unanswered.Length > 0) await outbox.RecordFailureAsync(unanswered, "no verdict", cancellationToken);
             return answered.Count;
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (LinkFailure.Is(ex))
         {
             // Offline is the normal case this component exists for, not an error.
             await outbox.RecordFailureAsync(ids, ex.Message, cancellationToken);
@@ -201,7 +201,7 @@ internal sealed partial class CloudSyncWorker(
         {
             await step();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        catch (Exception ex) when (LinkFailure.Is(ex) || ex is TaskCanceledException or System.Text.Json.JsonException)
         {
             LogStepOffline(logger, name);
         }
