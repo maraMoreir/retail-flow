@@ -46,7 +46,7 @@ internal sealed class CashDrawer(EdgeCashSessions sessions, LocalOutbox outbox, 
         {
             ArgumentNullException.ThrowIfNull(body);
             var amount = new Money(body.Amount, Currency.BRL);
-            var moved = body.Kind switch
+            var moved = body.Kind?.ToLowerInvariant() switch
             {
                 "withdrawal" => session.Withdraw(amount, body.Reason, body.AuthorizedBy, time.GetUtcNow()),
                 "supply" => session.Supply(amount, body.Reason, body.AuthorizedBy, time.GetUtcNow()),

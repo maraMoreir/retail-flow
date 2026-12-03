@@ -271,7 +271,7 @@ internal sealed class SaleRecorder(
 
     private static bool TryParseMethod(string? code, out PaymentMethod method)
     {
-        var match = StoredCodes.PaymentMethods.Where(kv => kv.Value == code).Select(kv => (KeyValuePair<PaymentMethod, string>?)kv).FirstOrDefault();
+        var match = StoredCodes.PaymentMethods.Where(kv => string.Equals(kv.Value, code, StringComparison.OrdinalIgnoreCase)).Select(kv => (KeyValuePair<PaymentMethod, string>?)kv).FirstOrDefault();
         method = match?.Key ?? default;
         return match is not null;
     }
