@@ -10,6 +10,12 @@ public sealed record DeviceRow(
 
 public sealed record DivergenceRow(Guid Id, string Kind, string Reference, string Detail, string Owner, DateTimeOffset DueAt);
 
+public sealed record CatalogProductRow(
+    string Code, string Description, string? Gtin, string Unit, string? Ncm, bool HasTax, string Source, bool Active,
+    decimal? Price, DateTimeOffset UpdatedAt);
+
+public sealed record CatalogPage(int Total, int Active, int Priced, int WithTax, IReadOnlyList<CatalogProductRow> Products);
+
 public sealed record EnrollmentToken(string Token, DateTimeOffset ExpiresAt);
 
 /// <summary>
@@ -33,6 +39,10 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
         using var response = await http.PostAsync(new Uri($"api/admin/v1/devices/{device}/revoke", UriKind.Relative), null, ct);
         response.EnsureSuccessStatusCode();
     }
+
+    public async Task<CatalogPage> CatalogAsync(string? search, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<CatalogPage>($"api/admin/v1/catalog/products?take=200&search={Uri.EscapeDataString(search ?? string.Empty)}", ct)
+        ?? new CatalogPage(0, 0, 0, 0, []);
 
     public async Task<IReadOnlyList<DivergenceRow>> DivergencesAsync(CancellationToken ct = default) =>
         await http.GetFromJsonAsync<List<DivergenceRow>>($"erp/v1/divergences?tenant={settings.TenantId}", ct) ?? [];
