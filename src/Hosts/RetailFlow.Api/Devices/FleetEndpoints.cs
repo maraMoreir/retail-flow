@@ -130,6 +130,13 @@ internal static class FleetEndpoints
 
         admin.MapPost("/rollouts", async (Release release, DeviceRegistry registry, CancellationToken ct) =>
         {
+            // JSON binding leaves a missing field null whatever the record says.
+            if (string.IsNullOrWhiteSpace(release.Version) || release.PackageUrl is not { IsAbsoluteUri: true }
+                || string.IsNullOrWhiteSpace(release.Sha256) || string.IsNullOrWhiteSpace(release.Signature))
+            {
+                return Results.Problem(statusCode: 400, title: "rollout.invalid", detail: "version, an absolute packageUrl, sha256 and signature are required.");
+            }
+
             await registry.StartRolloutAsync(release, ct);
             return Results.Created($"/admin/v1/rollouts/{release.Version}", release);
         });
