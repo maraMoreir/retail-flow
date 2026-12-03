@@ -86,6 +86,26 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
         await tx.CommitAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// A price snapshot finished: every active rule from that source it did not list is gone
+    /// from the ERP. Each one removed takes a new change sequence, so the stores receive it in
+    /// removedPriceRules and stop charging it. A rule listed but not yet arrived is not a row
+    /// yet, so nothing depends on which event lands first.
+    /// </summary>
+    public async Task CompletePriceSnapshotAsync(PriceSnapshotCompletedV1 snapshot, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
+        await using var command = new NpgsqlCommand("""
+            update store_catalog.price_rules set active = false, change_seq = nextval('store_catalog.change_seq')
+            where tenant_id = $1 and source = $2 and active and not (id = any($3))
+            """, connection);
+        command.Parameters.Add(new NpgsqlParameter { Value = snapshot.TenantId });
+        command.Parameters.Add(new NpgsqlParameter { Value = snapshot.Source });
+        command.Parameters.Add(new NpgsqlParameter { Value = snapshot.RuleIds.ToArray() });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
     private static async Task ExecAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql, CancellationToken cancellationToken, params object?[] values)
     {
         await using var command = new NpgsqlCommand(sql, connection, tx);

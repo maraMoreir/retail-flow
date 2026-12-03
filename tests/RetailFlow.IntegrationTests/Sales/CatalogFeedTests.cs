@@ -64,6 +64,33 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
         Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
     }
 
+    /// <summary>
+    /// A price the ERP no longer has leaves the stores: the snapshot's list decides, so a
+    /// rule it names that has not arrived yet survives, whatever the order of the events.
+    /// </summary>
+    [Fact]
+    public async Task APriceMissingFromTheSnapshot_IsRemovedFromTheStores_WhateverTheEventOrder()
+    {
+        using var client = api.Client();
+        var tenant = Guid.Parse("0196a1d4-0000-7000-8000-000000000001");
+        var code = "IT-" + Guid.NewGuid().ToString("N")[..8];
+        var (kept, ended, late) = ($"SAP:{code}:kept", $"SAP:{code}:ended", $"SAP:{code}:late");
+        using var scope = api.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+        CatalogChangedV1 Prices(params string[] ids) => new(Guid.CreateVersion7(), tenant, "SAP", [],
+            [.. ids.Select(id => new CatalogChangedV1.Price(id, code, 9.90m, DateTimeOffset.UtcNow.AddMinutes(-1), null))]);
+
+        await bus.InvokeAsync(Prices(kept, ended));
+        await bus.InvokeAsync(new PriceSnapshotCompletedV1(Guid.CreateVersion7(), tenant, "SAP", [kept, late])); // before "late" lands
+        await bus.InvokeAsync(Prices(late));
+
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.price_rules where id = '{ended}' and not active"));
+        Assert.Equal(2, await api.CountAsync($"select count(*) from store_catalog.price_rules where id in ('{kept}', '{late}') and active"));
+
+        var feed = await PollAsync(client, f => f.GetProperty("removedPriceRules").EnumerateArray().Any(r => r.GetString() == ended));
+        Assert.True(feed is not null, "the ended price never reached the stores as removed");
+    }
+
     /// <summary>Where the event stopped, when it did not reach the feed.</summary>
     private async Task<string> DiagnoseAsync(string code, CatalogChangedV1 change)
     {
