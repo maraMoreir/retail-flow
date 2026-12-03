@@ -6,7 +6,7 @@ namespace RetailFlow.Api.Catalog;
 
 internal sealed record CatalogProductRow(
     string Code, string Description, string? Gtin, string Unit, string? Ncm, bool HasTax, string Source, bool Active,
-    decimal? Price, DateTimeOffset UpdatedAt);
+    decimal? Price, int ValidPrices, DateTimeOffset UpdatedAt);
 
 internal sealed record CatalogPage(int Total, int Active, int Priced, int WithTax, IReadOnlyList<CatalogProductRow> Products);
 
@@ -47,7 +47,10 @@ internal static class CatalogAdminEndpoints
                 .Take(Math.Clamp(take ?? 100, 1, MaxTake))
                 .Select(p => new CatalogProductRow(
                     p.Code, p.Description, p.Gtin, p.Unit, p.Ncm, p.Tax != null, p.Source, p.Active,
-                    prices.Where(r => r.ProductCode == p.Code).OrderByDescending(r => r.ValidFrom).Select(r => (decimal?)r.Price).FirstOrDefault(),
+                    // What the till charges: with two list prices valid at once, the lower
+                    // (Lei 10.962/2004, PriceResolver) - not the newest.
+                    prices.Where(r => r.ProductCode == p.Code).Min(r => (decimal?)r.Price),
+                    prices.Count(r => r.ProductCode == p.Code),
                     p.UpdatedAt))
                 .ToListAsync(ct);
 
