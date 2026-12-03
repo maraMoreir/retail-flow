@@ -183,6 +183,7 @@ try
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
+    RetailFlow.Api.Catalog.CatalogAdminEndpoints.MapCatalogAdminEndpoints(app);
     RetailFlow.Api.Customers.CustomerEndpoints.MapCustomerEndpoints(app);
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
