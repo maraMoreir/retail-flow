@@ -15,12 +15,12 @@ public class ErpIntegrationTests
     private static readonly HttpClient Http = new() { BaseAddress = new Uri("http://erp.test/") };
 
     [Fact]
-    public void Sap_SyncsEverythingByDelta()
+    public void Sap_SyncsByDelta_ExceptPrices_WhichHaveNoChangeTimestamp()
     {
         var pipeline = CapabilityResolver.Resolve(new SapAdapter(Http));
 
         Assert.Equal(
-            [new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Price, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.Delta), new(SyncEntity.Customer, SyncMode.Delta)],
+            [new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Price, SyncMode.FullSnapshot), new(SyncEntity.Stock, SyncMode.Delta), new(SyncEntity.Customer, SyncMode.Delta)],
             pipeline.Steps);
         Assert.True(pipeline.PublishesSales);
     }

@@ -9,10 +9,11 @@ using RetailFlow.ErpIntegration.Ports;
 namespace RetailFlow.ErpConnector.Adapters;
 
 /// <summary>
-/// SAP S/4HANA over OData v2 (C4: "SAP · REST / IDoc"), all four ports by delta.
+/// SAP S/4HANA over OData v2 (C4: "SAP · REST / IDoc"): catalog, stock and customers by
+/// delta, prices by full snapshot.
 ///
-/// Read side: A_Product with its descriptions, and the sales pricing condition records,
-/// filtered by LastChangeDateTime. Brazilian fiscal fields (NCM, CEST, the tax matrix)
+/// Read side: A_Product with its descriptions, filtered by LastChangeDateTime, and the
+/// sales pricing condition records, which have no change timestamp. Brazilian fiscal fields (NCM, CEST, the tax matrix)
 /// live in each customer's extension fields (YY1_*) - the names below are the ones this
 /// connector's contract asks the customer to expose, validated per customer in
 /// homologação. Write side: the customer's sales inbound service (IDoc or API), behind
@@ -30,7 +31,7 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
     public ErpCapabilities Capabilities { get; } = new()
     {
         Catalog = SyncMode.Delta,
-        Pricing = SyncMode.Delta,
+        Pricing = SyncMode.FullSnapshot,
         Stock = SyncMode.Delta,
         Customers = SyncMode.Delta,
         PublishesSales = true,
@@ -58,21 +59,30 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
         return Next(items, rows, since, skip, more, "LastChangeDateTime");
     }
 
+    /// <summary>
+    /// Sales prices are a full snapshot: the standard pricing API carries no change
+    /// timestamp (only the record's CreationDate, which a price change does not touch), as a
+    /// real S/4HANA 2020 showed. Only material prices are asked for - PR00, and VKP0 where
+    /// SAP Retail is active - since the same entity also holds taxes (MWST), discounts and
+    /// freight. A deleted record is skipped.
+    /// </summary>
     public async Task<Page<PriceEntry>> GetPricesAsync(string? watermark, CancellationToken cancellationToken = default)
     {
-        var (since, skip) = Position(watermark);
+        var (_, skip) = Position(watermark);
         var url = $"API_SLSPRICINGCONDITIONRECORD_SRV/A_SlsPrcgCndnRecdValidity?$format=json&$expand=to_SlsPrcgConditionRecord" +
-                  $"&$orderby=LastChangeDateTime&$top={PageSize}&$skip={skip}" +
-                  (since is null ? string.Empty : $"&$filter=LastChangeDateTime gt datetimeoffset'{since}'");
+                  $"&$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''" +
+                  $"&$orderby=ConditionRecord&$top={PageSize}&$skip={skip}";
         var (rows, more) = await ODataAsync(url, cancellationToken);
 
-        var items = rows.Select(r => new PriceEntry(
-            r.GetProperty("Material").GetString()!,
-            decimal.Parse(r.GetProperty("to_SlsPrcgConditionRecord").GetProperty("ConditionRateValue").GetString()!, CultureInfo.InvariantCulture),
-            ODataDate(r.GetProperty("ConditionValidityStartDate").GetString()!),
-            r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null)).ToList();
+        var items = rows
+            .Where(r => !(r.GetProperty("to_SlsPrcgConditionRecord").TryGetProperty("ConditionIsDeleted", out var deleted) && deleted.ValueKind == JsonValueKind.True))
+            .Select(r => new PriceEntry(
+                r.GetProperty("Material").GetString()!,
+                decimal.Parse(r.GetProperty("to_SlsPrcgConditionRecord").GetProperty("ConditionRateValue").GetString()!, CultureInfo.InvariantCulture),
+                ODataDate(r.GetProperty("ConditionValidityStartDate").GetString()!),
+                r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null)).ToList();
 
-        return Next(items, rows, since, skip, more, "LastChangeDateTime");
+        return new Page<PriceEntry>(items, $"|{skip + rows.Count}", !more);
     }
 
     public async Task<Page<StockEntry>> GetStockAsync(string? watermark, CancellationToken cancellationToken = default)

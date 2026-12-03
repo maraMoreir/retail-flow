@@ -71,15 +71,36 @@ public class ErpContractTests
     }
 
     [Fact]
-    public async Task Sap_Prices_TreatTheOpenEndedValidityAsNoEnd()
+    public async Task Sap_Prices_TreatTheOpenEndedValidityAsNoEnd_AndSkipDeletedRecords()
     {
         var sap = new SapAdapter(Http(new Replay(_ => Json(Recorded("sap-prices.json")))));
 
-        var prices = (await sap.GetPricesAsync(null)).Items;
+        var page = await sap.GetPricesAsync(null);
+        var prices = page.Items;
 
-        Assert.Equal([12.90m, 9.90m], prices.Select(p => p.UnitPrice));
+        Assert.Equal([12.90m, 9.90m], prices.Select(p => p.UnitPrice)); // the third is ConditionIsDeleted
         Assert.Null(prices[0].ValidTo); // 9999-12-31 in SAP
         Assert.NotNull(prices[1].ValidTo);
+        Assert.True(page.IsLast);
+    }
+
+    /// <summary>
+    /// The validity entity has no LastChangeDateTime (a real S/4HANA 2020 answers 400 to a
+    /// filter on it) and also holds taxes, discounts and freight: prices are a snapshot of
+    /// the material price conditions only.
+    /// </summary>
+    [Fact]
+    public async Task Sap_Prices_AreASnapshotOfMaterialPriceConditions()
+    {
+        var replay = new Replay(_ => Json(Recorded("sap-prices.json")));
+        var sap = new SapAdapter(Http(replay));
+
+        await sap.GetPricesAsync(null);
+
+        Assert.Equal(SyncMode.FullSnapshot, sap.Capabilities.Pricing);
+        var asked = Assert.Single(replay.Asked);
+        Assert.DoesNotContain("LastChangeDateTime", asked, StringComparison.Ordinal);
+        Assert.Contains("$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''", asked, StringComparison.Ordinal);
     }
 
     [Theory]
