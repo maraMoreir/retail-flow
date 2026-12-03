@@ -104,6 +104,69 @@ including the bad ones.
 
 ---
 
+## Connecting to SAP S/4HANA
+
+The SAP adapter reads four standard OData v2 APIs and never touches the HANA database
+directly. In a real rollout, each step below belongs to a different team on the
+customer's side. The **Who** column shows which one.
+
+| Service | Used for |
+|---|---|
+| `API_PRODUCT_SRV` | Catalog (`A_Product` + descriptions) |
+| `API_SLSPRICINGCONDITIONRECORD_SRV` | Prices (`A_SlsPrcgCndnRecdValidity`, conditions `PR00` / `VKP0`, full snapshot: the API has no change timestamp) |
+| `API_MATERIAL_STOCK_SRV` | Stock (`A_MatlStkInAcctMod`) |
+| `API_BUSINESS_PARTNER` | Customers (`A_BusinessPartner`, people with a CPF only) |
+
+| # | Step | Who | How |
+|---|---|---|---|
+| 1 | Confirm the release | Basis | *System → Status → component information*: `S4CORE` 105 (2020) or later. On ECC (`SAP_APPL` only), these APIs do not exist. |
+| 2 | Decide the route | Integration architect (PI/PO, CPI) | Direct to the S/4 Gateway, or through the customer's middleware when policy says every external system goes through it. Through PI/PO or CPI, the iFlow exposes the same four resources and `BaseUrl` points at the middleware. |
+| 3 | Activate the OData services | Basis (SAP Gateway admin) | `/IWFND/MAINT_SERVICE` → *Add Service* (*Inserir serviço*): system alias `LOCAL`, technical service name as above, *Local Object* or a transport request. One per service. |
+| 4 | Test inside SAP | Basis | `/IWFND/GW_CLIENT`: `GET /sap/opu/odata/sap/API_PRODUCT_SRV/A_Product?$top=5&$format=json` → `200`. A `403` with `/IWFND/MED/170` means the service is not activated yet. |
+| 5 | Expose HTTPS | Basis + network | HTTPS port in `SMICM` (*Goto → Services*), a CA-signed certificate (`STRUST`), and usually SAP Web Dispatcher plus a firewall rule restricted to the connector's egress IP. |
+| 6 | Create the technical user | SAP Security (GRC) | User type *System*, so it cannot log in through SAP GUI. A `PFCG` role with `S_SERVICE` for the four services and read-only authorizations on the underlying objects. **Never `SAP_ALL`.** |
+| 7 | Expose the Brazilian fiscal fields | Functional (MM / fiscal) as key user | Fiori app *Custom Fields*: `YY1_NCM_PRD`, `YY1_CEST_PRD`, `YY1_ICMS_CST_PRD` and friends on the product, enabled for `API_PRODUCT_SRV`. Without them, products arrive with no tax matrix. |
+| 8 | Maintain prices and customers | Functional (SD) | Sales pricing condition records for the store's sales organization, and business partners of category 1 with tax type `BR2` (CPF). |
+| 9 | Build the sales inbound service | ABAP developer | `ZRETAILFLOW_SALES_SRV` (SEGW or RAP): `POST /Sales` creates the sale, idempotent by the `Idempotency-Key` header, and `GET /Sales?$filter=BusinessDate eq ...` lists a day's sales for the daily reconciliation. It is the only custom object, and the standard APIs cover everything else. Until it exists, publishing and reconciliation fail with a `403` and the read side keeps working. |
+| 10 | Configure the connector | RetailFlow | One `Erp:Clients` entry per tenant. Secrets live in user-secrets in development and in the environment or a vault in production. Never in appsettings. |
+
+```powershell
+cd src/Hosts/RetailFlow.ErpConnector
+dotnet user-secrets set "Erp:Clients:0:TenantId" "<tenant id>"
+dotnet user-secrets set "Erp:Clients:0:Adapter"  "SAP"
+dotnet user-secrets set "Erp:Clients:0:BaseUrl"  "https://<host>:<port>/sap/opu/odata/sap/"
+dotnet user-secrets set "Erp:Clients:0:Client"   "<mandante>"
+dotnet user-secrets set "Erp:Clients:0:Username" "<technical user>"
+dotnet user-secrets set "Erp:Clients:0:Password" "<password>"
+```
+
+The connector sends the mandante as the `sap-client` header and the user with Basic
+authentication on every call. A username without a password stops it at boot.
+
+**Validated against a real system:** an S/4HANA 2020 (`S4CORE` 105) training system,
+mandante 400. Steps 1, 3, 4 and 10 were done by hand, and the first sync brought in:
+
+| Entity | Result |
+|---|---|
+| Catalog | 380 products. The next cycle returned 0, so the delta works. |
+| Prices | 10 `PR00` / `VKP0` conditions |
+| Stock | 53 material × plant rows |
+| Customers | 0. The training data has no business partner with a CPF (`BR2`). |
+| Sales reconciliation | `403`: step 9 not built |
+
+The real system also surfaced two bugs that the recorded responses had hidden. Both are
+fixed and covered by tests:
+
+- The pricing query filtered on a `LastChangeDateTime` that the entity does not have.
+- That entity also returns taxes (`MWST`), discounts and freight alongside prices.
+
+That lab differs from production in two ways: its user has `SAP_ALL` (step 6 is
+skipped) and the Gateway answers plain HTTP (step 5 is skipped). Neither is acceptable
+outside a lab. CI never depends on it: the contract tests replay recorded SAP responses
+(ADR-0030), now in the real payload shape.
+
+---
+
 ## Project structure
 
 Mirrors the C4 model (`docs/DesignDocs`, `retail-flow.drawio`): one host per container,
