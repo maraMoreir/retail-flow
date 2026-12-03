@@ -10,7 +10,7 @@
 <section class="toolbar">
     <label>
         Loja
-        <input @bind="_store" placeholder="id da loja (uuid)" />
+        <input @bind="_store" @bind:event="oninput" placeholder="id da loja (uuid)" />
     </label>
     <button @onclick="IssueTokenAsync" disabled="@(!Guid.TryParse(_store, out _))">Gerar token de enrollment</button>
     <button class="secondary" @onclick="LoadAsync">Atualizar</button>
