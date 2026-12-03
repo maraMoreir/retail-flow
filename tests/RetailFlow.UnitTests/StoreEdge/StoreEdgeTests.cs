@@ -36,7 +36,7 @@ public sealed class StoreEdgeTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        SqliteConnection.ClearAllPools();
+        _db.ClearPool();
         foreach (var f in new[] { _file, _file + "-wal", _file + "-shm" })
         {
             if (File.Exists(f)) File.Delete(f);

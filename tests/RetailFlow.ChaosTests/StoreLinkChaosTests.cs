@@ -66,7 +66,7 @@ public sealed class StoreLinkChaosTests : IAsyncLifetime
         _sync.Dispose();
         await _link.DisposeAsync();
         await _cloud.DisposeAsync();
-        SqliteConnection.ClearAllPools();
+        _db.ClearPool();
         foreach (var f in new[] { _file, _file + "-wal", _file + "-shm" })
         {
             if (File.Exists(f)) File.Delete(f);
