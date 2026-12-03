@@ -141,11 +141,39 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
     private async Task<(List<JsonElement> Rows, bool More)> ODataAsync(string url, CancellationToken cancellationToken)
     {
         using var response = await http.GetAsync(new Uri(url, UriKind.Relative), cancellationToken);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+        {
+            // SAP says why in the body (error.message.value): without it a 400 is a guess.
+            throw new HttpRequestException(
+                $"SAP answered {(int)response.StatusCode} for {url.Split('?')[0]}: {ErrorOf(await response.Content.ReadAsStringAsync(cancellationToken))}",
+                null, response.StatusCode);
+        }
+
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var d = doc.RootElement.GetProperty("d");
         var rows = d.GetProperty("results").EnumerateArray().Select(e => e.Clone()).ToList();
         return (rows, d.TryGetProperty("__next", out _));
+    }
+
+    /// <summary>The OData v2 error message, or the start of whatever came back (an HTML page from the ICM).</summary>
+    internal static string ErrorOf(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var error)
+                && error.TryGetProperty("message", out var message)
+                && message.TryGetProperty("value", out var value))
+            {
+                return value.GetString() ?? string.Empty;
+            }
+        }
+        catch (JsonException)
+        {
+            // not JSON: XML error or an HTML page
+        }
+
+        return body.Length > 300 ? body[..300] : body;
     }
 
     private static Page<T> Next<T>(List<T> items, List<JsonElement> rows, string? since, int skip, bool more, string changeField)
