@@ -49,7 +49,7 @@ var edgeOptions = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<
 var telemetry = new EdgeTelemetry
 {
     Endpoint = builder.Configuration.GetValue("Telemetry:Export", true) ? new Uri(edgeOptions.GatewayUrl, "otlp/") : null,
-    BufferPath = builder.Configuration["Telemetry:BufferPath"] ?? "telemetry",
+    BufferPath = builder.Configuration["Telemetry:BufferPath"] ?? "telemetry-buffer", // not "telemetry": on Windows that is the Telemetry/ source folder
     BufferMaxBytes = builder.Configuration.GetValue("Telemetry:BufferMaxBytes", 200L * 1024 * 1024),
     StoreId = edgeOptions.StoreId,
     DeviceId = edgeOptions.DeviceId,
