@@ -1,0 +1,92 @@
+@page "/catalogo"
+@using System.Globalization
+@using RetailFlow.Admin.Gateway
+@inject GatewayClient Gateway
+
+<PageTitle>Catálogo · RetailFlow Admin</PageTitle>
+
+<h1>Catálogo</h1>
+<p>A réplica do catálogo como chegou do ERP, com o preço de lista vigente. Somente leitura: quem manda no catálogo é o ERP. Produto sem classificação fiscal não vai para as lojas, porque não daria para emitir a NFC-e.</p>
+
+<section class="toolbar">
+    <input @bind="_search" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="código, descrição ou GTIN" />
+    <button class="secondary" @onclick="LoadAsync">Buscar</button>
+    @if (_page is not null)
+    {
+        <span class="muted">@_page.Active ativos de @_page.Total · @_page.Priced com preço vigente · @_page.WithTax com classificação fiscal</span>
+    }
+</section>
+
+@if (_error is not null)
+{
+    <p class="error">@_error</p>
+}
+
+@if (_page is null)
+{
+    if (_error is null)
+    {
+        <p class="muted">Carregando…</p>
+    }
+}
+else if (_page.Products.Count == 0)
+{
+    <p class="muted">@(string.IsNullOrWhiteSpace(_search) ? "Nenhum produto ainda: o primeiro ciclo do ERP Connector ainda não chegou." : "Nenhum produto encontrado.")</p>
+}
+else
+{
+    <table>
+        <thead>
+            <tr><th>Código</th><th>Descrição</th><th>GTIN</th><th>Un.</th><th>NCM</th><th>Preço</th><th>Origem</th><th>Situação</th></tr>
+        </thead>
+        <tbody>
+            @foreach (var p in _page.Products)
+            {
+                <tr class="@(p.Active && p.HasTax ? null : "attention")">
+                    <td><code>@p.Code</code></td>
+                    <td>@p.Description</td>
+                    <td>@p.Gtin</td>
+                    <td>@p.Unit</td>
+                    <td>@p.Ncm</td>
+                    <td>@(p.Price is { } price ? price.ToString("C", PtBr) : "—")</td>
+                    <td>@p.Source</td>
+                    <td>@Status(p)</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (_page.Products.Count == 200)
+    {
+        <p class="muted">Mostrando os primeiros 200. Use a busca para encontrar o resto.</p>
+    }
+}
+
+@code {
+    private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
+    private CatalogPage? _page;
+    private string? _search;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _page = await Gateway.CatalogAsync(_search);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"Gateway indisponível ou recusou a chamada: {ex.Message}";
+        }
+    }
+
+    private Task SearchOnEnter(KeyboardEventArgs e) => e.Key == "Enter" ? LoadAsync() : Task.CompletedTask;
+
+    private static string Status(CatalogProductRow p) =>
+        !p.Active ? "Removido no ERP"
+        : !p.HasTax ? "Sem classificação fiscal: não vai para as lojas"
+        : p.Price is null ? "Sem preço vigente"
+        : "Vendável";
+}
