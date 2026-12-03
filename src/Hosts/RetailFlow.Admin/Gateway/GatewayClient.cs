@@ -12,7 +12,7 @@ public sealed record DivergenceRow(Guid Id, string Kind, string Reference, strin
 
 public sealed record CatalogProductRow(
     string Code, string Description, string? Gtin, string Unit, string? Ncm, bool HasTax, string Source, bool Active,
-    decimal? Price, DateTimeOffset UpdatedAt);
+    decimal? Price, int ValidPrices, DateTimeOffset UpdatedAt);
 
 public sealed record CatalogPage(int Total, int Active, int Priced, int WithTax, IReadOnlyList<CatalogProductRow> Products);
 

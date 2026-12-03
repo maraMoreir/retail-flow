@@ -85,8 +85,9 @@ else
     private Task SearchOnEnter(KeyboardEventArgs e) => e.Key == "Enter" ? LoadAsync() : Task.CompletedTask;
 
     private static string Status(CatalogProductRow p) =>
-        !p.Active ? "Removido no ERP"
+        (!p.Active ? "Removido no ERP"
         : !p.HasTax ? "Sem classificação fiscal: não vai para as lojas"
         : p.Price is null ? "Sem preço vigente"
-        : "Vendável";
+        : "Vendável")
+        + (p.Active && p.ValidPrices > 1 ? $" · {p.ValidPrices} preços vigentes no ERP: vale o menor (Lei 10.962)" : string.Empty);
 }
