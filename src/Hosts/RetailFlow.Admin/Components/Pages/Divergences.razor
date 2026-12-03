@@ -48,7 +48,7 @@ else
                     <td>@d.Owner</td>
                     <td>@d.DueAt.ToLocalTime().ToString("dd/MM HH:mm")@(Overdue(d) ? " · vencida" : "")</td>
                     <td class="resolve">
-                        <input @bind="_notes[d.Id]" placeholder="como foi resolvida" />
+                        <input @bind="_notes[d.Id]" @bind:event="oninput" placeholder="como foi resolvida" />
                         <button @onclick="() => ResolveAsync(d.Id)" disabled="@string.IsNullOrWhiteSpace(_notes.GetValueOrDefault(d.Id))">Fechar</button>
                     </td>
                 </tr>
