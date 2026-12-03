@@ -70,6 +70,18 @@ internal sealed class LocalDatabase
         return connection;
     }
 
+    /// <summary>
+    /// Closes this file's pooled connections, so the file can be deleted or replaced. Only
+    /// this file's pool: SqliteConnection.ClearAllPools disposes every idle connection in the
+    /// process, and one being handed out to another database at that instant arrives with
+    /// its handle already disposed (ObjectDisposedException on the first command).
+    /// </summary>
+    public void ClearPool()
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        SqliteConnection.ClearPool(connection);
+    }
+
     /// <summary>Another file under the same key - for snapshots, which must be as unreadable as the original.</summary>
     public string ConnectionStringFor(string dataSource) =>
         new SqliteConnectionStringBuilder { DataSource = dataSource, Password = _key, Pooling = false }.ToString();

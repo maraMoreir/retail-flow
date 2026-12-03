@@ -22,9 +22,13 @@ internal static class EdgeTestDatabase
 
     public static LocalDatabase Create(string file, string key = Key) => new(file, key, Schemas);
 
-    public static void Delete(string file)
+    /// <summary>
+    /// Releases this database's pooled connections - never ClearAllPools, which would pull
+    /// connections out from under the test classes running in parallel - and deletes its files.
+    /// </summary>
+    public static void Delete(LocalDatabase db, string file)
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        db.ClearPool();
         foreach (var f in new[] { file, file + "-wal", file + "-shm" })
         {
             if (File.Exists(f)) File.Delete(f);

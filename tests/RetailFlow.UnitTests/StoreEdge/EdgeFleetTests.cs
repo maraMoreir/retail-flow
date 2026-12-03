@@ -37,7 +37,7 @@ public sealed class EdgeFleetTests : IAsyncLifetime
     public Task DisposeAsync()
     {
         _publisher.Dispose();
-        SqliteConnection.ClearAllPools();
+        _db.ClearPool();
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { } // best effort on Windows
         return Task.CompletedTask;
     }

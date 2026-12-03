@@ -31,7 +31,7 @@ public sealed class EdgeRetentionTests : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        EdgeTestDatabase.Delete(_file);
+        EdgeTestDatabase.Delete(_db, _file);
         return Task.CompletedTask;
     }
 

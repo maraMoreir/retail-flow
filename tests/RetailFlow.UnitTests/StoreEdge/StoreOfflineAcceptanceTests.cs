@@ -113,7 +113,7 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
     public Task DisposeAsync()
     {
-        EdgeTestDatabase.Delete(_file);
+        EdgeTestDatabase.Delete(_db, _file);
         return Task.CompletedTask;
     }
 
