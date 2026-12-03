@@ -91,6 +91,24 @@ public sealed class EdgeFleetTests : IAsyncLifetime
         Assert.Equal(["t1", "t1", "t2"], seen);
     }
 
+    [Fact]
+    public async Task TheTokenHandler_AlsoSignsSynchronousSends_AsTheOtlpExporterMakesThem()
+    {
+        var identity = await EnrolledAsync();
+        var factory = new Factory(_ => Json(HttpStatusCode.OK, new { accessToken = "t1", expiresIn = 900 }));
+        string? seen = null;
+        using var handler = new DeviceTokenHandler(identity, factory, _clock)
+        {
+            InnerHandler = new Stub(r => { seen = r.Headers.Authorization?.Parameter; return new HttpResponseMessage(HttpStatusCode.OK); }),
+        };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://gateway.test/") };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("otlp/v1/logs", UriKind.Relative));
+        using var response = client.Send(request);
+
+        Assert.Equal("t1", seen);
+    }
+
     // --- update agent -----------------------------------------------------------------
 
     [Fact]
@@ -269,6 +287,8 @@ public sealed class EdgeFleetTests : IAsyncLifetime
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(respond(request));
+
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
     }
 
     private sealed class FixedHealth(bool passes) : IStagedHealthCheck

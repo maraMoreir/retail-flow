@@ -118,6 +118,22 @@ internal sealed class DeviceTokenHandler(EdgeIdentity identity, IHttpClientFacto
         return await base.SendAsync(request, cancellationToken);
     }
 
+    /// <summary>
+    /// The OTLP exporter sends synchronously, and DelegatingHandler.Send goes straight to the
+    /// inner handler: without this override every telemetry export left without a token and
+    /// the gateway answered 401. It runs on the exporter's own background thread.
+    /// </summary>
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (identity.CurrentAsync(cancellationToken).GetAwaiter().GetResult() is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", TokenAsync(cancellationToken).GetAwaiter().GetResult());
+        }
+
+        return base.Send(request, cancellationToken);
+    }
+
     private async Task<string> TokenAsync(CancellationToken ct)
     {
         if (_token is not null && time.GetUtcNow() < _expires - TimeSpan.FromMinutes(2)) return _token;
