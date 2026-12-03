@@ -27,6 +27,20 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .Enrich.WithProperty("Application", "RetailFlow.StoreEdge")
     .WriteTo.Console(), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
+// The enrolled identity (ADR-0026) decides which device and store this is: --enroll wrote it
+// into the encrypted database. Configuration names them only on a machine not enrolled yet;
+// otherwise the Edge would sync, lease numbers and report as a device the cloud never met.
+var configured = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
+if (!string.IsNullOrWhiteSpace(configured.DatabaseKey)
+    && await EdgeIdentity.ReadEnrolledAsync(configured.DatabasePath, configured.DatabaseKey) is { } enrolled)
+{
+    builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        [$"{EdgeOptions.SectionName}:{nameof(EdgeOptions.DeviceId)}"] = enrolled.Device.ToString(),
+        [$"{EdgeOptions.SectionName}:{nameof(EdgeOptions.StoreId)}"] = enrolled.Store.ToString(),
+    });
+}
+
 builder.Services.Configure<EdgeOptions>(builder.Configuration.GetSection(EdgeOptions.SectionName));
 
 // Telemetry (ADR-0013): OTLP through the gateway with the device token, buffered on disk
@@ -166,6 +180,12 @@ if (Array.IndexOf(args, "--enroll") is var at and >= 0 && at + 1 < args.Length)
     var device = await identity.EnrollAsync(app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(DeviceTokenHandler.AnonymousClient), args[at + 1]);
     Console.WriteLine($"Enrolled as device {device}.");
     return 0;
+}
+
+if (app.Services.GetRequiredService<IOptions<EdgeOptions>>().Value.DeviceId == Guid.Empty)
+{
+    await Console.Error.WriteLineAsync("This Edge is not enrolled. Run it once with --enroll <token> (Admin > Dispositivos).");
+    return 2;
 }
 
 app.MapLocalApi();

@@ -45,6 +45,18 @@ internal sealed class EdgeIdentity(LocalDatabase database, TimeProvider time)
         return loaded is { } l ? (l.Device, l.Store) : null;
     }
 
+    /// <summary>
+    /// The identity --enroll wrote, read at startup before the container is built: it is the
+    /// source of truth for which device and store this is, so the sync, the number ranges and
+    /// the telemetry all speak for the device the cloud issued tokens to.
+    /// </summary>
+    public static async Task<(Guid Device, Guid Store)?> ReadEnrolledAsync(string dataSource, string key, CancellationToken ct = default)
+    {
+        var database = new LocalDatabase(dataSource, key, [new DeviceSchema()]);
+        await database.EnsureCreatedAsync(ct);
+        return await new EdgeIdentity(database, TimeProvider.System).CurrentAsync(ct);
+    }
+
     /// <summary>First run: the technician types the Admin's token; the key is born here.</summary>
     public async Task<Guid> EnrollAsync(HttpClient anonymousGateway, string enrollmentToken, CancellationToken ct = default)
     {
