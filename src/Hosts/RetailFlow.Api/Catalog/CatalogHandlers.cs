@@ -17,6 +17,12 @@ public static class CatalogChangedHandler
         replica.ApplyAsync(change, cancellationToken);
 }
 
+public static class PriceSnapshotCompletedHandler
+{
+    public static Task Handle(PriceSnapshotCompletedV1 snapshot, CatalogReplica replica, CancellationToken cancellationToken) =>
+        replica.CompletePriceSnapshotAsync(snapshot, cancellationToken);
+}
+
 public static class CatalogSnapshotCompletedHandler
 {
     public static Task Handle(CatalogSnapshotCompletedV1 snapshot, CatalogReplica replica, CancellationToken cancellationToken) =>

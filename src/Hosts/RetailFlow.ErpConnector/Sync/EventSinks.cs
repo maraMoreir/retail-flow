@@ -47,6 +47,9 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
             ? Task.CompletedTask
             : bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, [], [.. items.Select(Price)])).AsTask();
 
+    private Task PublishPriceSnapshotAsync(TenantId client, IEnumerable<string> ruleIds) =>
+        bus.PublishAsync(new PriceSnapshotCompletedV1(Guid.CreateVersion7(), client.Value, source, [.. ruleIds.Order(StringComparer.Ordinal)])).AsTask();
+
     private async Task PublishCustomersAsync(TenantId client, IReadOnlyList<CustomerEntry> items, CancellationToken ct)
     {
         if (items.Count == 0) return;
@@ -85,14 +88,33 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
         public Task CompleteSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => owner.SnapshotCompletedAsync(client);
     }
 
+    /// <summary>
+    /// In a snapshot, collects every rule id it publishes; at the end, tells the replica that
+    /// these are all of them, so prices the ERP no longer has stop being charged. A snapshot
+    /// that dies halfway never completes (FullSnapshotStrategy), so it removes nothing.
+    /// </summary>
     private sealed class PriceSink(EventSinks owner) : IReplicaSink<PriceEntry>
     {
-        public Task UpsertAsync(TenantId client, IReadOnlyList<PriceEntry> items, CancellationToken cancellationToken = default) =>
-            owner.PublishPricesAsync(client, items, cancellationToken);
+        private HashSet<string>? _seen;
 
-        public Task BeginSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task UpsertAsync(TenantId client, IReadOnlyList<PriceEntry> items, CancellationToken cancellationToken = default)
+        {
+            _seen?.UnionWith(items.Select(i => owner.Price(i).RuleId));
+            return owner.PublishPricesAsync(client, items, cancellationToken);
+        }
 
-        public Task CompleteSnapshotAsync(TenantId client, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task BeginSnapshotAsync(TenantId client, CancellationToken cancellationToken = default)
+        {
+            _seen = new HashSet<string>(StringComparer.Ordinal);
+            return Task.CompletedTask;
+        }
+
+        public Task CompleteSnapshotAsync(TenantId client, CancellationToken cancellationToken = default)
+        {
+            var seen = _seen ?? throw new InvalidOperationException("A price snapshot completed without having begun.");
+            _seen = null;
+            return owner.PublishPriceSnapshotAsync(client, seen);
+        }
     }
 
     private sealed class CustomerSink(EventSinks owner) : IReplicaSink<CustomerEntry>
