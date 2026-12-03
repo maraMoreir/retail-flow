@@ -14,11 +14,17 @@ internal static class NumberRangeEndpoints
 {
     public static IEndpointRouteBuilder MapNumberRangeEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/fiscal/v1/number-ranges/lease", async (LeaseRequest request, NumberRangeAllocator allocator, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/fiscal/v1/number-ranges/lease", async (LeaseRequest request, HttpContext http, NumberRangeAllocator allocator, IConfiguration configuration, CancellationToken ct) =>
         {
             if (request.DeviceId == Guid.Empty || request.Cnpj is not { Length: 14 } || request.Model is not (55 or 65))
             {
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid lease request");
+            }
+
+            // A device leases for itself only: the body names the device, the token proves it.
+            if (DeviceAuthentication.DeviceOf(http.User) != request.DeviceId)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "fiscal.device_mismatch", detail: "A device leases numbers for itself only.");
             }
 
             var tenant = TenantId.From(configuration.GetValue<Guid?>("Tenancy:TenantId")
@@ -36,7 +42,7 @@ internal static class NumberRangeEndpoints
             {
                 return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Series exhausted", detail: ex.Message);
             }
-        });
+        }).RequireAuthorization(DeviceAuthentication.Policy);
 
         return app;
     }

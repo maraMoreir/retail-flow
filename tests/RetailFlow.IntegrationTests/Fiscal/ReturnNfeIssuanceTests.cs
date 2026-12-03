@@ -55,6 +55,26 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
 
     public HttpClient Client() => _factory.CreateClient();
 
+    /// <summary>A client carrying the device token a Store Edge of <paramref name="store"/> would hold (ADR-0026).</summary>
+    public HttpClient DeviceClient(Guid device, Guid store)
+    {
+        var client = _factory.CreateClient();
+        var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+        {
+            Issuer = DeviceAuthentication.Issuer,
+            Audience = DeviceAuthentication.Issuer,
+            Claims = new Dictionary<string, object> { ["sub"] = device.ToString(), [DeviceAuthentication.StoreClaim] = store.ToString(), ["tenant"] = Tenant.ToString(), ["typ"] = "device" },
+            Expires = DateTime.UtcNow.AddMinutes(15),
+            SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
+                new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(DeviceSigningKey)),
+                Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256),
+        });
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    public const string DeviceSigningKey = "integration-only-device-token-signing-key-0001";
+
     public async Task InitializeAsync()
     {
         await Task.WhenAll(_postgres.StartAsync(), _rabbitMq.StartAsync(), _redis.StartAsync(), _s3.StartAsync());
@@ -73,6 +93,7 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
             builder.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
             builder.UseSetting("ObjectStorage:ServiceUrl", storage.ToString());
             builder.UseSetting("Tenancy:TenantId", Tenant.ToString());
+            builder.UseSetting("DeviceTokens:SigningKey", DeviceSigningKey);
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<ICertificateVault>(Vault);
@@ -118,7 +139,7 @@ public sealed class ReturnNfeIssuanceTests(FiscalHostFixture host) : IClassFixtu
 
         if (tenant.Value == FiscalHostFixture.Tenant)
         {
-            using var client = host.Client();
+            using var client = host.DeviceClient(Guid.CreateVersion7(), upload.StoreId);
             using var response = await client.PostAsJsonAsync("/fiscal/v1/documents", upload);
             Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         }
@@ -240,5 +261,37 @@ public sealed class ReturnNfeIssuanceTests(FiscalHostFixture host) : IClassFixtu
         Assert.Equal(1, _sefaz.Authorizations);
         Assert.Equal("225", await ScalarAsync<string>(
             "select sefaz_status from fiscal.documents where tenant_id = @t and reference_id = @r", tenant, completed.ReturnId));
+    }
+
+    // --- who may call Fiscal over HTTP ------------------------------------------------
+
+    [Fact]
+    public async Task ANumberRange_IsLeasedOnlyToTheDeviceInTheToken()
+    {
+        var device = Guid.CreateVersion7();
+        using var anonymous = host.Client();
+        using var itself = host.DeviceClient(device, Guid.CreateVersion7());
+        using var another = host.DeviceClient(Guid.CreateVersion7(), Guid.CreateVersion7());
+        var request = new { deviceId = device, cnpj = "12345678000195", model = 65, series = 41, size = 10 };
+
+        using var noToken = await anonymous.PostAsJsonAsync("/fiscal/v1/number-ranges/lease", request);
+        using var someoneElse = await another.PostAsJsonAsync("/fiscal/v1/number-ranges/lease", request);
+        using var leased = await itself.PostAsJsonAsync("/fiscal/v1/number-ranges/lease", request);
+
+        Assert.Equal(
+            (System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.Created),
+            (noToken.StatusCode, someoneElse.StatusCode, leased.StatusCode));
+    }
+
+    [Fact]
+    public async Task AStore_ArchivesOnlyItsOwnDocuments()
+    {
+        var (key, xml) = FiscalSamples.SignedNfce(host.Vault.A1, Interlocked.Increment(ref _number));
+        var upload = new NfceUpload(Guid.CreateVersion7(), key.Value, Guid.CreateVersion7(), FiscalSamples.SoldAt, "135260000000001", xml);
+        using var otherStore = host.DeviceClient(Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        using var response = await otherStore.PostAsJsonAsync("/fiscal/v1/documents", upload);
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
     }
 }
