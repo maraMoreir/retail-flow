@@ -71,7 +71,7 @@ public class ErpContractTests
     }
 
     [Fact]
-    public async Task Sap_Prices_TreatTheOpenEndedValidityAsNoEnd_AndSkipDeletedRecords()
+    public async Task Sap_Prices_EndAfterSapsLastValidDay_AndSkipDeletedRecords()
     {
         var sap = new SapAdapter(Http(new Replay(_ => Json(Recorded("sap-prices.json")))));
 
@@ -79,8 +79,8 @@ public class ErpContractTests
         var prices = page.Items;
 
         Assert.Equal([12.90m, 9.90m], prices.Select(p => p.UnitPrice)); // the third is ConditionIsDeleted
-        Assert.Null(prices[0].ValidTo); // 9999-12-31 in SAP
-        Assert.NotNull(prices[1].ValidTo);
+        Assert.Null(prices[0].ValidTo); // 31.12.9999 in SAP: open-ended
+        Assert.Equal(new DateTimeOffset(2025, 11, 24, 0, 0, 0, TimeSpan.Zero), prices[1].ValidTo); // SAP's 23.11 is inclusive: it stops as the 24th begins
         Assert.True(page.IsLast);
     }
 
@@ -101,6 +101,29 @@ public class ErpContractTests
         var asked = Assert.Single(replay.Asked);
         Assert.DoesNotContain("LastChangeDateTime", asked, StringComparison.Ordinal);
         Assert.Contains("$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''", asked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Customer eq", asked, StringComparison.Ordinal); // a real S/4HANA 2020 answers it with no rows at all
+    }
+
+    /// <summary>
+    /// Seen in a real S/4HANA 2020: a 53.00 for one customer (VK11 "Cliente/material") beside
+    /// the 99.00 list price of the same material. Only the list price is the shelf price.
+    /// </summary>
+    [Fact]
+    public async Task Sap_CustomerAndPriceListRecords_AreNotListPrices()
+    {
+        const string body = """
+            {"d":{"results":[
+              {"ConditionRecord":"0000019261","Material":"T-MS102","Customer":"T-S50A02","PriceListType":"","ConditionValidityStartDate":"/Date(1762473600000)/","ConditionValidityEndDate":"/Date(253402214400000)/","to_SlsPrcgConditionRecord":{"ConditionRateValue":"53.00"}},
+              {"ConditionRecord":"0000019300","Material":"T-MS102","Customer":"","PriceListType":"01","ConditionValidityStartDate":"/Date(1762473600000)/","ConditionValidityEndDate":"/Date(253402214400000)/","to_SlsPrcgConditionRecord":{"ConditionRateValue":"60.00"}},
+              {"ConditionRecord":"0000019348","Material":"T-MS102","Customer":"","PriceListType":"","ConditionValidityStartDate":"/Date(1764720000000)/","ConditionValidityEndDate":"/Date(253402214400000)/","to_SlsPrcgConditionRecord":{"ConditionRateValue":"99.00"}}
+            ]}}
+            """;
+        var sap = new SapAdapter(Http(new Replay(_ => Json(body))));
+
+        var page = await sap.GetPricesAsync(null);
+
+        Assert.Equal(99.00m, Assert.Single(page.Items).UnitPrice);
+        Assert.Equal("|3", page.Watermark); // the skipped records still count for the next page
     }
 
     [Fact]

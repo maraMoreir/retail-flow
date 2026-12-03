@@ -69,6 +69,12 @@ internal sealed class SapAdapter(HttpClient http, SapPricingScope? pricing = nul
     /// SAP Retail is active - since the same entity also holds taxes (MWST), discounts and
     /// freight. A deleted record is skipped.
     ///
+    /// Only list prices: the records with no customer and no price list. The same condition
+    /// type also holds prices negotiated with one customer (VK11 "Cliente/material") - a
+    /// real S/4HANA had one, cheaper than the list price; read as a list price, every
+    /// consumer at the till would have paid it, since the till charges the lower of two
+    /// valid prices (Lei 10.962).
+    ///
     /// A price belongs to a sales organization and distribution channel, and a tenant's
     /// stores sell through one of each: with a <see cref="SapPricingScope"/> only those are
     /// asked for. Each price keeps SAP's ConditionRecord as its key, so two prices for the
@@ -87,11 +93,16 @@ internal sealed class SapAdapter(HttpClient http, SapPricingScope? pricing = nul
 
         var items = rows
             .Where(r => !(r.GetProperty("to_SlsPrcgConditionRecord").TryGetProperty("ConditionIsDeleted", out var deleted) && deleted.ValueKind == JsonValueKind.True))
+            // Filtered here, not in $filter: a real S/4HANA 2020 answers "Customer eq ''"
+            // with no rows at all, list prices included.
+            .Where(r => Text(r, "Customer") is null && Text(r, "PriceListType") is null)
             .Select(r => new PriceEntry(
                 r.GetProperty("Material").GetString()!,
                 decimal.Parse(r.GetProperty("to_SlsPrcgConditionRecord").GetProperty("ConditionRateValue").GetString()!, CultureInfo.InvariantCulture),
                 ODataDate(r.GetProperty("ConditionValidityStartDate").GetString()!),
-                r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null,
+                // SAP's end date is inclusive (valid the whole day); a rule's ValidTo is the
+                // instant it stops - the start of the next day.
+                r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e).AddDays(1) : null,
                 Key(r))).ToList();
 
         return new Page<PriceEntry>(items, $"|{skip + rows.Count}", !more);
