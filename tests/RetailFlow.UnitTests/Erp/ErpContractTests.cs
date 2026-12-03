@@ -103,6 +103,40 @@ public class ErpContractTests
         Assert.Contains("$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''", asked, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Sap_Prices_AskOnlyForTheTenantsSalesOrganization_AndKeepSapsRecordAsTheKey()
+    {
+        var replay = new Replay(_ => Json(Recorded("sap-prices.json")));
+        var sap = new SapAdapter(Http(replay), new SapPricingScope("1710", "10"));
+
+        var prices = (await sap.GetPricesAsync(null)).Items;
+
+        Assert.Contains("and SalesOrganization eq '1710' and DistributionChannel eq '10'", Assert.Single(replay.Asked), StringComparison.Ordinal);
+        Assert.Equal(["0000012345:99991231", "0000012346:20251123"], prices.Select(p => p.ErpKey));
+    }
+
+    /// <summary>
+    /// The same material, priced in two sales organizations from the same day: two rules.
+    /// Keyed by product and start date they collapsed into one, and a real S/4HANA's 10
+    /// prices became 8.
+    /// </summary>
+    [Fact]
+    public async Task Sap_TwoPricesStartingTheSameDay_AreTwoRules()
+    {
+        const string body = """
+            {"d":{"results":[
+              {"ConditionRecord":"0000000101","Material":"TG11","SalesOrganization":"1010","ConditionValidityStartDate":"/Date(1763164800000)/","ConditionValidityEndDate":"/Date(253402214400000)/","to_SlsPrcgConditionRecord":{"ConditionRateValue":"10.00"}},
+              {"ConditionRecord":"0000000102","Material":"TG11","SalesOrganization":"1710","ConditionValidityStartDate":"/Date(1763164800000)/","ConditionValidityEndDate":"/Date(253402214400000)/","to_SlsPrcgConditionRecord":{"ConditionRateValue":"12.00"}}
+            ]}}
+            """;
+        var sap = new SapAdapter(Http(new Replay(_ => Json(body))));
+
+        var prices = (await sap.GetPricesAsync(null)).Items;
+
+        Assert.Equal(2, prices.Select(p => p.ErpKey).Distinct().Count());
+        Assert.Equal([10.00m, 12.00m], prices.Select(p => p.UnitPrice));
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Created, true)]
     [InlineData(HttpStatusCode.Conflict, true)]       // already there: the same sale twice is one sale

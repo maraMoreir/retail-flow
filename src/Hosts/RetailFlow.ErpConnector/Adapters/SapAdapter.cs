@@ -22,7 +22,10 @@ namespace RetailFlow.ErpConnector.Adapters;
 /// Watermark: "since|skip" - the change instant the cycle started from and how far into
 /// it the last saved page got, so a cycle that dies on page 40 resumes on page 41.
 /// </summary>
-internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ICustomerProvider, ISalesPublisher, ISalesRegistry
+/// <summary>The sales organization and distribution channel a tenant's stores sell through.</summary>
+internal sealed record SapPricingScope(string SalesOrganization, string? DistributionChannel);
+
+internal sealed class SapAdapter(HttpClient http, SapPricingScope? pricing = null) : IErpAdapter, ICatalogProvider, IPriceProvider, IStockProvider, ICustomerProvider, ISalesPublisher, ISalesRegistry
 {
     public const int PageSize = 500;
 
@@ -65,12 +68,20 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
     /// real S/4HANA 2020 showed. Only material prices are asked for - PR00, and VKP0 where
     /// SAP Retail is active - since the same entity also holds taxes (MWST), discounts and
     /// freight. A deleted record is skipped.
+    ///
+    /// A price belongs to a sales organization and distribution channel, and a tenant's
+    /// stores sell through one of each: with a <see cref="SapPricingScope"/> only those are
+    /// asked for. Each price keeps SAP's ConditionRecord as its key, so two prices for the
+    /// same material starting the same day are two rules, never one overwriting the other.
     /// </summary>
     public async Task<Page<PriceEntry>> GetPricesAsync(string? watermark, CancellationToken cancellationToken = default)
     {
         var (_, skip) = Position(watermark);
+        var scope = pricing is { } p
+            ? $" and SalesOrganization eq '{p.SalesOrganization}'" + (p.DistributionChannel is { Length: > 0 } dc ? $" and DistributionChannel eq '{dc}'" : string.Empty)
+            : string.Empty;
         var url = $"API_SLSPRICINGCONDITIONRECORD_SRV/A_SlsPrcgCndnRecdValidity?$format=json&$expand=to_SlsPrcgConditionRecord" +
-                  $"&$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''" +
+                  $"&$filter=(ConditionType eq 'PR00' or ConditionType eq 'VKP0') and Material ne ''{scope}" +
                   $"&$orderby=ConditionRecord&$top={PageSize}&$skip={skip}";
         var (rows, more) = await ODataAsync(url, cancellationToken);
 
@@ -80,7 +91,8 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
                 r.GetProperty("Material").GetString()!,
                 decimal.Parse(r.GetProperty("to_SlsPrcgConditionRecord").GetProperty("ConditionRateValue").GetString()!, CultureInfo.InvariantCulture),
                 ODataDate(r.GetProperty("ConditionValidityStartDate").GetString()!),
-                r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null)).ToList();
+                r.TryGetProperty("ConditionValidityEndDate", out var end) && end.GetString() is { } e && ODataDate(e).Year < 9999 ? ODataDate(e) : null,
+                Key(r))).ToList();
 
         return new Page<PriceEntry>(items, $"|{skip + rows.Count}", !more);
     }
@@ -164,6 +176,13 @@ internal sealed class SapAdapter(HttpClient http) : IErpAdapter, ICatalogProvide
         var rows = d.GetProperty("results").EnumerateArray().Select(e => e.Clone()).ToList();
         return (rows, d.TryGetProperty("__next", out _));
     }
+
+    /// <summary>
+    /// SAP's id for one validity of a price: the condition record plus where its validity
+    /// ends, which is the entity's own key - a record can be re-dated into several validities.
+    /// </summary>
+    private static string Key(JsonElement r) =>
+        $"{r.GetProperty("ConditionRecord").GetString()}:{ODataDate(r.GetProperty("ConditionValidityEndDate").GetString()!).UtcDateTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}";
 
     /// <summary>The OData v2 error message, or the start of whatever came back (an HTML page from the ICM).</summary>
     internal static string ErrorOf(string body)

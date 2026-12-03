@@ -17,7 +17,12 @@ public sealed record CanonicalTax(int Origin, string Cfop, string Icms, decimal 
 /// <summary>A product. <paramref name="BundledPrice"/> is for ERPs that ship price inside the catalog (Protheus).</summary>
 public sealed record CatalogEntry(string ErpCode, string Description, string? Gtin, string? Ncm, string Unit, string? Cest = null, CanonicalTax? Tax = null, PriceEntry? BundledPrice = null);
 
-public sealed record PriceEntry(string ErpCode, decimal UnitPrice, DateTimeOffset ValidFrom, DateTimeOffset? ValidTo);
+/// <summary>
+/// A list price. <paramref name="ErpKey"/> is the ERP's own id for the price record, when
+/// it has one (SAP's ConditionRecord): it identifies the rule across syncs. Without it the
+/// rule is identified by product and start date. Optional, so the canonical version holds.
+/// </summary>
+public sealed record PriceEntry(string ErpCode, decimal UnitPrice, DateTimeOffset ValidFrom, DateTimeOffset? ValidTo, string? ErpKey = null);
 
 public sealed record StockEntry(string ErpCode, string StoreCode, decimal Available);
 

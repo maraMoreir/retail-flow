@@ -60,9 +60,15 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
         await bus.PublishAsync(new CustomersChangedV1(Guid.CreateVersion7(), client.Value, source, customers));
     }
 
-    /// <summary>A rule id stable across syncs: the same ERP price, sent twice, is the same rule.</summary>
+    /// <summary>
+    /// A rule id stable across syncs: the same ERP price, sent twice, is the same rule. The
+    /// ERP's own record id when it has one - product and start date alone collapse two
+    /// prices that start the same day (one per sales organization, in SAP) into one.
+    /// </summary>
     private CatalogChangedV1.Price Price(PriceEntry p) => new(
-        string.Create(CultureInfo.InvariantCulture, $"{source}:{p.ErpCode}:{p.ValidFrom.UtcDateTime:yyyyMMddHHmmss}"),
+        p.ErpKey is { Length: > 0 } key
+            ? $"{source}:{key}"
+            : string.Create(CultureInfo.InvariantCulture, $"{source}:{p.ErpCode}:{p.ValidFrom.UtcDateTime:yyyyMMddHHmmss}"),
         p.ErpCode, p.UnitPrice, p.ValidFrom, p.ValidTo);
 
     private sealed class CatalogSink(EventSinks owner) : IReplicaSink<CatalogEntry>

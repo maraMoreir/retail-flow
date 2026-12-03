@@ -32,6 +32,15 @@ public sealed class ErpClientOptions
 
     /// <summary>SAP's mandante (sap-client). Sent as a header, so no URL has to carry it.</summary>
     public string? Client { get; init; }
+
+    /// <summary>
+    /// SAP: the sales organization (and, optionally, distribution channel) whose prices this
+    /// tenant's stores charge. Without it every organization's prices come in, and a material
+    /// priced in two of them has two list prices.
+    /// </summary>
+    public string? SalesOrganization { get; init; }
+
+    public string? DistributionChannel { get; init; }
 }
 
 /// <summary>A configured client: its adapter and the pipeline resolved from it - once, at startup.</summary>
@@ -54,7 +63,7 @@ public sealed class ErpClients
         {
             IErpAdapter adapter = o.Adapter switch
             {
-                "SAP" => new SapAdapter(Http(http, o)),
+                "SAP" => new SapAdapter(Http(http, o), o.SalesOrganization is { Length: > 0 } org ? new SapPricingScope(org, o.DistributionChannel) : null),
                 "Protheus" => new ProtheusAdapter(Http(http, o)),
                 "Sankhya" => new SankhyaAdapter(new FolderFileDrop(o.Inbound ?? "erp/inbound", o.Outbound ?? "erp/outbound")),
                 _ => throw new InvalidOperationException($"No adapter named {o.Adapter}."),
