@@ -72,8 +72,14 @@ internal static class NfceArchiveEndpoints
 {
     public static IEndpointRouteBuilder MapNfceArchiveEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/fiscal/v1/documents", async (NfceUpload upload, NfceArchiveIntake intake, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/fiscal/v1/documents", async (NfceUpload upload, HttpContext http, NfceArchiveIntake intake, IConfiguration configuration, CancellationToken ct) =>
         {
+            // A store archives its own documents: the store comes from the device token.
+            if (DeviceAuthentication.StoreOf(http.User) != upload.StoreId)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "fiscal.store_mismatch", detail: "A device archives its own store's documents only.");
+            }
+
             var tenant = TenantId.From(configuration.GetValue<Guid?>("Tenancy:TenantId")
                 ?? throw new InvalidOperationException("Missing required configuration: Tenancy:TenantId."));
 
@@ -84,7 +90,7 @@ internal static class NfceArchiveEndpoints
                 IntakeOutcome.Conflict => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "fiscal.archive_conflict", detail: verdict.Reason),
                 _ => Results.Problem(statusCode: StatusCodes.Status422UnprocessableEntity, title: "fiscal.invalid_document", detail: verdict.Reason),
             };
-        });
+        }).RequireAuthorization(DeviceAuthentication.Policy);
 
         return app;
     }

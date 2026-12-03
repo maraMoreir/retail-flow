@@ -26,6 +26,8 @@ builder.AddRetailFlowInfrastructure(
     typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,
     typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
+builder.AddDeviceAuthentication();
+
 builder.Services.AddHostedService<SefazReconciliationWorker>();
 
 // Number-range leasing on its own data source: short transactions, one UPDATE ... RETURNING.
@@ -51,6 +53,9 @@ var app = builder.Build();
 
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
 await app.Services.GetRequiredService<FiscalDocumentStore>().EnsureSchemaAsync();
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new() { Predicate = check => check.Tags.Contains("ready") });
