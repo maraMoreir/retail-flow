@@ -1,3 +1,5 @@
+using System.Net.Http.Headers;
+using System.Text;
 using RetailFlow.ErpConnector.Adapters;
 using RetailFlow.ErpIntegration.Capabilities;
 using RetailFlow.ErpIntegration.Ports;
@@ -19,6 +21,17 @@ public sealed class ErpClientOptions
     public string? Outbound { get; init; }
 
     public string DivergenceOwner { get; init; } = "integracao@rede";
+
+    /// <summary>
+    /// The ERP's technical user. Kept out of appsettings: user-secrets in development, the
+    /// environment or a vault in production.
+    /// </summary>
+    public string? Username { get; init; }
+
+    public string? Password { get; init; }
+
+    /// <summary>SAP's mandante (sap-client). Sent as a header, so no URL has to carry it.</summary>
+    public string? Client { get; init; }
 }
 
 /// <summary>A configured client: its adapter and the pipeline resolved from it - once, at startup.</summary>
@@ -60,6 +73,14 @@ public sealed class ErpClients
         var client = factory.CreateClient("erp:" + o.TenantId);
         client.BaseAddress = o.BaseUrl ?? throw new InvalidOperationException($"ERP client {o.TenantId} ({o.Adapter}) has no BaseUrl.");
         client.Timeout = TimeSpan.FromSeconds(30);
+        if (!string.IsNullOrEmpty(o.Username))
+        {
+            if (string.IsNullOrEmpty(o.Password)) throw new InvalidOperationException($"ERP client {o.TenantId} ({o.Adapter}) has a Username but no Password.");
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+                "Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{o.Username}:{o.Password}")));
+        }
+
+        if (!string.IsNullOrEmpty(o.Client)) client.DefaultRequestHeaders.Add("sap-client", o.Client);
         return client;
     }
 }

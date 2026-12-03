@@ -5,6 +5,11 @@
     ERP-agnostic parts (canonical model, ports, strategies, resolver, De-Para,
     reconciliation); this host holds what is specific to each ERP - the adapters.
   -->
+  <PropertyGroup>
+    <!-- ERP credentials in development: dotnet user-secrets, never appsettings. -->
+    <UserSecretsId>retailflow-erp-connector</UserSecretsId>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Serilog.AspNetCore" />
     <PackageReference Include="Serilog.Sinks.Seq" />
