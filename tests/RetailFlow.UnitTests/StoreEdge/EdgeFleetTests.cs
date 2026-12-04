@@ -65,6 +65,60 @@ public sealed class EdgeFleetTests : IAsyncLifetime
         await Assert.ThrowsAsync<InvalidOperationException>(() => identity.EnrollAsync(gateway, "again"));
     }
 
+    /// <summary>
+    /// Seen in development: the cloud's database was lost and the Edge, still enrolled
+    /// locally, could neither get a token nor be enrolled again short of deleting its
+    /// database - and with it the sales not yet synced.
+    /// </summary>
+    [Fact]
+    public async Task ReEnrollment_TakesANewIdentity_AndKeepsTheLocalData()
+    {
+        var identity = await EnrolledAsync();
+        await using (var connection = await _db.OpenAsync())
+        await using (var create = connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE sales_pending (id TEXT); INSERT INTO sales_pending VALUES ('not-synced-yet')";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        var newDevice = Guid.CreateVersion7();
+        using var gateway = Client(_ => Json(HttpStatusCode.Created, new { deviceId = newDevice, storeId = Store }));
+
+        Assert.Equal(newDevice, await identity.EnrollAsync(gateway, "fresh-token", replace: true));
+
+        Assert.Equal((newDevice, Store), await new EdgeIdentity(_db, _clock).CurrentAsync());
+        await using var check = await _db.OpenAsync();
+        await using var read = check.CreateCommand();
+        read.CommandText = "SELECT id FROM sales_pending";
+        Assert.Equal("not-synced-yet", await read.ExecuteScalarAsync());
+    }
+
+    [Fact]
+    public async Task ReEnrollment_ForAnotherStore_KeepsTheOldIdentity()
+    {
+        var identity = await EnrolledAsync();
+        using var gateway = Client(_ => Json(HttpStatusCode.Created, new { deviceId = Guid.CreateVersion7(), storeId = Guid.CreateVersion7() }));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => identity.EnrollAsync(gateway, "other-store", replace: true));
+
+        Assert.Contains(Store.ToString(), refused.Message, StringComparison.Ordinal);
+        Assert.Equal((Device, Store), await new EdgeIdentity(_db, _clock).CurrentAsync());
+    }
+
+    [Fact]
+    public async Task ACloudThatNoLongerKnowsTheDevice_SaysHowToEnrollAgain()
+    {
+        var identity = await EnrolledAsync();
+        var factory = new Factory(_ => new HttpResponseMessage(HttpStatusCode.Forbidden));
+        using var handler = new DeviceTokenHandler(identity, factory, _clock) { InnerHandler = new Stub(_ => new HttpResponseMessage(HttpStatusCode.OK)) };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://gateway.test/") };
+
+        var failed = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(new Uri("edge/v1/catalog", UriKind.Relative)));
+
+        Assert.Equal(HttpStatusCode.Forbidden, failed.StatusCode);
+        Assert.Contains("--reenroll", failed.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheTokenHandler_ProvesOnce_AndReusesTheTokenUntilNearExpiry()
     {

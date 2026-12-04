@@ -57,20 +57,39 @@ internal sealed class EdgeIdentity(LocalDatabase database, TimeProvider time)
         return await new EdgeIdentity(database, TimeProvider.System).CurrentAsync(ct);
     }
 
-    /// <summary>First run: the technician types the Admin's token; the key is born here.</summary>
-    public async Task<Guid> EnrollAsync(HttpClient anonymousGateway, string enrollmentToken, CancellationToken ct = default)
+    /// <summary>
+    /// First run: the technician types the Admin's token; the key is born here.
+    ///
+    /// <paramref name="replace"/> is the way back when the cloud no longer knows this
+    /// device (revoked, or the cloud lost its registry): a new key and a new device id from
+    /// a fresh token, and every local table - sales not yet synced, catalog, fiscal
+    /// documents - stays. Only for the same store: the local data belongs to it. The number
+    /// ranges leased to the old id are not used again (a gap is fixable, a duplicate is not).
+    /// </summary>
+    public async Task<Guid> EnrollAsync(HttpClient anonymousGateway, string enrollmentToken, bool replace = false, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(anonymousGateway);
-        if (await LoadAsync(ct) is not null) throw new InvalidOperationException("This Edge is already enrolled.");
+        var current = await LoadAsync(ct);
+        if (current is not null && !replace) throw new InvalidOperationException("This Edge is already enrolled. To enroll it again keeping its local data, use --reenroll <token>.");
 
         using var key = DeviceProof.NewKey();
         using var response = await anonymousGateway.PostAsJsonAsync("device/v1/enroll", new { token = enrollmentToken, publicKey = DeviceProof.PublicKeyOf(key) }, ct);
         response.EnsureSuccessStatusCode();
         var enrolled = await response.Content.ReadFromJsonAsync<Enrolled>(ct) ?? throw new InvalidOperationException("Empty enrollment answer.");
+        if (current is { } c && c.Store != enrolled.StoreId)
+        {
+            throw new InvalidOperationException(
+                $"The token is for store {enrolled.StoreId}, but this Edge's local data belongs to store {c.Store}. " +
+                $"Kept the old identity; revoke device {enrolled.DeviceId} in the Admin and issue a token for store {c.Store}.");
+        }
 
         await using var connection = await database.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO device_identity (slot, device_id, store_id, private_key, enrolled_at) VALUES (1, $d, $s, $k, $at)";
+        command.CommandText = """
+            INSERT INTO device_identity (slot, device_id, store_id, private_key, enrolled_at) VALUES (1, $d, $s, $k, $at)
+            ON CONFLICT (slot) DO UPDATE SET device_id = excluded.device_id, store_id = excluded.store_id,
+                                             private_key = excluded.private_key, enrolled_at = excluded.enrolled_at
+            """;
         command.Parameters.AddWithValue("$d", enrolled.DeviceId.ToString());
         command.Parameters.AddWithValue("$s", enrolled.StoreId.ToString());
         command.Parameters.AddWithValue("$k", key.ExportPkcs8PrivateKey());
@@ -155,7 +174,16 @@ internal sealed class DeviceTokenHandler(EdgeIdentity identity, IHttpClientFacto
         {
             if (_token is not null && time.GetUtcNow() < _expires - TimeSpan.FromMinutes(2)) return _token;
             using var response = await clients.CreateClient(AnonymousClient).PostAsJsonAsync("device/v1/token", await identity.ProofAsync(ct), ct);
-            response.EnsureSuccessStatusCode(); // 403 means revoked: nothing to sync with until re-enrolled
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                // Revoked, or a cloud that lost its registry: nothing to sync with until enrolled again.
+                throw new HttpRequestException(
+                    "The cloud does not know this device or has revoked it. Sales keep working and stay queued locally; " +
+                    "enroll it again with --reenroll <token> (Admin > Dispositivos) - the local data is kept.",
+                    null, response.StatusCode);
+            }
+
+            response.EnsureSuccessStatusCode();
             var issued = await response.Content.ReadFromJsonAsync<Issued>(ct) ?? throw new InvalidOperationException("Empty token answer.");
             (_token, _expires) = (issued.AccessToken, time.GetUtcNow().AddSeconds(issued.ExpiresIn));
             return _token;

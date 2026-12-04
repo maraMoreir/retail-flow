@@ -174,12 +174,26 @@ if (args.Contains("--health-check"))
 }
 
 // First run: the technician enrolls the machine with the Admin's one-time token.
-if (Array.IndexOf(args, "--enroll") is var at and >= 0 && at + 1 < args.Length)
+// --reenroll does it again on an enrolled machine the cloud no longer knows, keeping its data.
+var reenroll = Array.IndexOf(args, "--reenroll");
+if ((reenroll >= 0 ? reenroll : Array.IndexOf(args, "--enroll")) is var at and >= 0 && at + 1 < args.Length)
 {
     var identity = app.Services.GetRequiredService<EdgeIdentity>();
-    var device = await identity.EnrollAsync(app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(DeviceTokenHandler.AnonymousClient), args[at + 1]);
-    Console.WriteLine($"Enrolled as device {device}.");
-    return 0;
+    var before = await identity.CurrentAsync();
+    try
+    {
+        var device = await identity.EnrollAsync(
+            app.Services.GetRequiredService<IHttpClientFactory>().CreateClient(DeviceTokenHandler.AnonymousClient), args[at + 1], replace: reenroll >= 0);
+        Console.WriteLine(before is { } b
+            ? $"Enrolled again as device {device} (was {b.Device}); local data kept. Restart the Edge."
+            : $"Enrolled as device {device}.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+    {
+        await Console.Error.WriteLineAsync(ex.Message);
+        return 1;
+    }
 }
 
 if (app.Services.GetRequiredService<IOptions<EdgeOptions>>().Value.DeviceId == Guid.Empty)
