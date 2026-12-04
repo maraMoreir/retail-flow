@@ -20,7 +20,7 @@
 {
     <p class="notice">
         Token de uso único: <code>@_issued.Token</code>, válido até @_issued.ExpiresAt.ToLocalTime().ToString("dd/MM HH:mm").
-        Ele aparece só agora; o servidor guarda apenas o hash. No Edge: <code>RetailFlow.StoreEdge --enroll &lt;token&gt;</code>.
+        Ele aparece só agora; o servidor guarda apenas o hash. No Edge: <code>RetailFlow.StoreEdge --enroll &lt;token&gt;</code>; num Edge já registrado que a nuvem não reconhece mais, <code>--reenroll &lt;token&gt;</code> (mantém os dados locais da loja).
     </p>
 }
 
