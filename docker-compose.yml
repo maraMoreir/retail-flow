@@ -23,6 +23,29 @@ services:
       timeout: 5s
       retries: 5
 
+  # Development safety net: dumps the database to the host every 10 minutes, outside
+  # Docker's own disk, and restores the newest dump into an empty database on start.
+  # Docker Desktop once lost its disk and every volume with it - the device registry
+  # included (see docker/postgres-backup/backup.sh).
+  postgres-backup:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: retailflow
+      PGPASSWORD: retailflow
+      PGDATABASE: retailflow
+      BACKUP_INTERVAL_SECONDS: 600
+      BACKUP_KEEP: 24
+      BACKUP_DAYS: 14
+    volumes:
+      - ./docker/postgres-backup/backup.sh:/backup.sh:ro
+      - ./.backups/postgres:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   rabbitmq:
     image: rabbitmq:4-management-alpine
     environment:

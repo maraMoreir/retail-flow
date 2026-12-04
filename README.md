@@ -167,6 +167,34 @@ outside a lab. CI never depends on it: the contract tests replay recorded SAP re
 
 ---
 
+## When the local environment loses its data
+
+Docker Desktop can lose its disk, and every named volume with it. It happened once, and
+the cloud forgot the store's Edge: still enrolled locally, the Edge got `403` on every
+token request. Two things now cover that.
+
+**The database comes back by itself.** The `postgres-backup` service in
+`docker-compose.yml` dumps the database every 10 minutes to `./.backups/postgres` on the
+host (outside Docker's disk; git-ignored). It keeps the last 24 dumps and one per day for
+14 days. On start, if the database has no tables at all, it restores the newest dump.
+To restore one by hand into an empty database:
+
+```powershell
+docker compose exec postgres-backup sh /backup.sh restore retailflow-<timestamp>.dump
+```
+
+**An Edge the cloud no longer knows can be enrolled again, keeping its data.** Issue a
+token in Admin > Dispositivos for the same store, then run on the Edge:
+
+```powershell
+RetailFlow.StoreEdge --reenroll <token>
+```
+
+It takes a new key and device id, keeps every local table (including sales not yet
+synced), and refuses a token for another store. Restart the Edge afterwards.
+
+---
+
 ## Project structure
 
 Mirrors the C4 model (`docs/DesignDocs`, `retail-flow.drawio`): one host per container,
