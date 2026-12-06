@@ -31,6 +31,10 @@ if [ "${1:-}" = "restore" ]; then
     exit 0
 fi
 
+# Healthy in compose is not always ready from here: the name may not resolve yet, or the
+# server may still be starting. Asking too early used to kill the script under set -e.
+until pg_isready -q; do sleep 2; done
+
 tables=$(psql -tAc "select count(*) from information_schema.tables where table_schema not in ('pg_catalog', 'information_schema')")
 newest=$(ls -1 "$DIR"/retailflow-*.dump 2>/dev/null | sort | tail -n 1 || true)
 if [ "$tables" = "0" ] && [ -n "$newest" ]; then
