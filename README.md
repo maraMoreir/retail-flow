@@ -5,7 +5,7 @@
 
 ![Status](https://img.shields.io/badge/status-IN%20DEVELOPMENT-blue)
 ![.NET](https://img.shields.io/badge/.NET-10-blueviolet)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-blue)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-quorum_queues-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
@@ -71,9 +71,6 @@ the first customer defines the product's domain and the second one requires a re
                └──────────────────────────────────────►
 ```
 
-Full C4 model — Context, Container, Components, module dependency graph, device lifecycle
-and personal-data flow — in [retail-flow.drawio](retail-flow.drawio) (9 pages).
-
 Written overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
@@ -86,21 +83,89 @@ including the bad ones.
 
 | ADR | Decision |
 |---|---|
-| [001](docs/ADRs/001-saga-pattern-for-transactions.md) | Saga pattern for distributed transactions |
-| [002](docs/ADRs/002-outbox-pattern-for-reliability.md) | Outbox pattern for reliable event delivery |
-| [004](docs/ADRs/004-cqrs-eventual-consistency.md) | CQRS eventual consistency |
-| [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Messaging & mediator library choice (Wolverine) |
+| [0001](docs/ADRs/ADR-0001-modulos-por-contexto.md) | Organizar o código por bounded context, não por camada |
+| [0002](docs/ADRs/ADR-0002-quatro-deployables.md) | Poucos deployables na cloud; extrair sob pressão, não por antecipação |
+| [0003](docs/ADRs/ADR-0003-outbox-inbox.md) | Outbox transacional na publicação, Inbox na recepção |
+| [0004](docs/ADRs/ADR-0004-idempotencia-pdv.md) | `Idempotency-Key` obrigatória em toda escrita vinda do PDV |
+| [0005](docs/ADRs/ADR-0005-store-edge-operacao-offline.md) | Store Edge: a loja vende com o link caído |
+| [0006](docs/ADRs/ADR-0006-fiscal-contexto-isolado.md) | Fiscal partido em dois: NFC-e no Edge, NF-e e governança na cloud |
+| [0007](docs/ADRs/ADR-0007-estoque-ledger-append-only.md) | Estoque como ledger append-only, com snapshot e reserva efêmera |
+| [0008](docs/ADRs/ADR-0008-rabbitmq-sem-kafka.md) | RabbitMQ com quorum queues; sem Kafka, sem Event Sourcing |
+| [0009](docs/ADRs/ADR-0009-pricing-contexto-cache.md) | Preço como regras com vigência, resolvidas por função pura |
+| [0010](docs/ADRs/ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL desde o schema inicial |
+| [0011](docs/ADRs/ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer em transaction pooling e isolamento de pools por workload |
+| [0012](docs/ADRs/ADR-0012-opensearch-busca-catalogo.md) | OpenSearch para busca de catálogo; PostgreSQL continua a fonte da verdade |
+| [0013](docs/ADRs/ADR-0013-observabilidade-otlp.md) | Telemetria única via OTLP; Seq apenas em desenvolvimento |
+| [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 |
+| [0015](docs/ADRs/ADR-0015-import-copy-staging.md) | Import em massa via COPY binário e tabela de staging |
+| [0016](docs/ADRs/ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação explícita |
+| [0017](docs/ADRs/ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca são três fluxos distintos |
+| [0018](docs/ADRs/ADR-0018-sessao-de-caixa.md) | Sessão de caixa obrigatória, com conferência cega no fechamento |
+| [0019](docs/ADRs/ADR-0019-ciclo-de-vida-certificado-a1.md) | Ciclo de vida do certificado A1 nas lojas |
+| [0020](docs/ADRs/ADR-0020-escopo-pdv-multi-erp.md) | RetailFlow é um PDV multi-ERP, não uma plataforma de varejo |
+| [0021](docs/ADRs/ADR-0021-erp-connector-anticorrupcao.md) | ERP Connector: camada de anticorrupção com modelo canônico |
+| [0022](docs/ADRs/ADR-0022-grafo-de-dependencia-entre-modulos.md) | Grafo de dependência entre módulos |
+| [0023](docs/ADRs/ADR-0023-contrato-versionado-edge-cloud.md) | Contrato versionado entre Edge e Cloud |
+| [0024](docs/ADRs/ADR-0024-integracao-erp-por-capacidade.md) | Integração com ERP baseada em capacidades |
+| [0025](docs/ADRs/ADR-0025-atualizacao-frota-edge.md) | Atualização da frota de Store Edges |
+| [0026](docs/ADRs/ADR-0026-identidade-do-edge.md) | Identidade e autenticação do Store Edge |
+| [0027](docs/ADRs/ADR-0027-dados-pessoais-e-retencao.md) | Dados pessoais, retenção e ciclo de vida do SQLite |
+| [0028](docs/ADRs/ADR-0028-evolucao-do-modelo-canonico.md) | Evolução do modelo canônico |
+| [0029](docs/ADRs/ADR-0029-fronteiras-internas-do-store-edge.md) | Fronteiras internas do Store Edge |
+| [0030](docs/ADRs/ADR-0030-estrategia-de-testes-e-resiliencia.md) | Estratégia de testes e resiliência |
+| [0031](docs/ADRs/ADR-0031-identidade-da-transacao.md) | Identidade da transação: data de movimento e sequência por caixa |
+| [0032](docs/ADRs/ADR-0032-hierarquia-de-parametro.md) | Hierarquia de parâmetro com escopo e vigência |
+| [0033](docs/ADRs/ADR-0033-fechamento-do-dia.md) | Fechamento do dia: manifesto de fim de dia além do trickle |
+| [0034](docs/ADRs/ADR-0034-resolucao-de-preco-e-imposto-no-balcao.md) | Resolução de preço, promoção e imposto no balcão |
+| [0035](docs/ADRs/ADR-0035-pagamento-tef-floor-limit.md) | Pagamento na loja: concentrador TEF, dois identificadores e floor limit |
+| [0036](docs/ADRs/ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway |
+| [0037](docs/ADRs/ADR-0037-niveis-de-degradacao.md) | Níveis de degradação da loja |
+| [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine as the messaging and mediator library |
+
+Records are in Portuguese, where the fiscal domain does not translate cleanly. The earlier
+implementation notes 001, 002 and 004 were superseded or deprecated; the index says by what.
 
 ---
 
 ## Stack
 
-**Backend** — .NET 10 · ASP.NET Core · Wolverine (messaging + mediator) · EF Core
-· PostgreSQL 17 · Redis · RabbitMQ · SQLite (Store Edge)
+Everything below is in use today; versions are pinned in `Directory.Packages.props`,
+`global.json` and `docker-compose.yml`.
 
-**Infrastructure** — Docker · Keycloak · GitHub Actions
-
-**Observability** — OpenTelemetry over OTLP, one pipeline for logs, metrics and traces.
+| Area | Technology | What it does here |
+|---|---|---|
+| **Runtime** | .NET 10 (SDK 10.0.400), C# | Every host and module |
+| **Web** | ASP.NET Core minimal APIs, OpenAPI | Api, Fiscal, ErpConnector and the Store Edge's local API |
+| | Blazor (interactive server) | The Admin |
+| | YARP 2.3 | API Gateway: routing, per-store rate limit, device vs. admin policies |
+| **Messaging** | WolverineFx 6.29 (+ EF Core, PostgreSQL, RabbitMQ, FluentValidation integrations) | Mediator, transactional outbox/inbox, sagas, message handlers |
+| | RabbitMQ 4 (fanout exchange, quorum queues) | Integration events between hosts |
+| **Data** | PostgreSQL 16, one schema per module | Cloud database |
+| | EF Core 10 + Npgsql | Persistence and migrations |
+| | PgBouncer 1.24 (transaction pooling) | Pool isolation between workloads (ADR-0011) |
+| | SQLite + SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher`) | The Store Edge's encrypted local database |
+| | Redis 7 (StackExchange.Redis) | Cache |
+| | SeaweedFS (S3 API) + AWS SDK for S3 | Object storage: fiscal XML kept for five years, ERP files |
+| **Identity and security** | Keycloak 26 | People and the Admin's service account (OIDC, client credentials) |
+| | JWT bearer authentication | Admin tokens and the Edge's device tokens |
+| | ECDSA P-256 (`System.Security.Cryptography`) | Edge identity: key born on the device, proof of possession |
+| | XMLDSig (`System.Security.Cryptography.Xml`, `.Pkcs`) | Signing the NFC-e/NF-e with the A1 certificate |
+| **Fiscal** | NFC-e/NF-e layout 4.00, SOAP 1.2 to SEFAZ, QR Code v2 | Emission, contingency (`tpEmis=9`), cancellation, voiding |
+| | ESC/POS | Receipt (DANFE NFC-e) printing and cash drawer |
+| **ERP integration** | SAP S/4HANA OData v2 | Products, prices, stock, customers |
+| | Protheus REST, Sankhya files | Second and third adapters |
+| **Resilience** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts and circuit breakers on outbound calls |
+| | FluentValidation 12 | Request and message validation |
+| **Observability** | OpenTelemetry (OTLP) + Collector 0.120 with tail sampling | One pipeline for logs, metrics and traces |
+| | Serilog + Seq | Structured logs in development |
+| | ASP.NET Core health checks (Postgres, RabbitMQ, Redis) | Liveness and readiness |
+| **Tests** | xUnit 2.9, `Microsoft.AspNetCore.Mvc.Testing` | Unit and integration tests; contract tests replay recorded ERP and SEFAZ responses (ADR-0030) |
+| | Testcontainers (PostgreSQL, RabbitMQ, Redis) | Integration tests against real infrastructure |
+| | NetArchTest | Architecture rules: module boundaries, one host per container |
+| | BenchmarkDotNet | Performance tests |
+| | `Microsoft.Extensions.TimeProvider.Testing`, coverlet | Controlled clock, coverage |
+| **Infrastructure** | Docker Compose | Local dependencies, plus an automatic database backup |
+| | GitHub Actions | Build, tests and schema checks on every push |
 
 ---
 
@@ -197,9 +262,9 @@ synced), and refuses a token for another store. Restart the Edge afterwards.
 
 ## Project structure
 
-Mirrors the C4 model (`docs/DesignDocs`, `retail-flow.drawio`): one host per container,
+Mirrors the C4 model (`docs/DesignDocs`): one host per container,
 one folder per component, one assembly per module. `ContainerCompositionTests` fails the
-build if a host stops matching the drawing.
+build if a host stops matching the model.
 
 ```
 src/
@@ -271,9 +336,16 @@ Code never lands on `main` directly: it goes through a pull request from `dev` i
 ## Roadmap
 
 Phase by phase, from skeleton to a complete POS: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
-Every phase is delivered on `dev`, including LGPD (customers, retention) and resilience
-(PgBouncer, chaos suite). Known gaps in chaos coverage — out-of-order messages, a process
-killed mid-saga, a nearly full disk, clock skew — are listed in ADR-0030.
+
+Phases 1 to 7 are on `dev`: sale, counter resolution (price, promotion, tax), fiscal,
+the offline Store Edge, the ERP Connector (SAP validated against a real S/4HANA 2020),
+fleet management and the rest of retail, including LGPD and the chaos suite.
+
+Next, in order: a design system and the redesigned Admin (in progress), the cashier app,
+the rest of the Admin, fiscal checks against the official XSD, the chaos tests still
+missing (ADR-0030), SAP under customer conditions and deployment. A real NFC-e
+authorization comes last: it needs the taxpayer's A1 certificate, CSC and a state
+registration enabled for NFC-e, which no code can replace.
 
 ## License
 
