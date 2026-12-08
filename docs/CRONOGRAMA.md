@@ -122,32 +122,32 @@ Tudo o que dá para fazer **sem** as credenciais fiscais vem primeiro. A ordem s
 destrava o quê: o design system vem antes das telas, o app do caixa antes das telas que
 mostram o que ele produz, e o deploy depois que há o que mostrar.
 
-## Fase 8 — Design system e Admin renovado · 1 a 2 semanas
+## Fase 8 — Design system e Admin renovado · feito em 2026-12-08
 
 O Admin é a primeira coisa que alguém vê. Hoje é uma tabela sobre fundo cinza.
 
-- [ ] Design system próprio em CSS (cores, tipografia, espaçamento, estados), um arquivo, sem framework: o mesmo serve ao Admin e ao app do caixa
-- [ ] Layout com navegação agrupada por assunto, responsivo até o celular, foco de teclado visível
-- [ ] **Visão geral que diz o que fazer**: uma fila de atenção (dispositivo silencioso, divergência vencida, produto sem NCM, A1 vencendo) em vez de números soltos
-- [ ] Dispositivos: escolher a loja em vez de digitar um uuid, copiar o token com um clique, confirmar antes de revogar
-- [ ] Catálogo e Divergências no novo padrão: situação como etiqueta, vazio e erro que dizem o próximo passo
+- [x] Design system próprio em CSS (cores, tipografia, espaçamento, estados), um arquivo, sem framework: o mesmo serve ao Admin e ao app do caixa
+- [x] Layout com navegação agrupada por assunto, responsivo até o celular, foco de teclado visível
+- [x] **Visão geral que diz o que fazer**: uma fila de atenção (dispositivo silencioso, divergência vencida, produto sem NCM, A1 vencendo) em vez de números soltos
+- [x] Dispositivos: escolher a loja em vez de digitar um uuid, copiar o token com um clique, confirmar antes de revogar
+- [x] Catálogo e Divergências no novo padrão: situação como etiqueta, vazio e erro que dizem o próximo passo; catálogo paginado no servidor, com filtro por coluna (produto, GTIN, Un., NCM, faixa de preço, situação)
 
 **Pronto quando:** quem nunca viu o sistema abre a Visão geral e sabe, sem ajuda, qual loja precisa de atenção e por quê.
 
-## Fase 9 — App do caixa (PDV) · 4 a 6 semanas · **o que falta para demonstrar**
+## Fase 9 — App do caixa (PDV) · 4 a 6 semanas · **em andamento**
 
 O Store Edge já tem a API local completa; falta a tela do operador. Servida pelo próprio
 Edge, abre no navegador do caixa e funciona sem internet, porque tudo o que ela chama
 está na loja.
 
-- [ ] Abrir caixa com fundo de troco; bloqueio de tela entre operadores
-- [ ] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), busca por nome
-- [ ] Carrinho com preço da réplica, promoção aplicada visível, cancelamento de item com motivo
-- [ ] Pagamento: dinheiro com troco, cartão pelo TEF simulado, Pix, pagamento misto
-- [ ] Cupom: pré-visualização da DANFE NFC-e e impressão ESC/POS; aviso claro quando a venda saiu em contingência
-- [ ] Sangria, suprimento e fechamento com conferência cega
+- [x] Abrir caixa com fundo de troco; um caixa aberto só é retomado pelo operador que o abriu — ⏳ bloqueio de tela por inatividade e operadores vindos do Keycloak (hoje a matrícula vira um id estável)
+- [x] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), busca por nome
+- [x] Carrinho com preço da réplica, promoção aplicada visível (o Edge cota o carrinho inteiro a cada mudança), cancelamento de item com motivo — ⏳ o motivo ainda não vai para a nuvem
+- [x] Pagamento: dinheiro com troco, cartão pelo TEF simulado (`Tef:Simulated`, só em desenvolvimento), Pix, pagamento misto, CPF na nota
+- [x] Cupom: pré-visualização da DANFE NFC-e e aviso claro quando a venda saiu em contingência — ⏳ impressão ESC/POS pela impressora da loja (hoje, a impressão do navegador) e o QR Code desenhado no cupom
+- [x] Sangria, suprimento e fechamento com conferência cega
 - [ ] Devolução e troca no balcão
-- [ ] Indicador permanente de "online / offline / contingência" (ADR-0037), sem bloquear a venda
+- [ ] Indicador permanente de "online / offline / contingência" (ADR-0037), sem bloquear a venda — parcial: a tela mostra se o servidor da loja responde e se a última NFC-e saiu em contingência; falta o estado do link com a nuvem
 
 **Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
 
