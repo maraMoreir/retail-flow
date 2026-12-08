@@ -14,7 +14,25 @@ public sealed record CatalogProductRow(
     string Code, string Description, string? Gtin, string Unit, string? Ncm, bool HasTax, string Source, bool Active,
     decimal? Price, int ValidPrices, DateTimeOffset UpdatedAt);
 
-public sealed record CatalogPage(int Total, int Active, int Priced, int WithTax, IReadOnlyList<CatalogProductRow> Products);
+public sealed record CatalogPage(
+    int Total, int Active, int Priced, int WithTax, int Matching, int Page, int PageSize, IReadOnlyList<CatalogProductRow> Products)
+{
+    public int Pages => Math.Max(1, (int)Math.Ceiling(Matching / (double)PageSize));
+}
+
+/// <summary>The catalog's column filters; empty means "any".</summary>
+public sealed record CatalogFilter
+{
+    public string? Product { get; set; }
+    public string? Gtin { get; set; }
+    public string? Unit { get; set; }
+    public string? Ncm { get; set; }
+    public decimal? PriceMin { get; set; }
+    public decimal? PriceMax { get; set; }
+    public string? Situation { get; set; }
+
+    public bool IsEmpty => this == new CatalogFilter();
+}
 
 public sealed record EnrollmentToken(string Token, DateTimeOffset ExpiresAt);
 
@@ -40,9 +58,26 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
         response.EnsureSuccessStatusCode();
     }
 
-    public async Task<CatalogPage> CatalogAsync(string? search, CancellationToken ct = default) =>
-        await http.GetFromJsonAsync<CatalogPage>($"api/admin/v1/catalog/products?take=200&search={Uri.EscapeDataString(search ?? string.Empty)}", ct)
-        ?? new CatalogPage(0, 0, 0, 0, []);
+    public async Task<CatalogPage> CatalogAsync(CatalogFilter? filter = null, int page = 1, int pageSize = 15, CancellationToken ct = default)
+    {
+        var f = filter ?? new CatalogFilter();
+        var query = new List<string> { $"page={page}", $"pageSize={pageSize}" };
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) query.Add($"{name}={Uri.EscapeDataString(value.Trim())}");
+        }
+
+        Add("product", f.Product);
+        Add("gtin", f.Gtin);
+        Add("unit", f.Unit);
+        Add("ncm", f.Ncm);
+        Add("priceMin", f.PriceMin?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Add("priceMax", f.PriceMax?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Add("situation", f.Situation);
+
+        return await http.GetFromJsonAsync<CatalogPage>($"api/admin/v1/catalog/products?{string.Join('&', query)}", ct)
+            ?? new CatalogPage(0, 0, 0, 0, 0, 1, pageSize, []);
+    }
 
     public async Task<IReadOnlyList<DivergenceRow>> DivergencesAsync(CancellationToken ct = default) =>
         await http.GetFromJsonAsync<List<DivergenceRow>>($"erp/v1/divergences?tenant={settings.TenantId}", ct) ?? [];

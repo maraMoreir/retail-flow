@@ -261,3 +261,38 @@ td.acoes-celula { text-align: right; white-space: nowrap; }
 
 .pilha { display: flex; flex-direction: column; gap: var(--e4); }
 .acoes.base { align-items: flex-end; }
+
+/* --- filterable table and paging (catalog) ----------------------------------- */
+
+table.filtravel { table-layout: fixed; }
+.col-produto { width: 31%; }
+.col-gtin { width: 14%; }
+.col-un { width: 8%; }
+.col-ncm { width: 11%; }
+.col-preco { width: 19%; }
+.col-situacao { width: 17%; }
+
+tr.filtros td { background: #F6F8F7; padding: var(--e2) var(--e3); border-bottom: 1px solid var(--linha); }
+tr.filtros input, tr.filtros select { min-width: 0; width: 100%; font-size: var(--t-s); padding: 6px var(--e2); }
+tr.filtros:hover td { background: #F6F8F7; }
+.faixa { display: flex; gap: var(--e1); }
+.faixa input { appearance: textfield; }
+
+.linha-unica { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.paginacao {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--e4); flex-wrap: wrap;
+    padding: var(--e3) var(--e5); border-top: 1px solid var(--linha-suave);
+}
+.paginas { display: flex; align-items: center; gap: var(--e1); }
+.paginas button { min-width: 38px; justify-content: center; padding: 6px var(--e3); font-size: var(--t-s); }
+.paginas button.atual { background: var(--pinho); color: #fff; }
+.paginas button.atual:hover { background: var(--pinho); }
+.reticencias { padding: 0 var(--e1); color: var(--tinta-suave); }
+.por-pagina { display: flex; align-items: center; gap: var(--e2); font-size: var(--t-s); color: var(--tinta-suave); }
+.por-pagina select { min-width: 0; width: auto; padding: 4px var(--e2); font-size: var(--t-s); }
+
+@media (max-width: 880px) {
+    table.filtravel { table-layout: auto; min-width: 760px; }
+}
+table.filtravel tbody td { padding-block: var(--e2); }
