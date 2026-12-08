@@ -33,7 +33,18 @@ internal sealed record TenderRequest(string Method, decimal Amount, string? Acqu
 /// <summary>The cart as the till holds it (ADR-0029: the cart lives at the till, not at the Edge).</summary>
 internal sealed record CheckoutRequest(Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null);
 
+internal sealed record CashSessionOpenResponse(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, string Status);
+
 internal sealed record TefAuthorizeRequest(Guid Key, string Method, decimal Amount);
+
+/// <summary>The cart to price, as the till holds it - nothing is reserved or written.</summary>
+internal sealed record QuoteRequest(IReadOnlyList<CartLineRequest> Lines);
+
+internal sealed record QuoteLine(int Number, string Product, string Description, string Unit, decimal Quantity, decimal UnitPrice, decimal Gross, decimal Discount, decimal Net, IReadOnlyList<string> Promotions);
+
+internal sealed record QuoteResponse(IReadOnlyList<QuoteLine> Lines, decimal Gross, decimal Discount, decimal Total, IReadOnlyList<string> Unpriced);
+
+internal sealed record ProductHit(string Code, string Description, string? Gtin, string Unit, decimal? UnitPrice);
 
 internal sealed record CheckoutResponse(
     Guid SaleId, string TransactionKey, decimal Total, decimal Change, string AccessKey, string Emission, string? Protocol, string QrCode, string ConsultationUrl);
@@ -64,11 +75,14 @@ internal static class LocalApiEndpoints
 
         var api = app.MapGroup("/local/v1");
         api.MapPost("/cash-sessions", async (OpenSessionRequest body, CashDesk desk, CancellationToken ct) => ToResult(await desk.OpenAsync(body, ct)));
+        api.MapGet("/registers/{registerId}/session", ActiveSessionAsync);
         api.MapPost("/cash-sessions/{sessionId:guid}/movements", async (Guid sessionId, CashMovementRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.MoveAsync(sessionId, body, ct)));
         api.MapPost("/cash-sessions/{sessionId:guid}/closing", async (Guid sessionId, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.BeginClosingAsync(sessionId, ct)));
         api.MapPost("/cash-sessions/{sessionId:guid}/count", async (Guid sessionId, CashCountRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CountAsync(sessionId, body, ct)));
         api.MapPost("/cash-sessions/{sessionId:guid}/close", async (Guid sessionId, CashCloseRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CloseAsync(sessionId, body, ct)));
         api.MapGet("/prices/{product}", Price);
+        api.MapGet("/products", FindProducts);
+        api.MapPost("/quote", Quote);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
         api.MapPost("/returns", async (ReturnRequest body, ReturnDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
@@ -81,6 +95,21 @@ internal static class LocalApiEndpoints
         ? Results.Content(json, "application/json", statusCode: outcome.Status)
         : Results.Problem(statusCode: outcome.Status, title: outcome.Title, detail: outcome.Detail);
 
+    /// <summary>
+    /// The register's open session, so a till that lost its screen (a reload, another browser)
+    /// picks it up instead of being refused a second one. The till only resumes it for the
+    /// operator who opened it.
+    /// </summary>
+    internal static async Task<IResult> ActiveSessionAsync(string registerId, EdgeCashSessions sessions, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(registerId)) return Results.NotFound();
+        if (await sessions.GetActiveAsync(RegisterId.From(registerId.Trim()), null, ct) is not { } loaded) return Results.NotFound();
+
+        var session = loaded.Session;
+        return Results.Ok(new CashSessionOpenResponse(
+            session.Id.Value, session.Register.Value, session.OperatorId, session.BusinessDate.Value, session.Status.ToString().ToLowerInvariant()));
+    }
+
     private static IResult Price(string product, EdgeCatalog catalog, IOptions<EdgeOptions> options, TimeProvider time)
     {
         var priced = catalog.Price([new CartLine(1, new ProductCode(product), Quantity.Of(1))], options.Value.Store, time.GetUtcNow(), Currency.BRL);
@@ -88,6 +117,47 @@ internal static class LocalApiEndpoints
         var line = priced.Lines.Single();
         var info = catalog.Product(product);
         return Results.Ok(new { product, description = info?.Description, unitPrice = line.UnitPrice.Value, rule = line.Context.UnitPriceRuleId });
+    }
+
+    /// <summary>The till's lookup: a scanned GTIN, a typed code, or words of the name.</summary>
+    internal static IResult FindProducts(string? q, EdgeCatalog catalog, IOptions<EdgeOptions> options, TimeProvider time)
+    {
+        var found = catalog.Find(q ?? string.Empty, limit: 20);
+
+        // Priced one by one: a product without a valid price is still listed, so the till can say why it cannot be sold.
+        var now = time.GetUtcNow();
+        return Results.Ok(found.Select(p =>
+        {
+            var priced = catalog.Price([new CartLine(1, new ProductCode(p.Code), Quantity.Of(1))], options.Value.Store, now, Currency.BRL);
+            return new ProductHit(p.Code, p.Description, p.Gtin, p.Unit, priced.IsComplete ? priced.Lines[0].UnitPrice.Value : null);
+        }).ToList());
+    }
+
+    /// <summary>
+    /// Prices the whole cart the way the checkout will (ADR-0034): quantity prices, buy-x-pay-y
+    /// and combos only show up across lines, so the till asks after every change instead of
+    /// adding up unit prices itself.
+    /// </summary>
+    internal static IResult Quote(QuoteRequest body, EdgeCatalog catalog, IOptions<EdgeOptions> options, TimeProvider time)
+    {
+        if (body?.Lines is null || body.Lines.Any(l => string.IsNullOrWhiteSpace(l.Product) || l.Quantity <= 0m))
+        {
+            return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "sales.malformed_cart");
+        }
+
+        var priced = catalog.Price([.. body.Lines.Select((l, i) => new CartLine(i + 1, new ProductCode(l.Product), Quantity.Of(l.Quantity)))], options.Value.Store, time.GetUtcNow(), Currency.BRL);
+        var lines = priced.Lines.Select(l =>
+        {
+            var info = catalog.Product(l.Product.Value);
+            return new QuoteLine(l.Number, l.Product.Value, info?.Description ?? l.Product.Value, info?.Unit ?? "UN", l.Quantity.Value,
+                l.UnitPrice.Value, l.Gross.Amount, l.Discount.Amount, l.Net.Amount, [.. l.Context.Promotions.Select(p => p.RuleId)]);
+        }).ToList();
+
+        var unpriced = priced.Unpriced.Select(p => p.Value)
+            .Concat(lines.Where(l => catalog.Product(l.Product) is null).Select(l => l.Product))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        return Results.Ok(new QuoteResponse(lines, lines.Sum(l => l.Gross), lines.Sum(l => l.Discount), lines.Sum(l => l.Net), unpriced));
     }
 
     private static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, CancellationToken ct)
@@ -233,6 +303,15 @@ internal sealed class Checkout(
         {
             return (null, LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.unpriced",
                 "No valid price for: " + string.Join(", ", priced.Unpriced.Select(p => p.Value))));
+        }
+
+        // A price can arrive without its product: the cloud holds back products with no tax
+        // classification, and the NFC-e cannot be issued without one.
+        var unknown = priced.Lines.Select(l => l.Product.Value).Where(code => catalog.Product(code) is null).Distinct(StringComparer.Ordinal).ToList();
+        if (unknown.Count > 0)
+        {
+            return (null, LocalOutcome.Fail(StatusCodes.Status422UnprocessableEntity, "sales.not_in_replica",
+                "Not sellable at this store yet (no tax classification from the ERP): " + string.Join(", ", unknown)));
         }
 
         // SQLite has one writer, and other tills are waiting on it: no write transaction is
