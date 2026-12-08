@@ -157,6 +157,30 @@ internal sealed class EdgeCatalog(LocalDatabase database)
 
     public ReplicatedProduct? Product(string code) => _products.TryGetValue(code, out var p) ? p : null;
 
+    /// <summary>
+    /// What the till typed or scanned: an exact GTIN or code answers alone (a scanner reads
+    /// one product, never a list); anything else is a search by name, words in any order.
+    /// </summary>
+    public IReadOnlyList<ReplicatedProduct> Find(string query, int limit)
+    {
+        var text = query.Trim();
+        if (text.Length == 0) return [];
+
+        var exact = _products.Values
+            .Where(p => string.Equals(p.Gtin, text, StringComparison.Ordinal) || string.Equals(p.Code, text, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (exact.Count > 0) return exact;
+
+        var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return
+        [
+            .. _products.Values
+                .Where(p => words.All(w => p.Description.Contains(w, StringComparison.OrdinalIgnoreCase) || p.Code.Contains(w, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(p => p.Description, StringComparer.Ordinal)
+                .Take(limit),
+        ];
+    }
+
     public PricingResult Price(IReadOnlyList<CartLine> cart, StoreId store, DateTimeOffset at, Currency currency) =>
         PriceResolver.Resolve(cart, [.. _rules.Values], store, at, currency);
 
