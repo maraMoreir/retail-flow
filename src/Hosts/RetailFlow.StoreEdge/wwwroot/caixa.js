@@ -64,6 +64,19 @@ function lerDecimal(texto) {
 
 const centavos = (v) => Math.round(v * 100) / 100;
 
+/**
+ * A quantity as the operator types it: "2", "1,250" or "1,25kg" in kilos, "350g" in grams
+ * (turned into 0,350 kg). Returns the quantity in the product's unit, or null when it is not
+ * a number. Grams of a unit product end up fractional and are refused by the caller.
+ */
+function lerQuantidade(texto) {
+    const m = /^\s*(\d+(?:[.,]\d+)?)\s*(kg|g)?\s*$/i.exec(texto ?? '');
+    if (!m) return null;
+    const valor = lerDecimal(m[1]);
+    if (valor == null) return null;
+    return (m[2] ?? '').toLowerCase() === 'g' ? Math.round(valor) / 1000 : valor;
+}
+
 function hoje() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -259,8 +272,8 @@ async function lancar(ev) {
     const texto = $('entrada').value.trim();
     if (!texto) return;
 
-    const m = /^(\d+(?:[.,]\d+)?)\s*\*\s*(.+)$/.exec(texto);
-    const quantidade = m ? lerDecimal(m[1]) : null;
+    const m = /^(\d+(?:[.,]\d+)?\s*(?:kg|g)?)\s*\*\s*(.+)$/i.exec(texto);
+    const quantidade = m ? lerQuantidade(m[1]) : null;
     const busca = (m ? m[2] : texto).trim();
     if (m && !(quantidade > 0)) {
         aviso('Quantidade inválida.', 'erro');
@@ -329,14 +342,19 @@ async function escolher(produto, quantidade) {
     }
 
     let qtd = quantidade;
+    if (qtd != null && produto.unit !== 'KG' && !Number.isInteger(qtd)) {
+        aviso(`${produto.description} é vendido por unidade: a quantidade não pode ser fracionada nem em gramas.`, 'erro');
+        return;
+    }
     if (qtd == null && produto.unit === 'KG') {
         const resposta = await perguntar({
             titulo: `Peso de ${produto.description}`,
-            texto: 'Leia o peso na balança.',
-            campos: [{ id: 'peso', rotulo: 'Peso (kg)', tipo: 'decimal' }],
+            texto: 'Leia o peso na balança: em quilos (1,250) ou em gramas (350g).',
+            campos: [{ id: 'peso', rotulo: 'Peso (kg, ou g com o sufixo)' }],
+            validar: (v) => (lerQuantidade(v.peso) > 0 ? null : 'Informe o peso: 1,250 (em kg) ou 350g.'),
         });
         if (!resposta) return;
-        qtd = lerDecimal(resposta.peso);
+        qtd = lerQuantidade(resposta.peso);
         if (!(qtd > 0)) {
             aviso('Peso inválido.', 'erro');
             return;
@@ -639,7 +657,7 @@ async function buscarVendaParaDevolver() {
             <td>${escapar(l.description)} <span class="codigo">${escapar(l.product)}</span></td>
             <td class="num">${numero.format(l.quantity)} ${escapar(l.unit)}</td>
             <td class="num">${l.returnable > 0 ? numero.format(l.returnable) : 'já devolvido'}</td>
-            <td class="num"><input data-linha="${l.number}" inputmode="decimal" value="" placeholder="0" ${l.returnable > 0 ? '' : 'disabled'} /></td>
+            <td class="num"><input data-linha="${l.number}" inputmode="decimal" value="" placeholder="${l.unit === 'KG' ? 'kg ou 350g' : '0'}" ${l.returnable > 0 ? '' : 'disabled'} /></td>
             <td><select data-motivo="${l.number}" ${l.returnable > 0 ? '' : 'disabled'}>${Object.entries(MOTIVOS).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></td>
         </tr>`).join('');
     $('dev-cidade').value ||= venda.store.city;
@@ -658,7 +676,7 @@ function pedidoDeDevolucao() {
     const itens = [];
     for (const l of d.venda.lines) {
         const campo = $('dev-linhas').querySelector(`[data-linha="${l.number}"]`);
-        const qtd = lerDecimal(campo.value);
+        const qtd = lerQuantidade(campo.value);
         if (campo.value.trim() === '' || qtd === 0) continue;
         if (!(qtd > 0) || qtd > l.returnable) return { erro: `Item ${l.number}: devolva de 0 a ${numero.format(l.returnable)}.` };
         itens.push({ saleLine: l.number, quantity: qtd, reason: $('dev-linhas').querySelector(`[data-motivo="${l.number}"]`).value });
