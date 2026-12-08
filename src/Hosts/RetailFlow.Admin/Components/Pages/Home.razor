@@ -96,7 +96,7 @@ else if (_erro is null)
             _erro = null;
             var devices = Gateway.DevicesAsync();
             var divergences = Gateway.DivergencesAsync();
-            var catalog = Gateway.CatalogAsync(null);
+            var catalog = Gateway.CatalogAsync(pageSize: 1);
             await Task.WhenAll(devices, divergences, catalog);
 
             _catalogo = catalog.Result;
