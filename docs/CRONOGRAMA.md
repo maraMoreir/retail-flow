@@ -1,21 +1,21 @@
 # Cronograma — do esqueleto ao PDV completo
 
-> Estado em 2026-11-04. Estimativas para **uma pessoa em tempo integral**; são ordens de
-> grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
+> Atualizado em 2026-12-08. Estimativas para **uma pessoa em tempo integral**; são ordens
+> de grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
 > destrava a seguinte.
 
 ## Onde estamos
 
-| | Existe | Falta |
-|---|---|---|
-| Estrutura de módulos do C4 | 10 de 10 módulos, 4 hosts | Gateway, Admin |
-| Primitivas dos três pilares | `NumberRange`, `ParameterResolver`, `IdempotencyKey`, `IOutbox`/`IInbox` | implementações em Postgres |
-| Identidade de negócio | `BusinessDate`, `TransactionKey`, `DeviceId`, `LegalReference` | uso no schema |
-| Comportamento de venda | — | **tudo**: não existe agregado `Sale` |
-| Emissão fiscal | — | **tudo** |
-| Testes | 58 unitários, 9 de arquitetura, 2 de chaos | contrato, offline, integração sem Docker |
+As fases 1 a 7 estão no `dev`: venda, resolução no balcão, fiscal, Store Edge offline, ERP
+Connector (SAP validado contra um S/4HANA 2020 real), frota e o varejo completo. São 8
+hosts e cerca de 370 testes (unitários, integração, arquitetura, caos e desempenho).
 
-O que existe é fundação verificável. O que falta é o produto.
+O que falta se divide em dois:
+
+| | O que é | Quem destrava |
+|---|---|---|
+| **Credenciais fiscais** | Certificado A1 (e-CNPJ), CSC e Inscrição Estadual credenciada para NFC-e | o contribuinte - ver [Fase 15](#fase-15--nfc-e-autorizada-de-verdade--quando-houver-as-credenciais) |
+| **Todo o resto** | Telas, app do caixa, resiliência, deploy | código - [fases 8 a 14](#a-seguir--fases-8-a-15) |
 
 ---
 
@@ -113,6 +113,88 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 - [x] Auditoria de vendas e fechamento do dia (batch EOD além do trickle): no Store Edge, sangria, suprimento e conferência cega por meio de pagamento (ADR-0018), fechamento sincronizado e regravado na cloud contra os valores esperados dela; manifesto do dia enviado quando o dia passou e nenhum caixa ainda está nele, e auditoria venda a venda na cloud (`sales.day_audits`: faltando na cloud, desconhecida da loja, valor diferente) listada para a operação — ⏳ tela no Admin e fechamento automático por tempo (o agregado já tem `AutoClose`)
 - [x] LGPD (ADR-0027): clientes do ERP minimizados na borda (código, CPF, nome); réplica na cloud sem CPF, só HMAC com chave fora do banco; consulta pontual da loja com trilha de acesso (quem, de onde, por quê) na mesma transação; eliminação por categoria com a base legal do que fica (fiscal 5 anos) e bloqueio de reimportação; no Store Edge, cartão do cliente que sai com a venda, e retenção por categoria (outbox só por confirmação, com alerta; NFC-e só arquivada; venda só com o dia na cloud e fora da janela de devolução); "CPF nunca em log ou URL" verificado por teste — ⏳ devoluções e sessões de caixa ainda sem expurgo (não carregam dado pessoal; é só crescimento), adaptadores Protheus e Sankhya sem clientes
 - [x] Testes offline e chaos da lista do ADR-0030; integração através do PgBouncer: a suíte de integração da Api roda inteira por PgBouncer em `transaction` (sessão direta só para o agente do Wolverine e migrações); chaos no Edge com a rede quebrada no socket (reset, travamento, resposta perdida, resposta cortada) e banco travado — achou e corrigiu dois defeitos (JSON quebrado matava o sync; o timeout de 5s do SQLite era 30s); "cloud fora ≠ SEFAZ fora" testado nos dois sentidos — ⏳ mensagem fora de ordem, processo morto no meio da saga, disco cheio e relógio desajustado (ver revisão do ADR-0030)
+
+---
+
+## A seguir · fases 8 a 15
+
+Tudo o que dá para fazer **sem** as credenciais fiscais vem primeiro. A ordem segue o que
+destrava o quê: o design system vem antes das telas, o app do caixa antes das telas que
+mostram o que ele produz, e o deploy depois que há o que mostrar.
+
+## Fase 8 — Design system e Admin renovado · 1 a 2 semanas
+
+O Admin é a primeira coisa que alguém vê. Hoje é uma tabela sobre fundo cinza.
+
+- [ ] Design system próprio em CSS (cores, tipografia, espaçamento, estados), um arquivo, sem framework: o mesmo serve ao Admin e ao app do caixa
+- [ ] Layout com navegação agrupada por assunto, responsivo até o celular, foco de teclado visível
+- [ ] **Visão geral que diz o que fazer**: uma fila de atenção (dispositivo silencioso, divergência vencida, produto sem NCM, A1 vencendo) em vez de números soltos
+- [ ] Dispositivos: escolher a loja em vez de digitar um uuid, copiar o token com um clique, confirmar antes de revogar
+- [ ] Catálogo e Divergências no novo padrão: situação como etiqueta, vazio e erro que dizem o próximo passo
+
+**Pronto quando:** quem nunca viu o sistema abre a Visão geral e sabe, sem ajuda, qual loja precisa de atenção e por quê.
+
+## Fase 9 — App do caixa (PDV) · 4 a 6 semanas · **o que falta para demonstrar**
+
+O Store Edge já tem a API local completa; falta a tela do operador. Servida pelo próprio
+Edge, abre no navegador do caixa e funciona sem internet, porque tudo o que ela chama
+está na loja.
+
+- [ ] Abrir caixa com fundo de troco; bloqueio de tela entre operadores
+- [ ] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), busca por nome
+- [ ] Carrinho com preço da réplica, promoção aplicada visível, cancelamento de item com motivo
+- [ ] Pagamento: dinheiro com troco, cartão pelo TEF simulado, Pix, pagamento misto
+- [ ] Cupom: pré-visualização da DANFE NFC-e e impressão ESC/POS; aviso claro quando a venda saiu em contingência
+- [ ] Sangria, suprimento e fechamento com conferência cega
+- [ ] Devolução e troca no balcão
+- [ ] Indicador permanente de "online / offline / contingência" (ADR-0037), sem bloquear a venda
+
+**Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
+
+## Fase 10 — Admin completo · 3 a 4 semanas
+
+- [ ] **Lojas**: cadastro, fuso, início do dia comercial, loja piloto (anel de atualização)
+- [ ] **Integração ERP**: capacidades de cada cliente, marca d'água e último ciclo por entidade, De-Para, rodar um ciclo agora
+- [ ] **Fechamento do dia**: auditoria venda a venda (`sales.day_audits`) e fechamento automático por tempo (o agregado já tem `AutoClose`)
+- [ ] **Saúde da rede**: os SLIs que a telemetria já mede (fechamento de venda p95, contingência, backlog da outbox, idade do preço) por loja
+
+## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas
+
+- [ ] Validar o XML da NFC-e e da NF-e contra o XSD oficial vigente, incluindo o grupo IBS/CBS (NT 2025.002), no CI
+- [ ] Pré-visualização da DANFE no Admin a partir do XML guardado
+- [ ] Inutilização e cancelamento acionáveis pelo Admin, com motivo e prazo da UF
+
+## Fase 12 — Resiliência que falta · 2 a 3 semanas
+
+- [ ] Os quatro testes de caos pendentes do ADR-0030: mensagem fora de ordem, processo morto no meio da saga, disco cheio, relógio desajustado
+- [ ] Recusa explícita de devolução de outra loja
+- [ ] Expurgo de devoluções e sessões de caixa antigas
+- [ ] Clientes nos adaptadores Protheus e Sankhya
+
+## Fase 13 — SAP em condição de cliente · depende do time SAP
+
+- [ ] NCM nos materiais (MM02, aba Comércio exterior) - sem ele o produto não vai para a loja
+- [ ] `ZRETAILFLOW_SALES_SRV`: o serviço que recebe as vendas (desenvolvedor ABAP)
+- [ ] HTTPS no Gateway SAP e usuário técnico com papel mínimo, sem `SAP_ALL`
+
+## Fase 14 — Deploy e operação · 3 a 4 semanas
+
+- [ ] Imagens dos hosts e ambiente de staging de pé; `staging` alinhado ao `dev` por PR
+- [ ] CD: do merge no `staging` ao ambiente, com migrações e rollback
+- [ ] Segredos num cofre (senha do SAP, chave do banco do Edge, A1 quando houver)
+- [ ] Painéis e alertas no Grafana a partir dos SLIs
+- [ ] Documentação: `ARCHITECTURE.md` no estado atual e a tabela de ADRs completa no README
+
+## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
+
+O único passo que não depende de código. Precisa de um CNPJ com atividade de comércio:
+
+1. Inscrição Estadual na SEFAZ do estado e credenciamento como emissor de NFC-e
+2. Certificado A1 (e-CNPJ) de uma Autoridade Certificadora ICP-Brasil; o mesmo serve à homologação e à produção
+3. CSC e ID Token gerados no portal da SEFAZ, um par para homologação e outro para produção
+4. Gravar os três com `dotnet user-secrets` (nunca no repositório) e emitir em homologação (`tpAmb=2`) até o `cStat 100`
+
+**Pronto quando:** uma venda no app do caixa sai com NFC-e autorizada na homologação e, com a SEFAZ derrubada, cai para `tpEmis=9` e é autorizada ao voltar.
 
 ---
 
