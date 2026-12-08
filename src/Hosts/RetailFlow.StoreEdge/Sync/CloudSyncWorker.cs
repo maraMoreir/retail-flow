@@ -205,7 +205,18 @@ internal sealed partial class CloudSyncWorker(
         {
             LogStepOffline(logger, name);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Anything else the cloud sent that this build cannot apply (an unknown price rule
+            // kind, say) fails this step only. Letting it escape would stop the host - and the
+            // tills with it - over data the store can keep selling without; the step is
+            // retried every cycle and the error stays visible in the logs until it is fixed.
+            LogStepFailed(logger, ex, name);
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Sync step {Step} failed; the store keeps selling and the step is retried next cycle")]
+    private static partial void LogStepFailed(ILogger logger, Exception exception, string step);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Cloud answered a batch of {Count} with an unreadable body; they stay pending")]
     private static partial void LogUnreadable(ILogger logger, int count);
