@@ -6,7 +6,7 @@
 ![Status](https://img.shields.io/badge/status-IN%20DEVELOPMENT-blue)
 ![.NET](https://img.shields.io/badge/.NET-10-blueviolet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue)
-![RabbitMQ](https://img.shields.io/badge/RabbitMQ-quorum_queues-orange)
+![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 ---
@@ -94,7 +94,6 @@ including the bad ones.
 | [0009](docs/ADRs/ADR-0009-pricing-contexto-cache.md) | Preço como regras com vigência, resolvidas por função pura |
 | [0010](docs/ADRs/ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL desde o schema inicial |
 | [0011](docs/ADRs/ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer em transaction pooling e isolamento de pools por workload |
-| [0012](docs/ADRs/ADR-0012-opensearch-busca-catalogo.md) | OpenSearch para busca de catálogo; PostgreSQL continua a fonte da verdade |
 | [0013](docs/ADRs/ADR-0013-observabilidade-otlp.md) | Telemetria única via OTLP; Seq apenas em desenvolvimento |
 | [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 |
 | [0015](docs/ADRs/ADR-0015-import-copy-staging.md) | Import em massa via COPY binário e tabela de staging |
@@ -123,7 +122,7 @@ including the bad ones.
 | [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine as the messaging and mediator library |
 
 Records are in Portuguese, where the fiscal domain does not translate cleanly. The earlier
-implementation notes 001, 002 and 004 were superseded or deprecated; the index says by what.
+implementation notes 001, 002 and 004 were superseded and have been removed.
 
 ---
 
@@ -138,8 +137,8 @@ Everything below is in use today; versions are pinned in `Directory.Packages.pro
 | **Web** | ASP.NET Core minimal APIs, OpenAPI | Api, Fiscal, ErpConnector and the Store Edge's local API |
 | | Blazor (interactive server) | The Admin |
 | | YARP 2.3 | API Gateway: routing, per-store rate limit, device vs. admin policies |
-| **Messaging** | WolverineFx 6.29 (+ EF Core, PostgreSQL, RabbitMQ, FluentValidation integrations) | Mediator, transactional outbox/inbox, sagas, message handlers |
-| | RabbitMQ 4 (fanout exchange, quorum queues) | Integration events between hosts |
+| **Messaging** | WolverineFx 6.29 (+ EF Core, PostgreSQL, RabbitMQ, FluentValidation integrations) | Mediator, transactional outbox/inbox, message handlers |
+| | RabbitMQ 4 (fanout exchange) | Integration events between hosts |
 | **Data** | PostgreSQL 16, one schema per module | Cloud database |
 | | EF Core 10 + Npgsql | Persistence and migrations |
 | | PgBouncer 1.24 (transaction pooling) | Pool isolation between workloads (ADR-0011) |
