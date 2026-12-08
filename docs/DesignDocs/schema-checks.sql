@@ -33,7 +33,7 @@ insert into shared.tenants (id, name, document)
 insert into shared.stores (tenant_id, id, code, name, document, state_code)
     values ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000a1', '042', 'Loja 42', '00000000000272', 'SP');
 
--- ---------------------------------------------------------------- 1. chave natural (C4 p.12)
+-- ---------------------------------------------------------------- 1. chave natural
 insert into sales.sales (tenant_id, id, business_date, store_id, register_id, tran_seq, session_id, operator_id)
 values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
         '003', 1457, gen_random_uuid(), gen_random_uuid());
@@ -56,7 +56,7 @@ select pg_temp.must_fail('sequencia e 1-based',
      values ('00000000-0000-0000-0000-00000000000a', gen_random_uuid(), '2026-11-14', '00000000-0000-0000-0000-0000000000a1',
              '003', 0, gen_random_uuid(), gen_random_uuid())$q$, '23514');
 
--- ---------------------------------------------------------------- 2. dia de movimento != relogio (C4 p.08)
+-- ---------------------------------------------------------------- 2. dia de movimento != relogio
 -- Venda registrada as 00:30 do dia 15 pertence ao dia 14: cai na particao pelo business_date.
 do $$
 declare part text;
@@ -93,7 +93,7 @@ select pg_temp.must_fail('id do concentrador TEF nao repete',
      values ('00000000-0000-0000-0000-00000000000a', '2026-11-14', gen_random_uuid(), 'credit', 50, '999999', 'SITEF-77')$q$,
   '23505');
 
--- ---------------------------------------------------------------- 5. hierarquia de parametro (C4 p.11)
+-- ---------------------------------------------------------------- 5. hierarquia de parametro
 select pg_temp.must_fail('parametro de loja sem loja e escopo invalido',
   $q$insert into shared.parameters (tenant_id, key, level, value, valid_from)
      values ('00000000-0000-0000-0000-00000000000a', 'floor_limit', 2, '200', now())$q$, '23514');
