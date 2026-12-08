@@ -8,12 +8,10 @@ Uma venda atravessa reserva de estoque, captura de pagamento, emissão fiscal e 
 definitiva. Cada passo pode falhar, e os passos anteriores já produziram efeito — inclusive
 efeito **fora do nosso sistema**, como uma captura no adquirente.
 
-O desenho original não dizia o que acontece quando o pagamento é aprovado e a reserva de
-estoque falha. Sem resposta explícita, o comportamento emerge de detalhes de implementação
+É preciso dizer o que acontece quando o pagamento é aprovado e a reserva de estoque falha.
+Sem resposta explícita, o comportamento emerge de detalhes de implementação
 — e o resultado típico é dinheiro capturado sem venda registrada, ou estoque baixado sem
 pagamento.
-
-`Saga Pattern` estava no roadmap futuro.
 
 ## Decisão
 
@@ -22,7 +20,7 @@ compensação explícita em cada passo.
 
 | # | Passo | Compensação |
 |---|---|---|
-| 1 | Resolver preço (Pricing) | — (sem efeito colateral) |
+| 1 | Resolver preço (`StoreCatalog.Pricing`) | — (sem efeito colateral) |
 | 2 | Reservar estoque (Redis, TTL) | Liberar reserva — ou deixar o TTL expirar |
 | 3 | Capturar pagamento (TEF) | **Estornar** — efeito externo, exige ação |
 | 4 | Emitir NFC-e (Edge) | Cancelar dentro da janela, ou nota de devolução depois |

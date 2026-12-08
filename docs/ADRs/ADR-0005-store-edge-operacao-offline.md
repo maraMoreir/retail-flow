@@ -6,8 +6,8 @@
 
 Premissa P1: a loja precisa continuar vendendo com o link caído.
 
-A arquitetura original pressupunha que o POS alcança a API na cloud a cada venda. Em
-varejo físico brasileiro isso é inaceitável: link cai por horas, e uma loja parada é
+Um POS que depende de alcançar a API na cloud a cada venda não serve ao varejo físico
+brasileiro: link cai por horas, e uma loja parada é
 prejuízo direto e imediato — além de ser o cenário em que a operação perde confiança no
 sistema de forma permanente.
 
@@ -28,7 +28,7 @@ Responsabilidades:
 | Componente | Função |
 |---|---|
 | Local API | Contrato único do POS, idêntico online ou offline |
-| Catalog & Price Cache | Catálogo e preço resolvido, sincronizados por delta |
+| Catalog & Price Rules | Catálogo e regras de preço com vigência, sincronizados por delta ([ADR-0009](ADR-0009-pricing-contexto-cache.md)) |
 | Number Range Store | Faixas de numeração fiscal arrendadas da cloud |
 | NFC-e Emitter + Signer | Monta, assina e transmite a nota localmente ([ADR-0006](ADR-0006-fiscal-contexto-isolado.md)) |
 | Contingency Controller | Decide `tpEmis` normal vs. contingência offline |

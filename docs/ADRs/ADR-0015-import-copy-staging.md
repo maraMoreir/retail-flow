@@ -7,8 +7,8 @@
 O RetailFlow precisa importar catálogos de fornecedor com centenas de milhares de
 registros: produtos, clientes, preços, estoque, fornecedores.
 
-O desenho original anunciava `Parallel.ForEachAsync` + `Channels` + `SemaphoreSlim` e EF
-Core. Isso parte de um diagnóstico errado: **o gargalo do import não é CPU**. É throughput
+Paralelizar com `Parallel.ForEachAsync` + `Channels` + `SemaphoreSlim` e gravar com EF
+Core parte de um diagnóstico errado: **o gargalo do import não é CPU**. É throughput
 de escrita no banco. Paralelizar 64 tarefas contra um pool de 20 conexões produz fila,
 contenção e timeout — não velocidade.
 

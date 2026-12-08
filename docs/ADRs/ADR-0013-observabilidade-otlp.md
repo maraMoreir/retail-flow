@@ -4,9 +4,7 @@
 
 ## Contexto
 
-O stack original listava, simultaneamente: OpenTelemetry, Prometheus, Grafana e Seq.
-
-Na prática isso significa três interfaces distintas durante um incidente: Seq para logs,
+Usar OpenTelemetry, Prometheus, Grafana e Seq lado a lado significa três interfaces distintas durante um incidente: Seq para logs,
 Prometheus/Grafana para métricas, e um terceiro lugar para traces. Correlacionar um erro
 entre as três é manual — copiar um `traceId` de uma tela e colar em outra, na madrugada.
 É exatamente quando a fricção custa caro.
