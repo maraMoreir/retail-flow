@@ -1,9 +1,9 @@
 # RetailFlow
 
-> An offline-first **Point of Sale** for Brazilian retail chains, designed to integrate with
-> whatever ERP the customer already runs.
+> Um **PDV** (ponto de venda) offline-first para redes de varejo brasileiras, pensado para se
+> integrar ao ERP que o cliente já usa.
 
-![Status](https://img.shields.io/badge/status-IN%20DEVELOPMENT-blue)
+![Status](https://img.shields.io/badge/status-EM%20DESENVOLVIMENTO-blue)
 ![.NET](https://img.shields.io/badge/.NET-10-blueviolet)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-orange)
@@ -11,77 +11,78 @@
 
 ---
 
-## What it is
+## O que é
 
-A POS for physical retail. It owns **what happens at the counter**:
+Um PDV para o varejo físico. Ele é dono do **que acontece no balcão**:
 
-| RetailFlow owns | The customer's ERP owns |
+| O RetailFlow é dono de | O ERP do cliente é dono de |
 |---|---|
-| Sale | Product catalog |
-| Fiscal document (NFC-e / NF-e) | Price and commercial policy |
-| Cash session | Stock balance |
-| Payment / TEF capture | Customers |
-| Return and exchange | Accounting and reporting |
+| Venda | Cadastro de produtos |
+| Documento fiscal (NFC-e / NF-e) | Preço e política comercial |
+| Sessão de caixa | Saldo de estoque |
+| Pagamento / captura TEF | Clientes |
+| Devolução e troca | Contabilidade e relatórios |
 
-RetailFlow **replicates** what the ERP owns so it can sell offline, and **reports back**
-what the store did. It never registers a product, never sets a price, and is never the
-source of truth for stock.
+O RetailFlow **replica** o que pertence ao ERP para conseguir vender offline e **devolve**
+ao ERP o que a loja fez. Ele nunca cadastra produto, nunca define preço e nunca é a fonte
+da verdade do estoque.
 
-That boundary is the product.
+Essa fronteira é o produto.
 
-## What makes it hard
+## O que torna difícil
 
-Three things, and they are the whole reason the architecture looks the way it does.
+Três coisas, e elas são o motivo de a arquitetura ser como é.
 
-**1. The store must keep selling when the link drops.** Not degrade — sell. That forces a
-process running on hardware inside the store (**Store Edge**), a local fiscal number range,
-and the A1 certificate on premises. It cannot be retrofitted.
+**1. A loja precisa continuar vendendo quando o link cai.** Não degradar: vender. Isso
+exige um processo rodando em hardware dentro da loja (**Store Edge**), uma faixa local de
+numeração fiscal e o certificado A1 na loja. Não dá para adaptar depois.
 
-**2. NFC-e must be authorized before the receipt prints**, because the receipt carries the
-protocol. And SEFAZ goes down. So emission is **local**, with a short timeout and a fall
-back to offline contingency (`tpEmis=9`) — a legal operating mode, not an error handler.
+**2. A NFC-e precisa ser autorizada antes de o cupom imprimir**, porque o cupom traz o
+protocolo. E a SEFAZ cai. Por isso a emissão é **local**, com timeout curto e queda para a
+contingência offline (`tpEmis=9`), que é um modo de operação legal, não um tratamento de erro.
 
-**3. It has to speak to any ERP.** SAP, Protheus, Sankhya — each with its own model,
-vocabulary and transport (REST, SOAP, a file on SFTP). Without an anticorruption layer,
-the first customer defines the product's domain and the second one requires a rewrite.
+**3. Ele precisa conversar com qualquer ERP.** SAP, Protheus, Sankhya: cada um com seu
+modelo, vocabulário e transporte (REST, SOAP, arquivo em SFTP). Sem uma camada de
+anticorrupção, o primeiro cliente define o domínio do produto e o segundo exige reescrever.
 
 ---
 
-## Architecture
+## Arquitetura
 
 ```
-┌─ STORE (one per location) ──────────┐      ┌─ CLOUD ─────────────────────────┐
+┌─ LOJA (uma por unidade) ────────────┐      ┌─ CLOUD ─────────────────────────┐
 │                                     │      │                                 │
-│   POS App ──► Store Edge ──► SQLite │      │   API Gateway                   │
+│   App PDV ──► Store Edge ──► SQLite │      │   API Gateway                   │
 │                   │                 │      │        │                        │
 │                   ├──► Pinpad/TEF   │      │        ├──► Api                 │
-│                   │                 │      │        │    Sales · Returns     │
-│                   └──► SEFAZ        │      │        │    Cashier · Payments  │
-│                        NFC-e signed │      │        │                        │
-│                        locally      │      │        └──► Fiscal              │
-│                                     │      │             NF-e · ranges       │
-│   • catalog + price replica         │      │             reconciliation      │
-│   • leased fiscal number range      │      │                                 │
-│   • A1 certificate                  │      │   ErpConnector                  │
-│   • local outbox                    │      │     canonical model + adapters  │
-│   • cash session                    │      │        │                        │
-│                                     │      │        └──► customer's ERP      │
+│                   │                 │      │        │    Vendas · Devoluções │
+│                   └──► SEFAZ        │      │        │    Caixa · Pagamentos  │
+│                        NFC-e        │      │        │                        │
+│                        assinada     │      │        └──► Fiscal              │
+│                        localmente   │      │             NF-e · faixas       │
+│                                     │      │             conciliação         │
+│   • réplica de catálogo e preço     │      │                                 │
+│   • faixa de numeração arrendada    │      │   ErpConnector                  │
+│   • certificado A1                  │      │     modelo canônico + adapters  │
+│   • outbox local                    │      │        │                        │
+│   • sessão de caixa                 │      │        └──► ERP do cliente      │
+│                                     │      │                                 │
 └──────────────┬──────────────────────┘      └─────────────────────────────────┘
                │  HTTPS + Idempotency-Key
                └──────────────────────────────────────►
 ```
 
-Written overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Visão geral por escrito: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## Decisions
+## Decisões
 
-Decisions live in [docs/ADRs](docs/ADRs/README.md) — one file per significant,
-hard-to-reverse choice, each recording the alternatives rejected and the consequences,
-including the bad ones.
+As decisões ficam em [docs/ADRs](docs/ADRs/README.md): um arquivo por escolha relevante e
+difícil de reverter, cada um registrando as alternativas descartadas e as consequências,
+inclusive as ruins.
 
-| ADR | Decision |
+| ADR | Decisão |
 |---|---|
 | [0001](docs/ADRs/ADR-0001-modulos-por-contexto.md) | Organizar o código por bounded context, não por camada |
 | [0002](docs/ADRs/ADR-0002-quatro-deployables.md) | Poucos deployables na cloud; extrair sob pressão, não por antecipação |
@@ -119,233 +120,236 @@ including the bad ones.
 | [0035](docs/ADRs/ADR-0035-pagamento-tef-floor-limit.md) | Pagamento na loja: concentrador TEF, dois identificadores e floor limit |
 | [0036](docs/ADRs/ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway |
 | [0037](docs/ADRs/ADR-0037-niveis-de-degradacao.md) | Níveis de degradação da loja |
-| [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine as the messaging and mediator library |
+| [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine como biblioteca de mensageria e mediator |
 
-Records are in Portuguese, where the fiscal domain does not translate cleanly. The earlier
-implementation notes 001, 002 and 004 were superseded and have been removed.
+As notas de implementação antigas 001, 002 e 004 foram substituídas e removidas.
 
 ---
 
 ## Stack
 
-Everything below is in use today; versions are pinned in `Directory.Packages.props`,
-`global.json` and `docker-compose.yml`.
+Tudo abaixo está em uso hoje; as versões estão fixadas em `Directory.Packages.props`,
+`global.json` e `docker-compose.yml`.
 
-| Area | Technology | What it does here |
+| Área | Tecnologia | O que faz aqui |
 |---|---|---|
-| **Runtime** | .NET 10 (SDK 10.0.400), C# | Every host and module |
-| **Web** | ASP.NET Core minimal APIs, OpenAPI | Api, Fiscal, ErpConnector and the Store Edge's local API |
-| | Blazor (interactive server) | The Admin |
-| | YARP 2.3 | API Gateway: routing, per-store rate limit, device vs. admin policies |
-| **Messaging** | WolverineFx 6.29 (+ EF Core, PostgreSQL, RabbitMQ, FluentValidation integrations) | Mediator, transactional outbox/inbox, message handlers |
-| | RabbitMQ 4 (fanout exchange) | Integration events between hosts |
-| **Data** | PostgreSQL 16, one schema per module | Cloud database |
-| | EF Core 10 + Npgsql | Persistence and migrations |
-| | PgBouncer 1.24 (transaction pooling) | Pool isolation between workloads (ADR-0011) |
-| | SQLite + SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher`) | The Store Edge's encrypted local database |
+| **Runtime** | .NET 10 (SDK 10.0.400), C# | Todos os hosts e módulos |
+| **Web** | ASP.NET Core minimal APIs, OpenAPI | Api, Fiscal, ErpConnector e a API local do Store Edge |
+| | Blazor (interactive server) | O Admin |
+| | YARP 2.3 | API Gateway: roteamento, rate limit por loja, políticas de dispositivo vs. admin |
+| **Mensageria** | WolverineFx 6.29 (+ integrações EF Core, PostgreSQL, RabbitMQ, FluentValidation) | Mediator, outbox/inbox transacional, handlers de mensagens |
+| | RabbitMQ 4 (exchange fanout) | Eventos de integração entre hosts |
+| **Dados** | PostgreSQL 16, um schema por módulo | Banco da cloud |
+| | EF Core 10 + Npgsql | Persistência e migrations |
+| | PgBouncer 1.24 (transaction pooling) | Isolamento de pools entre workloads (ADR-0011) |
+| | SQLite + SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher`) | Banco local criptografado do Store Edge |
 | | Redis 7 (StackExchange.Redis) | Cache |
-| | SeaweedFS (S3 API) + AWS SDK for S3 | Object storage: fiscal XML kept for five years, ERP files |
-| **Identity and security** | Keycloak 26 | People and the Admin's service account (OIDC, client credentials) |
-| | JWT bearer authentication | Admin tokens and the Edge's device tokens |
-| | ECDSA P-256 (`System.Security.Cryptography`) | Edge identity: key born on the device, proof of possession |
-| | XMLDSig (`System.Security.Cryptography.Xml`, `.Pkcs`) | Signing the NFC-e/NF-e with the A1 certificate |
-| **Fiscal** | NFC-e/NF-e layout 4.00, SOAP 1.2 to SEFAZ, QR Code v2 | Emission, contingency (`tpEmis=9`), cancellation, voiding |
-| | ESC/POS | Receipt (DANFE NFC-e) printing and cash drawer |
-| **ERP integration** | SAP S/4HANA OData v2 | Products, prices, stock, customers |
-| | Protheus REST, Sankhya files | Second and third adapters |
-| **Resilience** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts and circuit breakers on outbound calls |
-| | FluentValidation 12 | Request and message validation |
-| **Observability** | OpenTelemetry (OTLP) + Collector 0.120 with tail sampling | One pipeline for logs, metrics and traces |
-| | Serilog + Seq | Structured logs in development |
-| | ASP.NET Core health checks (Postgres, RabbitMQ, Redis) | Liveness and readiness |
-| **Tests** | xUnit 2.9, `Microsoft.AspNetCore.Mvc.Testing` | Unit and integration tests; contract tests replay recorded ERP and SEFAZ responses (ADR-0030) |
-| | Testcontainers (PostgreSQL, RabbitMQ, Redis) | Integration tests against real infrastructure |
-| | NetArchTest | Architecture rules: module boundaries, one host per container |
-| | BenchmarkDotNet | Performance tests |
-| | `Microsoft.Extensions.TimeProvider.Testing`, coverlet | Controlled clock, coverage |
-| **Infrastructure** | Docker Compose | Local dependencies, plus an automatic database backup |
-| | GitHub Actions | Build, tests and schema checks on every push |
+| | SeaweedFS (API S3) + AWS SDK for S3 | Object storage: XML fiscal guardado por cinco anos, arquivos de ERP |
+| **Identidade e segurança** | Keycloak 26 | Pessoas e a conta de serviço do Admin (OIDC, client credentials) |
+| | Autenticação JWT bearer | Tokens do Admin e tokens de dispositivo do Edge |
+| | ECDSA P-256 (`System.Security.Cryptography`) | Identidade do Edge: chave nascida no dispositivo, prova de posse |
+| | XMLDSig (`System.Security.Cryptography.Xml`, `.Pkcs`) | Assinatura da NFC-e/NF-e com o certificado A1 |
+| **Fiscal** | Leiaute NFC-e/NF-e 4.00, SOAP 1.2 para a SEFAZ, QR Code v2 | Emissão, contingência (`tpEmis=9`), cancelamento, inutilização |
+| | ESC/POS | Impressão do cupom (DANFE NFC-e) e gaveta de dinheiro |
+| **Integração com ERP** | SAP S/4HANA OData v2 | Produtos, preços, estoque, clientes |
+| | Protheus REST, arquivos Sankhya | Segundo e terceiro adapters |
+| **Resiliência** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts e circuit breakers nas chamadas externas |
+| | FluentValidation 12 | Validação de requisições e mensagens |
+| **Observabilidade** | OpenTelemetry (OTLP) + Collector 0.120 com tail sampling | Um único pipeline para logs, métricas e traces |
+| | Serilog + Seq | Logs estruturados em desenvolvimento |
+| | Health checks do ASP.NET Core (Postgres, RabbitMQ, Redis) | Liveness e readiness |
+| **Testes** | xUnit 2.9, `Microsoft.AspNetCore.Mvc.Testing` | Testes unitários e de integração; testes de contrato reproduzem respostas gravadas de ERP e SEFAZ (ADR-0030) |
+| | Testcontainers (PostgreSQL, RabbitMQ, Redis) | Testes de integração contra infraestrutura real |
+| | NetArchTest | Regras de arquitetura: fronteiras de módulo, um host por container |
+| | BenchmarkDotNet | Testes de performance |
+| | `Microsoft.Extensions.TimeProvider.Testing`, coverlet | Relógio controlado, cobertura |
+| **Infraestrutura** | Docker Compose | Dependências locais, mais backup automático do banco |
+| | GitHub Actions | Build, testes e verificação de schema a cada push |
 
 ---
 
-## Connecting to SAP S/4HANA
+## Conectando ao SAP S/4HANA
 
-The SAP adapter reads four standard OData v2 APIs and never touches the HANA database
-directly. In a real rollout, each step below belongs to a different team on the
-customer's side. The **Who** column shows which one.
+O adapter SAP lê quatro APIs OData v2 padrão e nunca acessa o banco HANA diretamente. Numa
+implantação real, cada passo abaixo pertence a uma equipe diferente do lado do cliente. A
+coluna **Quem** mostra qual.
 
-| Service | Used for |
+| Serviço | Usado para |
 |---|---|
-| `API_PRODUCT_SRV` | Catalog (`A_Product` + descriptions) |
-| `API_SLSPRICINGCONDITIONRECORD_SRV` | Prices (`A_SlsPrcgCndnRecdValidity`, conditions `PR00` / `VKP0`, full snapshot: the API has no change timestamp) |
-| `API_MATERIAL_STOCK_SRV` | Stock (`A_MatlStkInAcctMod`) |
-| `API_BUSINESS_PARTNER` | Customers (`A_BusinessPartner`, people with a CPF only) |
+| `API_PRODUCT_SRV` | Catálogo (`A_Product` + descrições) |
+| `API_SLSPRICINGCONDITIONRECORD_SRV` | Preços (`A_SlsPrcgCndnRecdValidity`, condições `PR00` / `VKP0`, snapshot completo: a API não tem timestamp de alteração) |
+| `API_MATERIAL_STOCK_SRV` | Estoque (`A_MatlStkInAcctMod`) |
+| `API_BUSINESS_PARTNER` | Clientes (`A_BusinessPartner`, apenas pessoas com CPF) |
 
-| # | Step | Who | How |
+O preço é **somente leitura**: o RetailFlow lê as condições do SAP e não escreve de volta.
+Alterar preço continua sendo no SAP (`VK11`/`VK12` ou o app Fiori de condições), e a
+próxima sincronização leva o novo valor às lojas.
+
+| # | Passo | Quem | Como |
 |---|---|---|---|
-| 1 | Confirm the release | Basis | *System → Status → component information*: `S4CORE` 105 (2020) or later. On ECC (`SAP_APPL` only), these APIs do not exist. |
-| 2 | Decide the route | Integration architect (PI/PO, CPI) | Direct to the S/4 Gateway, or through the customer's middleware when policy says every external system goes through it. Through PI/PO or CPI, the iFlow exposes the same four resources and `BaseUrl` points at the middleware. |
-| 3 | Activate the OData services | Basis (SAP Gateway admin) | `/IWFND/MAINT_SERVICE` → *Add Service* (*Inserir serviço*): system alias `LOCAL`, technical service name as above, *Local Object* or a transport request. One per service. |
-| 4 | Test inside SAP | Basis | `/IWFND/GW_CLIENT`: `GET /sap/opu/odata/sap/API_PRODUCT_SRV/A_Product?$top=5&$format=json` → `200`. A `403` with `/IWFND/MED/170` means the service is not activated yet. |
-| 5 | Expose HTTPS | Basis + network | HTTPS port in `SMICM` (*Goto → Services*), a CA-signed certificate (`STRUST`), and usually SAP Web Dispatcher plus a firewall rule restricted to the connector's egress IP. |
-| 6 | Create the technical user | SAP Security (GRC) | User type *System*, so it cannot log in through SAP GUI. A `PFCG` role with `S_SERVICE` for the four services and read-only authorizations on the underlying objects. **Never `SAP_ALL`.** |
-| 7 | Expose the Brazilian fiscal fields | Functional (MM / fiscal) as key user | Fiori app *Custom Fields*: `YY1_NCM_PRD`, `YY1_CEST_PRD`, `YY1_ICMS_CST_PRD` and friends on the product, enabled for `API_PRODUCT_SRV`. Without them, products arrive with no tax matrix. |
-| 8 | Maintain prices and customers | Functional (SD) | Sales pricing condition records for the store's sales organization, and business partners of category 1 with tax type `BR2` (CPF). |
-| 9 | Build the sales inbound service | ABAP developer | `ZRETAILFLOW_SALES_SRV` (SEGW or RAP): `POST /Sales` creates the sale, idempotent by the `Idempotency-Key` header, and `GET /Sales?$filter=BusinessDate eq ...` lists a day's sales for the daily reconciliation. It is the only custom object, and the standard APIs cover everything else. Until it exists, publishing and reconciliation fail with a `403` and the read side keeps working. |
-| 10 | Configure the connector | RetailFlow | One `Erp:Clients` entry per tenant. Secrets live in user-secrets in development and in the environment or a vault in production. Never in appsettings. |
+| 1 | Confirmar a release | Basis | *Sistema → Status → informações de componente*: `S4CORE` 105 (2020) ou superior. No ECC (só `SAP_APPL`) essas APIs não existem. |
+| 2 | Definir a rota | Arquiteto de integração (PI/PO, CPI) | Direto no Gateway do S/4, ou pelo middleware do cliente quando a política exige que todo sistema externo passe por ele. Via PI/PO ou CPI, o iFlow expõe os mesmos quatro recursos e `BaseUrl` aponta para o middleware. |
+| 3 | Ativar os serviços OData | Basis (admin do SAP Gateway) | `/IWFND/MAINT_SERVICE` → *Inserir serviço*: alias de sistema `LOCAL`, nome técnico do serviço como acima, *Objeto local* ou request de transporte. Um por serviço. |
+| 4 | Testar dentro do SAP | Basis | `/IWFND/GW_CLIENT`: `GET /sap/opu/odata/sap/API_PRODUCT_SRV/A_Product?$top=5&$format=json` → `200`. Um `403` com `/IWFND/MED/170` significa que o serviço ainda não foi ativado. |
+| 5 | Expor HTTPS | Basis + rede | Porta HTTPS no `SMICM` (*Ir para → Serviços*), certificado assinado por CA (`STRUST`) e, normalmente, SAP Web Dispatcher mais regra de firewall restrita ao IP de saída do conector. |
+| 6 | Criar o usuário técnico | Segurança SAP (GRC) | Tipo de usuário *Sistema*, para não logar pelo SAP GUI. Uma role `PFCG` com `S_SERVICE` para os quatro serviços e autorizações somente leitura nos objetos subjacentes. **Nunca `SAP_ALL`.** |
+| 7 | Expor os campos fiscais brasileiros | Funcional (MM / fiscal) como key user | App Fiori *Campos personalizados*: `YY1_NCM_PRD`, `YY1_CEST_PRD`, `YY1_ICMS_CST_PRD` e afins no produto, habilitados para `API_PRODUCT_SRV`. Sem eles, os produtos chegam sem matriz tributária. |
+| 8 | Manter preços e clientes | Funcional (SD) | Registros de condição de preço de venda para a organização de vendas da loja, e parceiros de negócio da categoria 1 com tipo de imposto `BR2` (CPF). |
+| 9 | Construir o serviço de entrada de vendas | Desenvolvedor ABAP | `ZRETAILFLOW_SALES_SRV` (SEGW ou RAP): `POST /Sales` cria a venda, idempotente pelo header `Idempotency-Key`, e `GET /Sales?$filter=BusinessDate eq ...` lista as vendas de um dia para a conciliação diária. É o único objeto customizado; as APIs padrão cobrem o resto. Enquanto não existir, publicação e conciliação falham com `403` e a leitura continua funcionando. |
+| 10 | Configurar o conector | RetailFlow | Uma entrada `Erp:Clients` por tenant. Segredos ficam no user-secrets em desenvolvimento e no ambiente ou num cofre em produção. Nunca no appsettings. |
 
 ```powershell
 cd src/Hosts/RetailFlow.ErpConnector
 dotnet user-secrets set "Erp:Clients:0:TenantId" "<tenant id>"
 dotnet user-secrets set "Erp:Clients:0:Adapter"  "SAP"
-dotnet user-secrets set "Erp:Clients:0:BaseUrl"  "https://<host>:<port>/sap/opu/odata/sap/"
+dotnet user-secrets set "Erp:Clients:0:BaseUrl"  "https://<host>:<porta>/sap/opu/odata/sap/"
 dotnet user-secrets set "Erp:Clients:0:Client"   "<mandante>"
-dotnet user-secrets set "Erp:Clients:0:Username" "<technical user>"
-dotnet user-secrets set "Erp:Clients:0:Password" "<password>"
+dotnet user-secrets set "Erp:Clients:0:Username" "<usuário técnico>"
+dotnet user-secrets set "Erp:Clients:0:Password" "<senha>"
 ```
 
-The connector sends the mandante as the `sap-client` header and the user with Basic
-authentication on every call. A username without a password stops it at boot.
+O conector envia o mandante no header `sap-client` e o usuário com autenticação Basic em
+toda chamada. Um usuário sem senha faz o conector parar na inicialização.
 
-**Validated against a real system:** an S/4HANA 2020 (`S4CORE` 105) training system,
-mandante 400. Steps 1, 3, 4 and 10 were done by hand, and the first sync brought in:
+**Validado contra um sistema real:** um S/4HANA 2020 (`S4CORE` 105) de treinamento,
+mandante 400. Os passos 1, 3, 4 e 10 foram feitos à mão, e a primeira sincronização trouxe:
 
-| Entity | Result |
+| Entidade | Resultado |
 |---|---|
-| Catalog | 380 products. The next cycle returned 0, so the delta works. |
-| Prices | 10 `PR00` / `VKP0` conditions |
-| Stock | 53 material × plant rows |
-| Customers | 0. The training data has no business partner with a CPF (`BR2`). |
-| Sales reconciliation | `403`: step 9 not built |
+| Catálogo | 380 produtos. O ciclo seguinte retornou 0, então o delta funciona. |
+| Preços | 10 condições `PR00` / `VKP0` |
+| Estoque | 53 linhas material × centro |
+| Clientes | 0. Os dados de treinamento não têm parceiro de negócio com CPF (`BR2`). |
+| Conciliação de vendas | `403`: passo 9 não construído |
 
-The real system also surfaced two bugs that the recorded responses had hidden. Both are
-fixed and covered by tests:
+O sistema real também revelou dois bugs que as respostas gravadas escondiam. Ambos estão
+corrigidos e cobertos por testes:
 
-- The pricing query filtered on a `LastChangeDateTime` that the entity does not have.
-- That entity also returns taxes (`MWST`), discounts and freight alongside prices.
+- A consulta de preços filtrava por um `LastChangeDateTime` que a entidade não tem.
+- Essa entidade também retorna impostos (`MWST`), descontos e frete junto com os preços.
 
-That lab differs from production in two ways: its user has `SAP_ALL` (step 6 is
-skipped) and the Gateway answers plain HTTP (step 5 is skipped). Neither is acceptable
-outside a lab. CI never depends on it: the contract tests replay recorded SAP responses
-(ADR-0030), now in the real payload shape.
+Esse laboratório difere da produção em dois pontos: o usuário tem `SAP_ALL` (passo 6
+pulado) e o Gateway responde em HTTP puro (passo 5 pulado). Nenhum dos dois é aceitável fora
+de laboratório. O CI nunca depende dele: os testes de contrato reproduzem respostas gravadas
+do SAP (ADR-0030), já no formato real do payload.
 
 ---
 
-## When the local environment loses its data
+## Quando o ambiente local perde os dados
 
-Docker Desktop can lose its disk, and every named volume with it. It happened once, and
-the cloud forgot the store's Edge: still enrolled locally, the Edge got `403` on every
-token request. Two things now cover that.
+O Docker Desktop pode perder seu disco, e todos os volumes nomeados junto. Isso já
+aconteceu uma vez, e a cloud esqueceu o Edge da loja: ainda registrado localmente, o Edge
+recebia `403` em todo pedido de token. Duas coisas cobrem isso agora.
 
-**The database comes back by itself.** The `postgres-backup` service in
-`docker-compose.yml` dumps the database every 10 minutes to `./.backups/postgres` on the
-host (outside Docker's disk; git-ignored). It keeps the last 24 dumps and one per day for
-14 days. On start, if the database has no tables at all, it restores the newest dump.
-To restore one by hand into an empty database:
+**O banco volta sozinho.** O serviço `postgres-backup` do `docker-compose.yml` faz dump do
+banco a cada 10 minutos em `./.backups/postgres` no host (fora do disco do Docker; ignorado
+pelo git). Ele mantém os últimos 24 dumps e um por dia durante 14 dias. Ao subir, se o banco
+não tiver nenhuma tabela, restaura o dump mais recente. Para restaurar um manualmente num
+banco vazio:
 
 ```powershell
 docker compose exec postgres-backup sh /backup.sh restore retailflow-<timestamp>.dump
 ```
 
-**An Edge the cloud no longer knows can be enrolled again, keeping its data.** Issue a
-token in Admin > Dispositivos for the same store, then run on the Edge:
+**Um Edge que a cloud não conhece mais pode ser registrado de novo, mantendo os dados.**
+Emita um token em Admin > Dispositivos para a mesma loja e rode no Edge:
 
 ```powershell
 RetailFlow.StoreEdge --reenroll <token>
 ```
 
-It takes a new key and device id, keeps every local table (including sales not yet
-synced), and refuses a token for another store. Restart the Edge afterwards.
+Ele gera nova chave e novo id de dispositivo, mantém todas as tabelas locais (inclusive
+vendas ainda não sincronizadas) e recusa token de outra loja. Reinicie o Edge depois.
 
 ---
 
-## Project structure
+## Estrutura do projeto
 
-Mirrors the C4 model (`docs/DesignDocs`): one host per container,
-one folder per component, one assembly per module. `ContainerCompositionTests` fails the
-build if a host stops matching the model.
+Espelha o modelo C4 (`docs/DesignDocs`): um host por container, uma pasta por componente,
+um assembly por módulo. `ContainerCompositionTests` quebra o build se um host deixar de
+corresponder ao modelo.
 
 ```
 src/
   Shared/
-    RetailFlow.SharedKernel      value objects + identity: Money, BusinessDate, TransactionKey
-    RetailFlow.Coordination      the three pillars, as code:
+    RetailFlow.SharedKernel      value objects + identidade: Money, BusinessDate, TransactionKey
+    RetailFlow.Coordination      os três pilares, em código:
                                    Partitioning/         NumberRange, ParameterScope
                                    Idempotency/          IdempotencyKey, IIdempotencyStore
                                    EventualConsistency/  OutboxMessage, IOutbox, IInbox
-    RetailFlow.Contracts         versioned integration events
-  Modules/                       one assembly each, own schema, edges per ADR-0022
-    RetailFlow.Sales             orchestrates the leaves below
-    RetailFlow.Returns           above Sales: a return without a sale does not exist
+    RetailFlow.Contracts         eventos de integração versionados
+  Modules/                       um assembly cada, schema próprio, dependências conforme ADR-0022
+    RetailFlow.Sales             orquestra as folhas abaixo
+    RetailFlow.Returns           acima de Sales: devolução sem venda não existe
     RetailFlow.Cashier (+ .Persistence) · Payments · StoreCatalog · StockLedger
-    RetailFlow.Fiscal            referenced by no module - reached by event
-    RetailFlow.DeviceManagement  enrollment, device identity, edge-cloud contract window
-    RetailFlow.ErpIntegration    canonical model, segregated ports, strategies, resolver,
-                                 De-Para, reconciliation, divergence queue
+    RetailFlow.Fiscal            nenhum módulo o referencia - alcançado por evento
+    RetailFlow.DeviceManagement  registro, identidade do dispositivo, janela de contrato edge-cloud
+    RetailFlow.ErpIntegration    modelo canônico, portas segregadas, estratégias, resolver,
+                                 De-Para, conciliação, fila de divergências
     RetailFlow.Customers (+ .Persistence)
-                                 LGPD: CPF kept only as an HMAC fingerprint (ADR-0027),
-                                 audited lookups, erasure by category, retention policy
+                                 LGPD: CPF guardado só como impressão HMAC (ADR-0027),
+                                 consultas auditadas, exclusão por categoria, política de retenção
   Platform/
-    RetailFlow.Platform          persistence, messaging, resilience. Knows no module.
-  Hosts/                         one per C4 container - the only place that composes modules
-    RetailFlow.Gateway           YARP: auth, rate limit per store, routing
-    RetailFlow.Admin             Blazor Server: stores, devices, integration, divergences
-    RetailFlow.Api               sales, returns, cash, payments, catalog replica, devices
-    RetailFlow.Fiscal            return NF-e, number-range leasing, SEFAZ reconciliation
-    RetailFlow.Workers           projections, notifications, audit
-    RetailFlow.OutboxRelay       drains the durable outbox into RabbitMQ
-    RetailFlow.ErpConnector      ERP adapters (SAP, Protheus, Sankhya) + sync orchestrator
-    RetailFlow.StoreEdge         in the store: Local API, sale/cash sessions, replica,
-                                 NFC-e emitter, signer, number ranges, contingency, TEF,
-                                 local outbox (SQLite), cloud sync, telemetry buffer,
-                                 customer cache, per-category data retention
+    RetailFlow.Platform          persistência, mensageria, resiliência. Não conhece nenhum módulo.
+  Hosts/                         um por container C4 - o único lugar que compõe módulos
+    RetailFlow.Gateway           YARP: autenticação, rate limit por loja, roteamento
+    RetailFlow.Admin             Blazor Server: lojas, dispositivos, integração, divergências
+    RetailFlow.Api               vendas, devoluções, caixa, pagamentos, réplica de catálogo, dispositivos
+    RetailFlow.Fiscal            NF-e de devolução, arrendamento de faixas, conciliação com a SEFAZ
+    RetailFlow.Workers           projeções, notificações, auditoria
+    RetailFlow.OutboxRelay       drena o outbox durável para o RabbitMQ
+    RetailFlow.ErpConnector      adapters de ERP (SAP, Protheus, Sankhya) + orquestrador de sync
+    RetailFlow.StoreEdge         na loja: API local, sessões de venda/caixa, réplica,
+                                 emissor NFC-e, assinador, faixas de numeração, contingência, TEF,
+                                 outbox local (SQLite), sync com a cloud, buffer de telemetria,
+                                 cache de clientes, retenção de dados por categoria
 tests/
-  RetailFlow.UnitTests           domain, coordination, ERP strategies, Store Edge on SQLite
-  RetailFlow.ArchitectureTests   module graph (ADR-0022), container composition (C4),
-                                 no personal data in logs or routes
-  RetailFlow.IntegrationTests    real Postgres behind PgBouncer (transaction mode) and
+  RetailFlow.UnitTests           domínio, coordenação, estratégias de ERP, Store Edge em SQLite
+  RetailFlow.ArchitectureTests   grafo de módulos (ADR-0022), composição de containers (C4),
+                                 nenhum dado pessoal em logs ou rotas
+  RetailFlow.IntegrationTests    Postgres real atrás do PgBouncer (modo transaction) e
                                  RabbitMQ, via Testcontainers
-  RetailFlow.ChaosTests          ADR-0030: link faults injected at the socket by a TCP
-                                 proxy (reset, blackhole, lost/cut response), SQLITE_BUSY
+  RetailFlow.ChaosTests          ADR-0030: falhas de link injetadas no socket por um proxy TCP
+                                 (reset, blackhole, resposta perdida/cortada), SQLITE_BUSY
   RetailFlow.PerformanceTests
-docker/                          Keycloak realm, OTel Collector config
+docker/                          realm do Keycloak, config do OTel Collector
 docker-compose.yml               Postgres, PgBouncer, RabbitMQ, Redis, Object Storage (S3),
                                  OTel Collector, Seq, Keycloak
 docs/
   ARCHITECTURE.md
-  ADRs/                          30 decision records
-  DesignDocs/                    C4 model + reference schema
+  ADRs/                          registros de decisão
+  DesignDocs/                    modelo C4 + schema de referência
 ```
 
 ---
 
 ## Branches
 
-| Branch | Carries | How it receives changes |
+| Branch | Contém | Como recebe mudanças |
 |---|---|---|
-| `main` | README, project structure and documentation | Documentation lands here directly |
-| `staging` | Homologation | Pull request from `dev` |
-| `dev` | Integration — all code | Feature branches |
+| `main` | README, estrutura do projeto e documentação | Documentação entra direto |
+| `staging` | Homologação | Pull request a partir de `dev` |
+| `dev` | Integração — todo o código | Branches de feature |
 
-Code never lands on `main` directly: it goes through a pull request from `dev` into
-`staging` for homologation first.
+Código nunca entra direto na `main`: passa antes por um pull request de `dev` para
+`staging`, para homologação.
 
 ---
 
 ## Roadmap
 
-Phase by phase, from skeleton to a complete POS: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
+Fase a fase, do esqueleto a um PDV completo: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
-Phases 1 to 7 are on `dev`: sale, counter resolution (price, promotion, tax), fiscal,
-the offline Store Edge, the ERP Connector (SAP validated against a real S/4HANA 2020),
-fleet management and the rest of retail, including LGPD and the chaos suite.
+As fases 1 a 7 estão em `dev`: venda, resolução no balcão (preço, promoção, imposto),
+fiscal, o Store Edge offline, o ERP Connector (SAP validado contra um S/4HANA 2020 real),
+gestão da frota e o restante do varejo, incluindo LGPD e a suíte de caos.
 
-Next, in order: a design system and the redesigned Admin (in progress), the cashier app,
-the rest of the Admin, fiscal checks against the official XSD, the chaos tests still
-missing (ADR-0030), SAP under customer conditions and deployment. A real NFC-e
-authorization comes last: it needs the taxpayer's A1 certificate, CSC and a state
-registration enabled for NFC-e, which no code can replace.
+Em seguida, nesta ordem: design system e o Admin redesenhado (em andamento), o app do
+caixa, o restante do Admin, validação fiscal contra o XSD oficial, os testes de caos que
+ainda faltam (ADR-0030), SAP em condições de cliente e implantação. A autorização real de
+NFC-e vem por último: ela exige o certificado A1 do contribuinte, o CSC e uma inscrição
+estadual habilitada para NFC-e, que nenhum código substitui.
 
-## License
+## Licença
 
 MIT
