@@ -26,6 +26,9 @@ internal sealed class TefSchema : IEdgeSchema
 
 internal sealed record TefRequest(IdempotencyKey Key, Money Amount, string Method);
 
+/// <summary>A refund of (part of) an earlier capture, asked against the concentrator's id of that capture.</summary>
+internal sealed record TefRefundRequest(IdempotencyKey Key, Money Amount, string Method, TefReference Original);
+
 /// <summary>The concentrator did not answer - not the same as a declined card.</summary>
 internal sealed class TefUnavailableException(string message) : Exception(message);
 
@@ -43,6 +46,14 @@ internal sealed record TefOptions(decimal FloorLimit = 0m);
 internal interface ITefConcentrator
 {
     Task<TefReference> AuthorizeAsync(TefRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Refunds against the original capture. Never under a floor limit: without the acquirer
+    /// there is no refund, and the return records it as owed. A concentrator that cannot
+    /// refund yet answers as unreachable.
+    /// </summary>
+    Task<TefReference> RefundAsync(TefRefundRequest request, CancellationToken cancellationToken = default) =>
+        throw new TefUnavailableException("This concentrator does not refund.");
 }
 
 /// <summary>
@@ -92,6 +103,34 @@ internal sealed class TefAdapter(ITefConcentrator concentrator, LocalDatabase da
         command.Parameters.AddWithValue("$at", time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
         await command.ExecuteNonQueryAsync(cancellationToken);
 
+        return reference;
+    }
+
+    /// <summary>
+    /// A refund, idempotent by its own key like a capture: the till retrying after a timeout
+    /// gets the first refund back instead of returning the money twice. Unreachable means
+    /// not refunded - the caller records the share as owed.
+    /// </summary>
+    public async Task<TefReference> RefundAsync(TefRefundRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (await FindAsync(request.Key, cancellationToken) is { } earlier) return earlier;
+
+        var reference = await concentrator.RefundAsync(request, cancellationToken);
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO tef_transactions (idempotency_key, acquirer_nsu, concentrator_id, authorization_code, amount, authorized_at, offline)
+            VALUES ($key, $nsu, $concentrator, $auth, $amount, $at, 0)
+            ON CONFLICT (idempotency_key) DO NOTHING
+            """;
+        command.Parameters.AddWithValue("$key", request.Key.ToString());
+        command.Parameters.AddWithValue("$nsu", reference.AcquirerNsu);
+        command.Parameters.AddWithValue("$concentrator", reference.ConcentratorTransactionId);
+        command.Parameters.AddWithValue("$auth", (object?)reference.AuthorizationCode ?? DBNull.Value);
+        command.Parameters.AddWithValue("$amount", (-request.Amount.Amount).ToString(CultureInfo.InvariantCulture)); // negative: money going back
+        command.Parameters.AddWithValue("$at", time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
+        await command.ExecuteNonQueryAsync(cancellationToken);
         return reference;
     }
 
