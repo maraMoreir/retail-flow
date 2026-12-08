@@ -66,11 +66,17 @@
                     <small id="resumo">0 itens</small>
                     <small class="economia" id="economia" hidden></small>
                 </div>
+                <div class="troca-ativa" id="troca-ativa" hidden>
+                    <strong>Troca em andamento</strong>
+                    <span>Crédito da devolução: <b id="troca-credito"></b></span>
+                    <small>Lance os produtos novos. O crédito entra no pagamento; F6 desiste da troca.</small>
+                </div>
                 <nav class="atalhos" aria-label="Atalhos">
                     <button data-acao="buscar"><kbd>F2</kbd>Buscar produto</button>
                     <button data-acao="pagar" class="primario"><kbd>F4</kbd>Pagamento</button>
                     <button data-acao="cancelar-item"><kbd>F8</kbd>Cancelar item</button>
                     <button data-acao="cancelar-venda"><kbd>F6</kbd>Cancelar venda</button>
+                    <button data-acao="devolucao"><kbd>F7</kbd>Devolução / troca</button>
                     <button data-acao="movimento"><kbd>F9</kbd>Sangria / suprimento</button>
                     <button data-acao="fechar"><kbd>F10</kbd>Fechar caixa</button>
                 </nav>
@@ -122,6 +128,45 @@
             <div class="rodape">
                 <button type="button" id="pag-voltar"><kbd>Esc</kbd>Voltar à venda</button>
                 <button type="button" class="primario" id="pag-finalizar" disabled><kbd>F4</kbd>Finalizar venda</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Devolução e troca -->
+    <dialog id="devolucao" class="largo" aria-labelledby="dev-titulo">
+        <form method="dialog" id="form-devolucao" autocomplete="off">
+            <h2 id="dev-titulo">Devolução e troca</h2>
+            <div class="linha-valor" id="dev-busca">
+                <label>Chave de acesso da NFC-e ou número da venda (ex.: CX01/12)
+                    <input id="dev-cupom" placeholder="Leia o QR Code do cupom ou digite a chave" />
+                </label>
+                <button type="button" id="dev-buscar">Buscar <kbd>Enter</kbd></button>
+            </div>
+            <div id="dev-venda" hidden>
+                <p class="suave" id="dev-resumo"></p>
+                <table class="dev-itens">
+                    <thead><tr><th class="n">#</th><th>Produto</th><th class="num">Vendido</th><th class="num">Pode voltar</th><th class="num">Devolver</th><th>Motivo</th></tr></thead>
+                    <tbody id="dev-linhas"></tbody>
+                </table>
+                <fieldset class="consumidor">
+                    <legend>Consumidor (vai na NF-e de devolução)</legend>
+                    <label>CPF<input id="dev-cpf" inputmode="numeric" maxlength="14" /></label>
+                    <label class="dobro">Nome<input id="dev-nome" /></label>
+                    <label>CEP<input id="dev-cep" inputmode="numeric" maxlength="9" /></label>
+                    <label class="dobro">Rua<input id="dev-rua" /></label>
+                    <label>Número<input id="dev-numero" /></label>
+                    <label>Bairro<input id="dev-bairro" /></label>
+                    <label>Cidade<input id="dev-cidade" /></label>
+                    <label>Cód. IBGE<input id="dev-ibge" inputmode="numeric" maxlength="7" /></label>
+                    <label>UF<input id="dev-uf" maxlength="2" /></label>
+                </fieldset>
+            </div>
+            <p class="erro-inline" id="dev-erro" role="alert"></p>
+            <div class="rodape">
+                <button type="button" id="dev-cancelar"><kbd>Esc</kbd>Cancelar</button>
+                <span class="espaco"></span>
+                <button type="button" id="dev-trocar" disabled>Trocar por outros produtos</button>
+                <button type="button" class="primario" id="dev-devolver" disabled>Devolver o dinheiro</button>
             </div>
         </form>
     </dialog>

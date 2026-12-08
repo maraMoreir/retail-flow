@@ -243,7 +243,7 @@ td .desconto { display: block; color: var(--acao-escura); font-size: 0.8125rem; 
 }
 .vazio strong { font-size: 1.5rem; color: var(--tinta); }
 
-.coluna-total { display: grid; grid-template-rows: auto 1fr; gap: var(--e4); min-height: 0; }
+.coluna-total { display: flex; flex-direction: column; gap: var(--e3); min-height: 0; }
 .total {
     background: var(--pinho);
     color: #CFE0D9;
@@ -255,8 +255,8 @@ td .desconto { display: block; color: var(--acao-escura); font-size: 0.8125rem; 
 .total strong { color: #fff; font-size: 2.75rem; line-height: 1.1; }
 .total .economia { color: var(--oferta); font-weight: 700; }
 
-.atalhos { display: grid; gap: var(--e2); align-content: start; }
-.atalhos button { justify-content: flex-start; min-height: 52px; }
+.atalhos { display: grid; gap: var(--e2); align-content: start; flex: 1; min-height: 0; overflow-y: auto; }
+.atalhos button { justify-content: flex-start; min-height: 44px; }
 
 /* --- receipt --------------------------------------------------------------------- */
 
@@ -369,3 +369,20 @@ dialog form { display: grid; gap: var(--e4); padding: var(--e5); }
     .recibo { display: block; padding: 0; }
     .cupom { box-shadow: none; border: 0; max-height: none; width: 80mm; padding: 0; }
 }
+
+/* --- returns and exchanges --------------------------------------------------------- */
+
+dialog.largo { width: min(980px, 96vw); }
+.dev-itens { font-size: 0.95rem; }
+.dev-itens th, .dev-itens td { padding: 6px 8px; border-bottom: 1px solid var(--linha-suave); text-align: left; }
+.dev-itens .num { text-align: right; }
+.dev-itens input { width: 6.5em; text-align: right; }
+.dev-itens tr.esgotado { color: var(--tinta-suave); }
+.consumidor { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--e3) var(--e4); border: 1px solid var(--linha); border-radius: var(--r-controle); padding: var(--e4); }
+.consumidor label { display: grid; gap: 4px; font-size: 0.85rem; }
+.consumidor .dobro { grid-column: span 2; }
+.rodape .espaco { flex: 1; }
+.troca-ativa { display: grid; gap: 4px; padding: var(--e4); border-radius: 10px; background: var(--oferta-fundo); border: 2px solid var(--oferta); }
+.troca-ativa b { font-size: 1.2rem; }
+.troca-ativa small { color: var(--oferta-tinta); }
+.dev-plano { margin: 0; padding-left: 1.2em; }

@@ -23,6 +23,8 @@ const estado = {
     escolhido: -1,
     qtdPendente: null,
     ultimaEmissao: null,
+    devolucao: null,      // { venda, returnId, chaves, approvedBy } - the sale being returned at the counter
+    troca: null,          // { exchangeId, retorno, credito } - an exchange: the return waits for the new sale
     edgeNoAr: true,
 };
 
@@ -97,6 +99,14 @@ function explicar(r) {
         'sales.not_in_replica': 'Produto ainda não liberado para venda nesta loja: falta a classificação fiscal (NCM) no ERP.',
         'cashier.register_busy': 'Este caixa já está aberto.',
         'sales.duplicate_transaction': 'Esta venda já foi registrada.',
+        'returns.sale_not_found': 'Venda não encontrada neste servidor. Confira a chave; compras de outra loja são devolvidas pela retaguarda.',
+        'returns.sale_not_completed': 'Esta venda não foi concluída; não há o que devolver.',
+        'returns.window_closed': 'Passou o prazo de arrependimento. Defeito e garantia ainda podem ser devolvidos.',
+        'returns.more_than_sold': 'Quantidade maior do que ainda pode voltar deste item.',
+        'returns.self_approval': 'Quem autoriza não pode ser o operador.',
+        'returns.no_open_session': 'O caixa não está aberto neste servidor. Abra o caixa de novo.',
+        'returns.duplicate': 'Esta devolução já foi registrada.',
+        'exchanges.credit_mismatch': 'O crédito da troca não confere com a devolução. Desista da troca (F6) e comece de novo.',
         'cashier.session_not_found': 'O caixa não está aberto neste servidor. Abra o caixa de novo.',
         'cashier.concurrent_update': 'O caixa foi alterado ao mesmo tempo em outro lugar. Tente de novo.',
         'fiscal.numbers_exhausted': 'Acabaram os números de NFC-e deste caixa. Chame o suporte.',
@@ -234,6 +244,8 @@ async function conferirSessao() {
 // --- sale --------------------------------------------------------------------------
 
 function novaVenda() {
+    estado.troca = null;
+    desenharTroca();
     estado.itens = [];
     estado.cotacao = null;
     estado.cancelamentos = [];
@@ -414,7 +426,7 @@ async function cancelarItem() {
 }
 
 async function cancelarVenda() {
-    if (!estado.itens.length) return;
+    if (!estado.itens.length && !estado.troca) return;
     if (estado.pagamento?.tenders.some((t) => CARTAO.has(t.method))) {
         aviso('Há cartão ou Pix aprovado nesta venda: o estorno pelo TEF ainda não está disponível no caixa. Finalize a venda e faça a devolução.', 'erro');
         return;
@@ -422,7 +434,9 @@ async function cancelarVenda() {
 
     const r = await perguntar({
         titulo: 'Cancelar a venda inteira?',
-        texto: `${estado.itens.length} itens, ${moeda.format(estado.cotacao?.total ?? 0)}. Nada foi emitido ainda.`,
+        texto: estado.troca
+            ? 'Desiste da troca: nada foi devolvido nem vendido, e os produtos podem voltar depois.'
+            : `${estado.itens.length} itens, ${moeda.format(estado.cotacao?.total ?? 0)}. Nada foi emitido ainda.`,
         campos: [{ id: 'motivo', rotulo: 'Motivo', opcoes: ['Desistência do cliente', 'Cliente sem dinheiro suficiente', 'Registro errado'] }],
         ok: 'Cancelar venda',
         perigo: true,
@@ -448,7 +462,12 @@ function abrirPagamento() {
         return;
     }
 
-    estado.pagamento ??= { saleId: novoId(), tenders: [] };
+    if (estado.troca && totalVenda() < estado.troca.credito) {
+        aviso(`Na troca, os produtos novos precisam somar ao menos o crédito (${moeda.format(estado.troca.credito)}). Lance mais itens, ou desista com F6 e faça a devolução do dinheiro.`, 'erro');
+        return;
+    }
+
+    estado.pagamento ??= { saleId: novoId(), tenders: estado.troca ? [{ method: 'store_credit', amount: estado.troca.credito }] : [] };
     $('pag-erro').textContent = '';
     desenharPagamento();
     $('pagamento').showModal();
@@ -468,7 +487,7 @@ function desenharPagamento() {
     $('pag-lista').innerHTML = estado.pagamento.tenders.map((t, i) => `
         <li>
             <span><strong>${MEIOS[t.method]}</strong> ${t.acquirerNsu ? `<small>NSU ${escapar(t.acquirerNsu)} · aut. ${escapar(t.authorizationCode ?? '-')}</small>` : ''}</span>
-            <span>${moeda.format(t.amount)} ${CARTAO.has(t.method) ? '' : `<button type="button" data-remover="${i}">remover</button>`}</span>
+            <span>${moeda.format(t.amount)} ${CARTAO.has(t.method) || t.method === 'store_credit' ? '' : `<button type="button" data-remover="${i}">remover</button>`}</span>
         </li>`).join('');
     $('pag-finalizar').disabled = rec < total || total <= 0;
 }
@@ -529,7 +548,9 @@ async function finalizar() {
         payments: estado.pagamento.tenders,
         consumerCpf: cpf || null,
     };
-    const r = await api('POST', '/sales', corpo);
+    const r = estado.troca
+        ? await api('POST', '/exchanges', { exchangeId: estado.troca.exchangeId, return: estado.troca.retorno, sale: corpo })
+        : await api('POST', '/sales', corpo);
     if (!r.ok) {
         $('pag-finalizar').disabled = false;
         $('pag-erro').textContent = r.status === 0
@@ -541,7 +562,7 @@ async function finalizar() {
 
     $('pagamento').close();
     $('pag-cpf').value = '';
-    mostrarRecibo(r.data, corpo);
+    mostrarRecibo(estado.troca ? r.data.sale : r.data, corpo);
 }
 
 // --- receipt -----------------------------------------------------------------------
@@ -571,12 +592,200 @@ function mostrarRecibo(venda, corpo) {
         `<hr>Consulte pela chave de acesso em\n${escapar(venda.consultationUrl)}\n<span class="forte">${chave}</span>\n` +
         (corpo.consumerCpf ? `CONSUMIDOR CPF ${corpo.consumerCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')}\n` : 'CONSUMIDOR NÃO IDENTIFICADO\n') +
         (venda.protocol ? `Protocolo de autorização ${escapar(venda.protocol)}\n` : '') +
-        `<hr><span class="centro">Venda ${escapar(venda.transactionKey)}</span>`;
+        `<hr><span class="centro">Venda ${escapar(venda.transactionKey)}</span>` +
+        (estado.troca ? `<span class="centro">Troca · crédito de devolução ${moeda.format(estado.troca.credito)}</span>` : '');
 
+    $('aviso-contingencia').innerHTML = '<strong>Venda emitida em contingência</strong><span>A SEFAZ não respondeu a tempo. A NFC-e foi assinada aqui e será transmitida sozinha quando ela voltar — a venda vale normalmente.</span>';
     $('aviso-contingencia').hidden = !contingencia;
     $('troco-final').innerHTML = venda.change > 0
         ? `<span>Troco</span><strong>${moeda.format(venda.change)}</strong>`
         : `<span>Total pago</span><strong>${moeda.format(venda.total)}</strong>`;
+    mostrar('recibo');
+}
+
+// --- returns and exchanges -------------------------------------------------------
+
+const MOTIVOS = { regret: 'Arrependimento', defect: 'Defeito', divergence: 'Divergência', warranty: 'Garantia' };
+
+function abrirDevolucao() {
+    if (estado.troca) { aviso('Já há uma troca em andamento. Termine-a ou desista com F6.', 'erro'); return; }
+    if (estado.itens.length) { aviso('Termine ou cancele a venda atual antes da devolução.', 'erro'); return; }
+    estado.devolucao = null;
+    $('dev-cupom').value = '';
+    $('dev-venda').hidden = true;
+    $('dev-erro').textContent = '';
+    $('dev-devolver').disabled = true;
+    $('dev-trocar').disabled = true;
+    $('devolucao').showModal();
+    $('dev-cupom').focus();
+}
+
+async function buscarVendaParaDevolver() {
+    const q = $('dev-cupom').value.trim();
+    if (!q) { $('dev-erro').textContent = 'Leia o QR Code ou digite a chave de acesso / número da venda.'; return; }
+    $('dev-erro').textContent = 'Procurando a venda…';
+    const r = await api('GET', `/sales/lookup?q=${encodeURIComponent(q)}`);
+    if (!r.ok) { $('dev-erro').textContent = explicar(r); return; }
+
+    const venda = r.data;
+    estado.devolucao = { venda, returnId: novoId(), chaves: {}, approvedBy: null };
+    const data = new Date(venda.completedAt ?? venda.businessDate).toLocaleDateString('pt-BR');
+    const pagos = venda.payments.map((p) => `${MEIOS[p.method] ?? p.method} ${moeda.format(p.amount)}`).join(' + ');
+    $('dev-resumo').textContent = `Venda ${venda.register} nº ${venda.sequence} de ${data} · ${moeda.format(venda.total)} pagos em ${pagos}. ` +
+        `Arrependimento até ${venda.regretWindowDays} dias; acima de ${moeda.format(venda.approvalLimit)} o gerente autoriza.`;
+    $('dev-linhas').innerHTML = venda.lines.map((l) => `
+        <tr class="${l.returnable > 0 ? '' : 'esgotado'}">
+            <td class="n">${l.number}</td>
+            <td>${escapar(l.description)} <span class="codigo">${escapar(l.product)}</span></td>
+            <td class="num">${numero.format(l.quantity)} ${escapar(l.unit)}</td>
+            <td class="num">${l.returnable > 0 ? numero.format(l.returnable) : 'já devolvido'}</td>
+            <td class="num"><input data-linha="${l.number}" inputmode="decimal" value="" placeholder="0" ${l.returnable > 0 ? '' : 'disabled'} /></td>
+            <td><select data-motivo="${l.number}" ${l.returnable > 0 ? '' : 'disabled'}>${Object.entries(MOTIVOS).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></td>
+        </tr>`).join('');
+    $('dev-cidade').value ||= venda.store.city;
+    $('dev-ibge').value ||= String(venda.store.cityCode);
+    $('dev-uf').value ||= venda.store.state;
+    $('dev-venda').hidden = false;
+    $('dev-erro').textContent = '';
+    $('dev-devolver').disabled = false;
+    $('dev-trocar').disabled = false;
+    $('dev-linhas').querySelector('input:not([disabled])')?.focus();
+}
+
+/** The return as the Edge takes it, or a message saying what is missing. */
+function pedidoDeDevolucao() {
+    const d = estado.devolucao;
+    const itens = [];
+    for (const l of d.venda.lines) {
+        const campo = $('dev-linhas').querySelector(`[data-linha="${l.number}"]`);
+        const qtd = lerDecimal(campo.value);
+        if (campo.value.trim() === '' || qtd === 0) continue;
+        if (!(qtd > 0) || qtd > l.returnable) return { erro: `Item ${l.number}: devolva de 0 a ${numero.format(l.returnable)}.` };
+        itens.push({ saleLine: l.number, quantity: qtd, reason: $('dev-linhas').querySelector(`[data-motivo="${l.number}"]`).value });
+    }
+    if (!itens.length) return { erro: 'Informe a quantidade a devolver de ao menos um item.' };
+
+    const so = (id) => $(id).value.replace(/\D/g, '');
+    const texto = (id) => $(id).value.trim();
+    const consumer = {
+        cpf: so('dev-cpf'), name: texto('dev-nome'), street: texto('dev-rua'), number: texto('dev-numero'), district: texto('dev-bairro'),
+        cityCode: Number(so('dev-ibge')), city: texto('dev-cidade'), state: texto('dev-uf').toUpperCase(), zipCode: so('dev-cep'),
+    };
+    if (consumer.cpf.length !== 11) return { erro: 'A NF-e de devolução identifica o consumidor: informe o CPF (11 dígitos).' };
+    if (!consumer.name || !consumer.street || !consumer.number || !consumer.district || !consumer.city) return { erro: 'Preencha nome e endereço completo do consumidor.' };
+    if (consumer.zipCode.length !== 8) return { erro: 'O CEP tem 8 dígitos.' };
+    if (String(consumer.cityCode).length !== 7) return { erro: 'O código IBGE da cidade tem 7 dígitos.' };
+    if (consumer.state.length !== 2) return { erro: 'Informe a UF com 2 letras.' };
+
+    return {
+        pedido: {
+            returnId: d.returnId, saleId: d.venda.saleId, registerId: estado.sessao.registerId,
+            items: itens, approvedBy: d.approvedBy, consumer,
+        },
+    };
+}
+
+/** The Edge's preview of the return, asking for the manager when the amount needs one. */
+async function preverDevolucao() {
+    const montado = pedidoDeDevolucao();
+    if (montado.erro) { $('dev-erro').textContent = montado.erro; return null; }
+
+    $('dev-erro').textContent = 'Conferindo a devolução…';
+    let r = await api('POST', '/returns/preview', montado.pedido);
+    if (!r.ok && r.problem?.title === 'returns.approval_required') {
+        $('dev-erro').textContent = '';
+        const autoriza = await perguntar({
+            titulo: 'Autorização do gerente',
+            texto: `Devoluções acima de ${moeda.format(estado.devolucao.venda.approvalLimit)} precisam de outra pessoa autorizando.`,
+            campos: [{ id: 'matricula', rotulo: 'Matrícula do gerente', tipo: 'decimal' }],
+            validar: (v) => !v.matricula.trim() ? 'Informe a matrícula.' : v.matricula.trim() === estado.sessao.operador ? 'O gerente não pode ser o próprio operador.' : null,
+        });
+        if (!autoriza) { $('dev-erro').textContent = 'Devolução não autorizada.'; return null; }
+        estado.devolucao.approvedBy = idDaMatricula(autoriza.matricula.trim());
+        montado.pedido.approvedBy = estado.devolucao.approvedBy;
+        r = await api('POST', '/returns/preview', montado.pedido);
+    }
+    if (!r.ok) { $('dev-erro').textContent = explicar(r); return null; }
+    $('dev-erro').textContent = '';
+    return { pedido: montado.pedido, previa: r.data };
+}
+
+async function devolverDinheiro() {
+    const conferida = await preverDevolucao();
+    if (!conferida) return;
+    const { pedido, previa } = conferida;
+
+    const plano = previa.refunds.map((s) => `${MEIOS[s.method] ?? s.method}: ${moeda.format(s.amount)}${s.needsAcquirer ? ' (estorno no cartão/Pix)' : s.method === 'cash' ? ' (sai da gaveta)' : ''}`).join(' · ');
+    const ok = await perguntar({ titulo: `Devolver ${moeda.format(previa.total)}?`, texto: `O dinheiro volta pelos meios da compra: ${plano}.`, campos: [], ok: 'Devolver' });
+    if (!ok) return;
+
+    $('dev-devolver').disabled = true;
+    const refunds = [];
+    for (const s of previa.refunds.filter((x) => x.needsAcquirer)) {
+        $('dev-erro').textContent = `Estornando ${moeda.format(s.amount)} no ${MEIOS[s.method]}…`;
+        const chave = (estado.devolucao.chaves[`${s.paymentIndex}:${s.amount}`] ??= novoId());
+        const r = await api('POST', '/tef/refund', { key: chave, saleId: pedido.saleId, paymentIndex: s.paymentIndex, amount: s.amount });
+        refunds.push(r.ok
+            ? { paymentIndex: s.paymentIndex, confirmed: true, acquirerNsu: r.data.acquirerNsu, tefTransactionId: r.data.concentratorTransactionId, authorizationCode: r.data.authorizationCode }
+            : { paymentIndex: s.paymentIndex, confirmed: false });
+    }
+
+    $('dev-erro').textContent = 'Registrando a devolução…';
+    const r = await api('POST', '/returns', { ...pedido, refunds });
+    $('dev-devolver').disabled = false;
+    if (!r.ok) {
+        $('dev-erro').textContent = r.status === 0 ? `${explicar(r)} Pode tentar de novo: a devolução não será duplicada.` : explicar(r);
+        if (r.problem?.title === 'cashier.session_not_found') sessaoPerdida();
+        return;
+    }
+
+    $('devolucao').close();
+    mostrarComprovanteDevolucao(r.data, previa);
+}
+
+async function iniciarTroca() {
+    const conferida = await preverDevolucao();
+    if (!conferida) return;
+    $('devolucao').close();
+    novaVenda();
+    estado.troca = { exchangeId: novoId(), retorno: conferida.pedido, credito: conferida.previa.total };
+    desenharTroca();
+    aviso(`Troca iniciada: ${moeda.format(conferida.previa.total)} de crédito. Lance os produtos novos.`);
+}
+
+function desenharTroca() {
+    $('troca-ativa').hidden = !estado.troca;
+    if (estado.troca) $('troca-credito').textContent = moeda.format(estado.troca.credito);
+}
+
+function mostrarComprovanteDevolucao(devolucao, previa) {
+    const venda = estado.devolucao.venda;
+    const porLinha = new Map(venda.lines.map((l) => [l.number, l]));
+    const itens = previa.items.map((i) => {
+        const l = porLinha.get(i.saleLine);
+        return `${String(i.saleLine).padStart(3, '0')} ${escapar(l?.description ?? i.product)}\n    ${numero.format(i.quantity)} ${escapar(l?.unit ?? '')}${moeda.format(i.refund).padStart(24)}`;
+    }).join('\n');
+    const pendentes = devolucao.refunds.filter((x) => x.status !== 'refunded');
+    const meios = devolucao.refunds.map((x) =>
+        `${(MEIOS[x.method] ?? x.method).padEnd(18)}${moeda.format(x.amount).padStart(14)}${x.status === 'refunded' ? '' : '\n    ESTORNO PENDENTE'}`).join('\n');
+
+    $('cupom').innerHTML =
+        `<span class="centro forte">RETAILFLOW · LOJA</span>` +
+        `<span class="centro forte">COMPROVANTE DE DEVOLUÇÃO</span>` +
+        `<span class="centro">Venda ${escapar(venda.register)} nº ${venda.sequence}</span><hr>` +
+        `${itens}<hr>` +
+        `<span class="forte">TOTAL DEVOLVIDO${moeda.format(devolucao.total).padStart(18)}</span>\n${meios}<hr>` +
+        `A NF-e de devolução é emitida pela\nretaguarda em nome do consumidor.\n` +
+        `<hr><span class="centro">Devolução ${escapar(devolucao.returnId.slice(0, 8).toUpperCase())}</span>`;
+
+    $('aviso-contingencia').hidden = pendentes.length === 0;
+    $('aviso-contingencia').innerHTML = `<strong>Estorno pendente</strong><span>A operadora não confirmou o estorno de ${moeda.format(pendentes.reduce((s, x) => s + x.amount, 0))}. ` +
+        'A devolução está registrada e o valor fica devido ao cliente; a retaguarda conclui o estorno.</span>';
+    const dinheiro = devolucao.refunds.filter((x) => x.method === 'cash').reduce((s, x) => s + x.amount, 0);
+    $('troco-final').innerHTML = dinheiro > 0
+        ? `<span>Entregar em dinheiro</span><strong>${moeda.format(dinheiro)}</strong>`
+        : `<span>Total devolvido</span><strong>${moeda.format(devolucao.total)}</strong>`;
+    estado.devolucao = null;
     mostrar('recibo');
 }
 
@@ -756,7 +965,7 @@ function perguntar({ titulo, texto = '', campos, ok = 'Confirmar', perigo = fals
         $('perg-cancelar').onclick = () => terminar(null);
         dialogo.oncancel = (e) => { e.preventDefault(); terminar(null); };
         dialogo.showModal();
-        const primeiro = $('perg-campos').querySelector('input, select');
+        const primeiro = $('perg-campos').querySelector('input, select') ?? $('perg-ok');
         primeiro?.focus();
         primeiro?.select?.();
     });
@@ -776,6 +985,10 @@ document.addEventListener('keydown', (e) => {
             $('pag-valor').focus();
             $('pag-valor').select();
         }
+        return;
+    }
+    if ($('devolucao').open) {
+        if (e.key === 'Enter' && document.activeElement === $('dev-cupom')) { e.preventDefault(); buscarVendaParaDevolver(); }
         return;
     }
     if ($('pergunta').open || $('fechamento').open) return;
@@ -804,6 +1017,7 @@ document.addEventListener('keydown', (e) => {
         case 'F2': $('entrada').focus(); if ($('entrada').value.trim()) lancar(); break;
         case 'F4': abrirPagamento(); break;
         case 'F6': cancelarVenda(); break;
+        case 'F7': abrirDevolucao(); break;
         case 'F8': cancelarItem(); break;
         case 'F9': movimento(); break;
         case 'F10': fecharCaixa(); break;
@@ -826,6 +1040,7 @@ document.querySelector('.atalhos').addEventListener('click', (e) => {
         pagar: abrirPagamento,
         'cancelar-item': cancelarItem,
         'cancelar-venda': cancelarVenda,
+        devolucao: abrirDevolucao,
         movimento,
         fechar: fecharCaixa,
     })[acao]?.();
@@ -843,6 +1058,12 @@ $('pag-lista').addEventListener('click', (e) => {
     desenharPagamento();
 });
 document.querySelectorAll('input[name="meio"]').forEach((r) => r.addEventListener('change', () => { $('pag-valor').focus(); $('pag-valor').select(); }));
+
+$('dev-buscar').addEventListener('click', buscarVendaParaDevolver);
+$('dev-devolver').addEventListener('click', devolverDinheiro);
+$('dev-trocar').addEventListener('click', iniciarTroca);
+$('dev-cancelar').addEventListener('click', () => $('devolucao').close());
+$('devolucao').addEventListener('close', () => { if (telaAtual() === 'venda') $('entrada').focus(); });
 
 $('nova-venda').addEventListener('click', novaVenda);
 $('imprimir').addEventListener('click', () => window.print());
