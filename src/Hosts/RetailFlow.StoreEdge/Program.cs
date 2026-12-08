@@ -86,11 +86,28 @@ builder.Services.AddSingleton<EdgeCatalog>();
 builder.Services.AddSingleton<EdgeFiscalDocuments>();
 builder.Services.AddSingleton<ContingencyController>();
 builder.Services.AddSingleton(sp => new NumberRangeStore(sp.GetRequiredService<LocalDatabase>(), sp.GetRequiredService<IOptions<EdgeOptions>>().Value.Device));
-builder.Services.AddSingleton<ICertificateSource, OsStoreCertificate>();
+// No A1 on a developer machine: a throwaway certificate, so the till works end to end and
+// every NFC-e honestly goes to contingency. Never outside Development.
+if (builder.Environment.IsDevelopment() && string.IsNullOrEmpty(fiscal.CertificateThumbprint))
+{
+    builder.Services.AddSingleton<ICertificateSource, DevelopmentCertificate>();
+}
+else
+{
+    builder.Services.AddSingleton<ICertificateSource, OsStoreCertificate>();
+}
 builder.Services.AddSingleton<NfceEmitter>();
 builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.TefFloorLimit));
 builder.Services.AddSingleton<TefAdapter>();
-builder.Services.AddSingleton<ITefConcentrator, UnconfiguredConcentrator>();
+// Tef:Simulated approves cards without a concentrator - development and demonstrations only.
+if (builder.Configuration.GetValue("Tef:Simulated", false))
+{
+    builder.Services.AddSingleton<ITefConcentrator, SimulatedConcentrator>();
+}
+else
+{
+    builder.Services.AddSingleton<ITefConcentrator, UnconfiguredConcentrator>();
+}
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<CashDrawer>();
 builder.Services.AddSingleton<Checkout>();
@@ -202,6 +219,10 @@ if (app.Services.GetRequiredService<IOptions<EdgeOptions>>().Value.DeviceId == G
     return 2;
 }
 
+// The till app (CRONOGRAMA phase 9): static files served by the Edge itself, so the
+// operator's browser needs nothing beyond the store's network to keep selling.
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.MapLocalApi();
 
 await app.RunAsync();
