@@ -73,7 +73,7 @@ Preço e imposto são o mesmo problema: o ERP é dono da regra, o PDV resolve of
 
 **Pronto quando:** uma venda recebe `cStat 100` na homologação, e com a SEFAZ bloqueada cai para `tpEmis=9` e transmite depois.
 
-> ⏳ A queda para `tpEmis=9` e a transmissão posterior estão verificadas contra uma SEFAZ simulada. O `cStat 100` real exige o que só o contribuinte tem: **certificado A1 de homologação, CSC e IE habilitada para NFC-e**. Também falta validar o XML contra o XSD vigente (grupo IBSCBS da NT 2025.002). O fluxo é ligado ao caixa na Fase 4.
+> ⏳ A queda para `tpEmis=9` e a transmissão posterior estão verificadas contra uma SEFAZ simulada. O `cStat 100` real exige o que só o contribuinte tem: **certificado A1 (e-CNPJ), CSC e IE habilitada para NFC-e**. Também falta validar o XML contra o XSD vigente (grupo IBSCBS da NT 2025.002). O fluxo é ligado ao caixa na Fase 4.
 
 ## Fase 4 — Store Edge · 6 a 8 semanas
 
