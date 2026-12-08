@@ -99,6 +99,8 @@ Suas fronteiras internas espelham os módulos da cloud, um prefixo de tabela cad
 (ADR-0029, `EdgeBoundaryTests`).
 
 - **Vende offline**: réplica local de catálogo e preço, sessão de caixa local, outbox local.
+- **Serve a tela do caixa** (`wwwroot/`): HTML, CSS e JavaScript sem dependências externas,
+  abertos no navegador do caixa; tudo o que a tela chama está na loja.
 - **Emite NFC-e localmente** com o certificado A1, caindo para a contingência offline
   (`tpEmis=9`) quando a SEFAZ está fora e conciliando quando ela volta.
 - **Numera sem pedir**: faixas de numeração fiscal arrendadas por dispositivo, então dois
@@ -181,7 +183,19 @@ Depois rode cada host com `dotnet run --project src/Hosts/RetailFlow.<Host>`.
 | Fiscal | 5150 |
 | ErpConnector | 5160 |
 | Admin | 5200 |
-| StoreEdge | 5300 |
+| StoreEdge (API local e app do caixa em http://localhost:5300) | 5300 |
+
+Enquanto os produtos do ERP não tiverem NCM, nenhum deles chega à loja. Para exercitar o
+caixa em desenvolvimento há um catálogo de demonstração (oito produtos `DEMO-*`, fora dos
+dados do ERP):
+
+```powershell
+Get-Content docker/dev/demo-catalog.sql | docker exec -i retailflow-postgres-1 psql -U retailflow -d retailflow
+```
+
+Em Development, sem certificado A1 configurado, o Edge assina com um certificado
+descartável e o cartão passa por um TEF simulado: toda NFC-e sai em contingência, que é o
+retrato honesto de uma loja sem o A1.
 
 O compose também sobe o `postgres-backup`, que guarda dumps do banco no host e restaura o
 mais recente num banco vazio (ver o README).
