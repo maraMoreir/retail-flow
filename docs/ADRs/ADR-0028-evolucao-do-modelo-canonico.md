@@ -5,9 +5,8 @@
 
 ## Contexto
 
-O [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md) registrou o risco em uma frase: *"o
-modelo canônico é uma aposta; se estiver errado, todo adaptador paga"*. Nomear risco não é
-tratá-lo.
+O modelo canônico do [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md) é uma aposta: se
+estiver errado, todo adaptador paga.
 
 Com N adaptadores em produção, qualquer mudança no canônico é uma mudança coordenada em N
 lugares, pertencentes a clientes diferentes, com janelas de manutenção diferentes.

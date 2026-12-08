@@ -1,35 +1,29 @@
 # ADR-006: Messaging & Mediator Library Choice
 
 ## Status
-Accepted
+Accepted, implemented. Wolverine is the bus behind [ADR-0003](ADR-0003-outbox-inbox.md) and [ADR-0008](ADR-0008-rabbitmq-sem-kafka.md).
 
 ## Context
-The original project plan specified MediatR for in-process CQRS command/query
-dispatch and MassTransit for the RabbitMQ transport and Saga orchestration - both
-reasonable, extremely common choices at the time the plan was written. While
-setting up Phase 1 (2026-08-22), checking current NuGet metadata for both showed:
+RetailFlow needs in-process command/query dispatch, a RabbitMQ transport, saga
+orchestration and a transactional outbox/inbox. The usual pair for this in .NET is
+MediatR + MassTransit, and both are now commercial:
 
-- **MediatR** (currently 14.x): requires a paid license key for production use as
-  of its commercial licensing change (`MEDIATR_LICENSE_KEY`, registration at
-  MediatR.io) - confirmed via the package's NuGet listing.
-- **MassTransit** (currently 9.x): commercial-only, per its own NuGet listing:
-  *"MassTransit is a commercial product that must be licensed."* Only versions up
-  to 8.x remain under the original permissive open-source license, and 8.x
-  receives no further updates now that the project has moved on.
+- **MediatR** (14.x): requires a paid license key for production use
+  (`MEDIATR_LICENSE_KEY`, registration at MediatR.io).
+- **MassTransit** (9.x): *"MassTransit is a commercial product that must be
+  licensed."* Only 8.x remains under the permissive open-source license, and it
+  receives no further updates.
 
-Since RetailFlow is meant as a lasting reference implementation (and the explicit
-requirement for this pass was "everything free"), building the core messaging
-story on two libraries that have since gone commercial - one of them EOL on its
-last free version - was not an acceptable foundation, regardless of how closely
-the original code samples matched their APIs.
+RetailFlow is meant as a lasting reference implementation built on free software, so
+the core messaging story cannot rest on two commercial libraries, one of them
+end-of-life on its last free version.
 
 ## Decision
 Use **Wolverine** (MIT license, `WolverineFx.*` packages, actively maintained)
-for all of it: in-process command/query dispatch, the RabbitMQ transport, Saga
-orchestration (when needed), and the transactional outbox/inbox (see
-[ADR-002](002-outbox-pattern-for-reliability.md)).
+for all of it: in-process command/query dispatch, the RabbitMQ transport, saga
+orchestration (when needed), and the transactional outbox/inbox
+([ADR-0003](ADR-0003-outbox-inbox.md)).
 
-The practical difference from the plan's original MediatR-shaped code samples:
 Wolverine has **no `IRequestHandler<TRequest, TResponse>` interface to
 implement**. A handler is a plain class Wolverine discovers by naming
 convention - a class ending in `Handler` with a public `Handle`/`HandleAsync`
@@ -45,25 +39,21 @@ public static class CreateSaleHandler
 }
 ```
 
-`RetailFlow.Application` therefore has **zero package dependency on Wolverine** -
-see the `Application_ShouldNotDependDirectlyOnWolverine` architecture test in
-[`RetailFlow.ArchitectureTests`](https://github.com/maraMoreir/retail-flow/blob/dev/tests/RetailFlow.ArchitectureTests/LayerDependencyTests.cs).
-Only `RetailFlow.Infrastructure` (the composition-root wiring, in
-[`DependencyInjection.cs`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Infrastructure/DependencyInjection.cs))
-references it, which is a *stronger* separation of concerns than the original
-MediatR-based design, where every handler had to implement a MediatR interface
-and every Application project had to reference the MediatR package directly.
+The modules therefore have **zero package dependency on Wolverine** - enforced by
+`Modules_DoNotDependOnPersistenceOrMessagingDirectly` in
+`tests/RetailFlow.ArchitectureTests/ModuleDependencyTests.cs`. Only
+`RetailFlow.Platform` (the shared wiring, in `DependencyInjection.cs`) references it,
+and each host decides which assemblies Wolverine scans.
 
-The lightweight `ICommand`/`ICommand<TResponse>`/`IQuery<TResponse>` marker
-interfaces kept in `RetailFlow.Application/Common/Messages.cs` are purely
+The lightweight `ICommand`/`ICommand<TResponse>`/`IQuery<TResponse>`/`IIntegrationEvent`
+marker interfaces in `RetailFlow.Contracts/Messages.cs` are purely
 documentation/discoverability - Wolverine ignores them entirely.
 
 ## Consequences
 - **Positive**: zero licensing risk, actively maintained, one dependency instead
   of two.
-- **Positive**: Application layer is framework-agnostic for messaging, not just
-  for persistence - a bigger deviation from (and improvement over) the original
-  plan's Clean Architecture story than initially scoped.
+- **Positive**: modules are framework-agnostic for messaging, not just for
+  persistence.
 - **Positive**: transactional outbox/inbox and EF Core integration come from the
   same vendor/package family, rather than gluing MediatR + MassTransit + a
   hand-rolled outbox together.
@@ -78,15 +68,13 @@ documentation/discoverability - Wolverine ignores them entirely.
   `WolverineFx.RuntimeCompilation` package (core Wolverine no longer bundles a
   Roslyn compiler); production deployments should switch to pre-generated static
   code (`dotnet run -- codegen write` + `TypeLoadMode.Static`) to drop that
-  dependency and the associated startup cost - not yet done, tracked as a Phase 9
-  follow-up.
+  dependency and the associated startup cost. Not done yet.
 
 ## Alternatives Considered
-- **MediatR + MassTransit** (the original plan): rejected - both commercial now,
-  and MassTransit's last free version (8.x) is a dead end.
-- **Custom mediator + `MassTransit` pinned to 8.x**: stays closest to the plan's
-  original code samples, but ships something explicitly unmaintained on day one -
-  a bad foundation for a reference project meant to last.
+- **MediatR + MassTransit**: rejected - both commercial, and MassTransit's last
+  free version (8.x) is a dead end.
+- **Custom mediator + `MassTransit` pinned to 8.x**: ships something explicitly
+  unmaintained on day one - a bad foundation for a reference project meant to last.
 - **Custom mediator + `DotNetCore.CAP`** (MIT, purpose-built for the
   outbox+RabbitMQ+EF Core combination): a reasonable middle ground that would have
   kept a hand-rolled, DB-visible `OutboxMessage` table, but Saga orchestration

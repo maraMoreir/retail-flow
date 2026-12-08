@@ -1,10 +1,10 @@
 # ADR-0012 — OpenSearch para busca de catálogo; PostgreSQL continua a fonte da verdade
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Substituído por [ADR-0020](ADR-0020-escopo-pdv-multi-erp.md) · **Data:** 2026-09-30
 
 ## Contexto
 
-Elasticsearch aparecia no roadmap futuro. Com a premissa P4 (milhões de SKUs), é preciso
+Com a premissa P4 (milhões de SKUs), é preciso
 separar dois problemas que costumam ser confundidos:
 
 **Lookup por identificador** — "produto do SKU 7891234567890", "produto do EAN lido pelo

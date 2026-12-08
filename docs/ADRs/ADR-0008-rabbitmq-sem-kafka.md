@@ -4,11 +4,11 @@
 
 ## Contexto
 
-O README dizia apenas "RabbitMQ Event Bus", sem especificar topologia — que é exatamente
-onde sistemas de mensageria quebram em produção. Ao mesmo tempo, listava "Event Sourcing"
-no roadmap, o que mudaria o backbone.
+"Um event bus" não é decisão: falta a topologia, que é exatamente onde sistemas de
+mensageria quebram em produção. E a escolha do broker depende de haver ou não Event
+Sourcing.
 
-A premissa P2 resolveu a segunda questão: **sem Event Sourcing no core**. Isso decide o
+A premissa P2 responde a segunda questão: **sem Event Sourcing no core**. Isso decide o
 broker.
 
 ## Decisão

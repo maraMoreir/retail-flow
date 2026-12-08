@@ -1,41 +1,10 @@
 # ADR-0030 — Estratégia de testes e resiliência
 
-**Status:** Proposto · **Data:** 2026-09-30 · **Revisado:** 2026-12-02
-
-> **Revisão 2026-12-02 — o que a lista virou, e o que ficou de fora.**
->
-> **Integração através do PgBouncer.** O `SaleApiFixture` sobe PgBouncer em `transaction`
-> entre a Api e o Postgres: toda a suíte de venda, devolução, sync do Edge e clientes roda
-> pelo caminho de produção. O que precisa de sessão vai direto, por configuração
-> (`ConnectionStrings:PostgresSession`): o agente de durabilidade do Wolverine, que elege
-> líder com advisory lock de sessão, e as migrações. `PgBouncerTests` provam o caminho.
->
-> **Chaos no Edge com a rede quebrada de verdade.** Um proxy TCP entre o Edge real e um
-> servidor HTTP real (`ChaosTests/Network`), sem mock de `IsOnline`. Achou dois defeitos,
-> corrigidos: um 200 com JSON quebrado matava o `CloudSyncWorker` (a loja parava de
-> sincronizar até reiniciar), e o `busy_timeout` de 5s do SQLite era na prática 30s,
-> porque o driver tem retry próprio até o timeout do comando.
->
-> | Falha da lista | Coberta por |
-> |---|---|
-> | Cloud indisponível | `StoreLinkChaosTests` (reset), `StoreOfflineAcceptanceTests` |
-> | ERP indisponível | `ErpContractTests`: um passo falhando não para os outros |
-> | SEFAZ fora / histerese | `IssuanceTests`, `StoreEdgeTests.Contingency_*` |
-> | Timeout ≠ erro | `IssuanceTests` (consulta pela chave, nunca reemite); link pendurado em `StoreLinkChaosTests` |
-> | Resposta perdida / truncada | `StoreLinkChaosTests`: reenvio com as mesmas chaves; corte no corpo e JSON quebrado não confirmam |
-> | `SQLITE_BUSY` | `LocalDatabaseChaosTests`: espera curta passa; longa falha inteira, sem meia escrita |
-> | Health check pós-migração | `EdgeFleetTests`: rollback com snapshot |
-> | Cloud fora ≠ SEFAZ fora | `StoreOfflineAcceptanceTests`, nos dois sentidos |
->
-> **Ainda sem teste:** mensagem fora de ordem no consumidor da cloud, processo morto no
-> meio da saga (só a transação local desfeita está coberta), disco quase cheio na loja e
-> relógio desajustado além da vigência de preço. E a suíte de chaos roda **em todo
-> commit**, não à noite: com proxy local em vez de container, ela leva ~20s.
+**Status:** Proposto · **Data:** 2026-09-30
 
 ## Contexto
 
-`ContractTests` e `ChaosTests` aparecem como nomes de pasta em vários ADRs, sem nunca
-terem sido definidos. Num sistema cujos dois maiores riscos são **comportamento offline**
+Num sistema cujos dois maiores riscos são **comportamento offline**
 e **integração com terceiro não controlável**, o que se testa e onde não é detalhe de
 implementação — é arquitetura.
 
@@ -94,7 +63,9 @@ funcionando. É o que impede quebra silenciosa de compatibilidade.
 
 ### Offline — derrubando a rede de verdade
 
-Não `IsOnline => false`. Bloqueio real no nível de rede, com o Edge rodando:
+Não `IsOnline => false`. Bloqueio real no nível de rede, com o Edge rodando: um proxy TCP
+entre o Edge real e um servidor HTTP real (`ChaosTests/Network`), que derruba, pendura e
+corta conexões:
 
 ```
 rede OFF ──► venda ──► NFC-e em contingência ──► SQLite ──► outbox
@@ -112,27 +83,34 @@ frequentemente confundido ([ADR-0029](ADR-0029-fronteiras-internas-do-store-edge
 
 ### Chaos — a lista concreta
 
-"Simulamos indisponibilidade" não é teste. A lista:
+"Simulamos indisponibilidade" não é teste. A lista, com o teste que cobre cada falha:
 
-| Falha | Alvo |
-|---|---|
-| Cloud indisponível | Edge continua vendendo |
-| ERP indisponível | Venda não espera; lote acumula |
-| SEFAZ indisponível / `cStat 108`, `109` | Contingência aciona com histerese |
-| Timeout de rede | Distinguido de erro — dispara consulta, não reemissão |
-| Mensagem duplicada | Inbox descarta ([ADR-0003](ADR-0003-outbox-inbox.md)) |
-| Mensagem fora de ordem | Consumidor comutativo ou versão do agregado |
-| Resposta parcial / truncada | Não é tratada como sucesso |
-| Banco travado (`SQLITE_BUSY`) | Retry sem corromper |
-| Processo morto no meio da transação | Saga retomada ([ADR-0016](ADR-0016-saga-venda-compensacao.md)) |
-| Disco quase cheio na loja | Degrada de forma previsível, avisa antes |
-| Relógio desajustado | Vigência de preço e prazo fiscal não quebram em silêncio |
-| Falha de health check pós-migração | Rollback com snapshot ([ADR-0025](ADR-0025-atualizacao-frota-edge.md)) |
+| Falha | Alvo | Coberta por |
+|---|---|---|
+| Cloud indisponível | Edge continua vendendo | `StoreLinkChaosTests` (reset), `StoreOfflineAcceptanceTests` |
+| ERP indisponível | Venda não espera; lote acumula | `ErpContractTests`: um passo falhando não para os outros |
+| SEFAZ indisponível / `cStat 108`, `109` | Contingência aciona com histerese | `IssuanceTests`, `StoreEdgeTests.Contingency_*` |
+| Timeout de rede | Distinguido de erro — dispara consulta, não reemissão | `IssuanceTests` (consulta pela chave, nunca reemite); link pendurado em `StoreLinkChaosTests` |
+| Mensagem duplicada | Inbox descarta ([ADR-0003](ADR-0003-outbox-inbox.md)) | Inbox do Wolverine |
+| Resposta parcial / truncada | Não é tratada como sucesso | `StoreLinkChaosTests`: reenvio com as mesmas chaves; corte no corpo e JSON quebrado não confirmam |
+| Banco travado (`SQLITE_BUSY`) | Retry sem corromper | `LocalDatabaseChaosTests`: espera curta passa; longa falha inteira, sem meia escrita |
+| Falha de health check pós-migração | Rollback com snapshot ([ADR-0025](ADR-0025-atualizacao-frota-edge.md)) | `EdgeFleetTests` |
+| Cloud fora ≠ SEFAZ fora | Contingência só pela SEFAZ | `StoreOfflineAcceptanceTests`, nos dois sentidos |
+| Mensagem fora de ordem | Consumidor comutativo ou versão do agregado | Sem teste |
+| Processo morto no meio da transação | Saga retomada ([ADR-0016](ADR-0016-saga-venda-compensacao.md)) | Sem teste (só a transação local desfeita) |
+| Disco quase cheio na loja | Degrada de forma previsível, avisa antes | Sem teste |
+| Relógio desajustado | Vigência de preço e prazo fiscal não quebram em silêncio | Sem teste |
+
+A suíte de chaos roda **em todo commit**: com proxy local em vez de container, leva ~20s.
 
 ### Integration — através do PgBouncer
 
 Rodam contra PostgreSQL real em Testcontainers e **através do PgBouncer**, não direto no
-banco. É a única forma de pegar as restrições do transaction pooling — estado de sessão,
+banco. O `SaleApiFixture` sobe PgBouncer em modo `transaction` entre a Api e o Postgres:
+toda a suíte de venda, devolução, sync do Edge e clientes roda pelo caminho de produção. O
+que precisa de sessão vai direto, por configuração (`ConnectionStrings:PostgresSession`):
+o agente de durabilidade do Wolverine, que elege líder com advisory lock de sessão, e as
+migrações. `PgBouncerTests` provam o caminho. É a única forma de pegar as restrições do transaction pooling — estado de sessão,
 prepared statements — que funcionam em desenvolvimento e falham intermitentemente em
 produção ([ADR-0011](ADR-0011-pgbouncer-isolamento-pools.md)).
 
@@ -182,8 +160,8 @@ intermitente — o pior tipo de bug para diagnosticar.
 - Fronteira de módulo é build, não revisão.
 
 **Negativas**
-- **Chaos e offline são caros de construir e lentos de rodar.** Não cabem no build de cada
-  commit — vão para suíte noturna, o que significa feedback em horas, não em minutos.
+- **Chaos e offline são caros de construir.** Para caberem no build de cada commit, usam
+  proxy TCP local em vez de containers de rede.
 - Respostas gravadas **envelhecem**: o ERP muda e o golden file continua passando. Precisa
   de revalidação periódica contra o ambiente real do cliente, que é trabalho recorrente e
   o primeiro a ser abandonado.

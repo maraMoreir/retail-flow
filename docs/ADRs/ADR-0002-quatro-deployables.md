@@ -1,39 +1,40 @@
-# ADR-0002 — Quatro deployables na cloud; extrair sob pressão, não por antecipação
+# ADR-0002 — Poucos deployables na cloud; extrair sob pressão, não por antecipação
 
 **Status:** Proposto · **Data:** 2026-09-30
 
 ## Contexto
 
-O desenho original previa seis serviços independentes na cloud desde o início: Sales,
-Inventory, Fiscal, Notification, Reporting e Worker. O sistema ainda não tem tráfego, nem
-time definido, nem perfil de carga medido.
+O RetailFlow precisa de fronteiras de processo na cloud sem ter, ainda, tráfego, time
+definido nem perfil de carga medido. Separar cada contexto num serviço próprio desde o
+início (Sales, Inventory, Fiscal, Notification, Reporting, Worker) cobraria o custo de um
+sistema distribuído sem nenhum dos benefícios.
 
 ## Decisão
 
-Começar com **quatro processos** na cloud, mais um na loja:
+Poucos executáveis na cloud, cada um justificado por perfil de escala, de falha ou de
+release diferente, mais um na loja:
 
-| Deployable | Conteúdo | Motivo de existir separado |
+| Executável | Conteúdo | Motivo de existir separado |
 |---|---|---|
-| `RetailFlow.Api` | Catalog, Pricing, Sales, Inventory, Customer, Cashier, Payments | Caminho síncrono. Escala por RPS. |
-| `RetailFlow.Fiscal` | NF-e, faixas, guarda, reconciliação | Depende de terceiro lento com limite de taxa. Isolamento de falha. |
-| `RetailFlow.Workers` | Projeções, notificação, fidelidade, auditoria | Escala por profundidade de fila, não por RPS. |
-| `RetailFlow.OutboxRelay` | Publicação e recuperação da outbox | Poucas réplicas, fixas; padrão de acesso ao banco diferente da Api ([ADR-0003](ADR-0003-outbox-inbox.md)). |
-| `RetailFlow.BatchImport` | Carga em massa | Isolamento de recurso ([ADR-0011](ADR-0011-pgbouncer-isolamento-pools.md)). |
+| `RetailFlow.Api` | Sales, Returns, Cashier, Payments, StockLedger, StoreCatalog, Customers, DeviceManagement (frota e identidade do Edge), auditoria do dia ([ADR-0033](ADR-0033-fechamento-do-dia.md)) | Caminho síncrono. Escala por RPS. |
+| `RetailFlow.Fiscal` (`Fiscal.Host`) | NF-e de devolução, faixas de numeração, arquivo do XML, reconciliação com a SEFAZ. Só ele carrega o módulo Fiscal | Depende de terceiro lento com limite de taxa. Isolamento de falha. |
+| `RetailFlow.Workers` | Host de consumidores de fila (Wolverine). Ainda sem consumidores: projeções e notificação entram aqui | Escala por profundidade de fila, não por RPS. |
+| `RetailFlow.OutboxRelay` | Recuperação da outbox durável do Wolverine ([ADR-0003](ADR-0003-outbox-inbox.md)): o que ficou para trás quando quem gravou morreu antes de publicar, ou quando o broker estava fora | Poucas réplicas, fixas; padrão de acesso ao banco diferente da Api. |
+| `RetailFlow.ErpConnector` | Camada de anticorrupção com o ERP ([ADR-0021](ADR-0021-erp-connector-anticorrupcao.md), [ADR-0024](ADR-0024-integracao-erp-por-capacidade.md)) | Perfil de falha próprio: depende do ERP do cliente. |
+| `RetailFlow.Gateway` | YARP: validação de token e rate limit por loja ([ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md)) | Borda única de entrada. |
+| `RetailFlow.Admin` | Blazor Server, só via Gateway | Interface de operação, release independente do caixa. |
 | `RetailFlow.StoreEdge` | Roda na loja | [ADR-0005](ADR-0005-store-edge-operacao-offline.md). |
 
-> **Revisão 2026-11-05:** o `RetailFlow.OutboxRelay` continua sendo um deployable, como no
-> C4. O que mudou foi o mecanismo: a outbox é a durável do Wolverine
-> ([ADR-0003](ADR-0003-outbox-inbox.md), revisado), não uma tabela própria com polling. O
-> relay hospeda a recuperação dessa outbox — o que ficou para trás quando quem gravou morreu
-> antes de publicar, ou quando o broker estava fora. O `RetailFlow.Fiscal` também é um
-> container próprio, e só ele carrega o módulo Fiscal.
+Carga em massa não tem executável próprio: a carga vinda do ERP é feita pelo ErpConnector,
+e a carga por `COPY` do [ADR-0015](ADR-0015-import-copy-staging.md) ainda não está
+implementada.
 
 Critério objetivo para extrair um módulo depois: **perfil de escala diferente**, **perfil de
 falha diferente** ou **cadência de release conflitante**. Não "porque é microsserviço".
 
 ## Por quê
 
-Seis serviços sem tráfego não é arquitetura distribuída — é monolito distribuído. Sales
+Um serviço por contexto sem tráfego não é arquitetura distribuída — é monolito distribuído. Sales
 chamando Inventory por HTTP paga latência de rede, serialização, timeout, retry,
 inconsistência parcial e rastreamento distribuído para resolver um problema que ainda não
 existe. E como os dois seriam versionados e implantados juntos de qualquer forma, não há
@@ -55,7 +56,7 @@ terceiro derrubando o caixa. A separação aqui compra isolamento de falha real,
 
 - **Monolito único (tudo num processo).** Rejeitada: workers de fila e API síncrona têm
   modelos de escala incompatíveis; e Fiscal precisa de isolamento de falha.
-- **Seis serviços desde o dia 0.** Rejeitada pelos motivos acima.
+- **Um serviço por contexto desde o dia 0.** Rejeitada pelos motivos acima.
 - **Serverless por função.** Rejeitada: cold start no caminho do caixa e dificuldade de
   manter pool de conexões contra PostgreSQL.
 
@@ -67,9 +68,9 @@ terceiro derrubando o caixa. A separação aqui compra isolamento de falha real,
   código não deve assumi-la (ver consequências do ADR-0001).
 
 **Negativas**
-- A Api concentra sete módulos: um bug de memória em Pricing derruba Sales junto. Aceito
+- A Api concentra oito módulos: um bug de memória em StoreCatalog derruba Sales junto. Aceito
   enquanto o volume não justificar o contrário.
-- Escala é grosseira: escalar Sales significa escalar Catalog junto, desperdiçando recurso.
+- Escala é grosseira: escalar Sales significa escalar StoreCatalog junto, desperdiçando recurso.
   É o primeiro sintoma que deve disparar a extração.
 - Exige disciplina contínua. Sem os testes de arquitetura, os módulos viram um monolito
   comum em poucos meses.

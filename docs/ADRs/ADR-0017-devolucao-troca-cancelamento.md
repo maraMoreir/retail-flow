@@ -4,8 +4,8 @@
 
 ## Contexto
 
-Pendência aberta no [documento de arquitetura](../DesignDocs/architecture-c4.md): o ledger
-de estoque e a saga de venda já previam `return`, mas o fluxo fiscal não estava modelado.
+O ledger de estoque e a saga de venda preveem `return`, e o fluxo fiscal da devolução
+precisa de modelo próprio.
 
 A tentação é tratar devolução como "venda com valor negativo". Isso quebra em três
 lugares: o documento fiscal é outro, o prazo é outro, e a autorização é outra. Pior,
