@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Caixa · RetailFlow</title>
+    <link rel="stylesheet" href="caixa.css" />
+</head>
+<body>
+    <header class="topo">
+        <div class="marca">RetailFlow <span>Caixa</span></div>
+        <div class="contexto" id="contexto"></div>
+        <div class="situacao" id="situacao" role="status" aria-live="polite"></div>
+        <div class="relogio" id="relogio"></div>
+    </header>
+
+    <main id="tela">
+        <!-- Abrir caixa -->
+        <section class="abertura" id="abertura" hidden>
+            <form class="cartao" id="form-abertura" autocomplete="off">
+                <h1>Abrir caixa</h1>
+                <p class="suave">Informe o caixa, quem vai operar e o fundo de troco que está na gaveta.</p>
+                <label>Caixa
+                    <input id="ab-caixa" required maxlength="20" placeholder="CX01" />
+                </label>
+                <label>Operador (matrícula)
+                    <input id="ab-operador" required maxlength="20" placeholder="1001" inputmode="numeric" />
+                </label>
+                <label>Fundo de troco (R$)
+                    <input id="ab-fundo" required inputmode="decimal" placeholder="100,00" />
+                </label>
+                <button type="submit" class="primario grande">Abrir caixa</button>
+            </form>
+        </section>
+
+        <!-- Venda -->
+        <section class="venda" id="venda" hidden>
+            <div class="coluna-itens">
+                <form class="leitura" id="form-leitura" autocomplete="off">
+                    <label for="entrada" class="sr-only">Código, GTIN ou nome do produto</label>
+                    <input id="entrada" placeholder="Leia o código de barras ou digite código / nome  ·  3*código para quantidade" />
+                    <button type="submit" class="primario">Lançar</button>
+                </form>
+                <div class="resultados" id="resultados" hidden>
+                    <div class="resultados-topo"><strong>Escolha o produto</strong><span class="suave">↑ ↓ e Enter · Esc fecha</span></div>
+                    <ul id="lista-resultados" role="listbox"></ul>
+                </div>
+                <div class="carrinho">
+                    <table>
+                        <thead>
+                            <tr><th class="n">#</th><th>Produto</th><th class="num">Qtd</th><th class="num">Unitário</th><th class="num">Total</th></tr>
+                        </thead>
+                        <tbody id="itens"></tbody>
+                    </table>
+                    <div class="vazio" id="carrinho-vazio">
+                        <strong>Caixa livre</strong>
+                        <span>Leia o primeiro item para começar a venda.</span>
+                    </div>
+                </div>
+            </div>
+
+            <aside class="coluna-total">
+                <div class="total">
+                    <span>Total</span>
+                    <strong id="total">R$ 0,00</strong>
+                    <small id="resumo">0 itens</small>
+                    <small class="economia" id="economia" hidden></small>
+                </div>
+                <nav class="atalhos" aria-label="Atalhos">
+                    <button data-acao="buscar"><kbd>F2</kbd>Buscar produto</button>
+                    <button data-acao="pagar" class="primario"><kbd>F4</kbd>Pagamento</button>
+                    <button data-acao="cancelar-item"><kbd>F8</kbd>Cancelar item</button>
+                    <button data-acao="cancelar-venda"><kbd>F6</kbd>Cancelar venda</button>
+                    <button data-acao="movimento"><kbd>F9</kbd>Sangria / suprimento</button>
+                    <button data-acao="fechar"><kbd>F10</kbd>Fechar caixa</button>
+                </nav>
+            </aside>
+        </section>
+
+        <!-- Recibo -->
+        <section class="recibo" id="recibo" hidden>
+            <div class="cupom" id="cupom"></div>
+            <div class="recibo-lado">
+                <div class="aviso" id="aviso-contingencia" hidden>
+                    <strong>Venda emitida em contingência</strong>
+                    <span>A SEFAZ não respondeu a tempo. A NFC-e foi assinada aqui e será transmitida sozinha quando ela voltar — a venda vale normalmente.</span>
+                </div>
+                <div class="troco" id="troco-final"></div>
+                <button class="primario grande" id="nova-venda"><kbd>Enter</kbd>Próxima venda</button>
+                <button id="imprimir"><kbd>F5</kbd>Imprimir de novo</button>
+            </div>
+        </section>
+    </main>
+
+    <!-- Pagamento -->
+    <dialog id="pagamento" aria-labelledby="pag-titulo">
+        <form method="dialog" id="form-pagamento" autocomplete="off">
+            <h2 id="pag-titulo">Pagamento</h2>
+            <dl class="contas">
+                <div><dt>Total da venda</dt><dd id="pag-total"></dd></div>
+                <div><dt>Recebido</dt><dd id="pag-recebido"></dd></div>
+                <div class="destaque"><dt id="pag-falta-rotulo">Falta</dt><dd id="pag-falta"></dd></div>
+            </dl>
+            <fieldset class="meios">
+                <legend>Forma</legend>
+                <label><input type="radio" name="meio" value="cash" checked /><span><kbd>Alt+1</kbd>Dinheiro</span></label>
+                <label><input type="radio" name="meio" value="credit" /><span><kbd>Alt+2</kbd>Crédito</span></label>
+                <label><input type="radio" name="meio" value="debit" /><span><kbd>Alt+3</kbd>Débito</span></label>
+                <label><input type="radio" name="meio" value="pix" /><span><kbd>Alt+4</kbd>Pix</span></label>
+            </fieldset>
+            <div class="linha-valor">
+                <label>Valor (R$)
+                    <input id="pag-valor" inputmode="decimal" />
+                </label>
+                <button type="button" id="pag-adicionar">Adicionar <kbd>Enter</kbd></button>
+            </div>
+            <ul class="recebimentos" id="pag-lista"></ul>
+            <label class="cpf">CPF na nota (opcional)
+                <input id="pag-cpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00" />
+            </label>
+            <p class="erro-inline" id="pag-erro" role="alert"></p>
+            <div class="rodape">
+                <button type="button" id="pag-voltar"><kbd>Esc</kbd>Voltar à venda</button>
+                <button type="button" class="primario" id="pag-finalizar" disabled><kbd>F4</kbd>Finalizar venda</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Pergunta genérica (motivo, peso, autorização) -->
+    <dialog id="pergunta" aria-labelledby="perg-titulo">
+        <form method="dialog" id="form-pergunta" autocomplete="off">
+            <h2 id="perg-titulo"></h2>
+            <p class="suave" id="perg-texto"></p>
+            <div id="perg-campos"></div>
+            <p class="erro-inline" id="perg-erro" role="alert"></p>
+            <div class="rodape">
+                <button type="button" id="perg-cancelar"><kbd>Esc</kbd>Cancelar</button>
+                <button type="submit" class="primario" id="perg-ok">Confirmar</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Fechamento -->
+    <dialog id="fechamento" aria-labelledby="fech-titulo">
+        <form method="dialog" id="form-fechamento" autocomplete="off">
+            <h2 id="fech-titulo">Fechar caixa</h2>
+            <div id="fech-corpo"></div>
+            <p class="erro-inline" id="fech-erro" role="alert"></p>
+            <div class="rodape" id="fech-rodape"></div>
+        </form>
+    </dialog>
+
+    <div class="avisos" id="avisos" aria-live="assertive"></div>
+
+    <script src="caixa.js"></script>
+</body>
+</html>
