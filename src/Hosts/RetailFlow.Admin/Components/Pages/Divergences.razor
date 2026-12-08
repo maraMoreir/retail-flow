@@ -1,60 +1,80 @@
 @page "/divergencias"
-@using RetailFlow.Admin.Gateway
 @inject GatewayClient Gateway
 @inject TimeProvider Time
 
 <PageTitle>Divergências · RetailFlow Admin</PageTitle>
 
-<h1>Divergências</h1>
-<p>Tudo o que o ERP rejeitou ou que não bateu na reconciliação diária, com dono e prazo (ADR-0024). Fechar exige dizer como foi resolvido.</p>
-
-<section class="toolbar">
-    <button class="secondary" @onclick="LoadAsync">Atualizar</button>
-    @if (_divergences is { Count: > 0 })
-    {
-        <span class="muted">@_divergences.Count abertas · @_divergences.Count(Overdue) vencidas</span>
-    }
-</section>
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Divergências</h1>
+        <p>O que o ERP recusou ou não bateu na conferência diária. Cada uma tem um responsável e um prazo; para fechar, diga como foi resolvida.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
 
 @if (_error is not null)
 {
-    <p class="error">@_error</p>
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
 }
 
-@if (_divergences is null)
+@if (_divergences is not null)
 {
-    if (_error is null)
-    {
-        <p class="muted">Carregando…</p>
-    }
+    <section class="painel" aria-labelledby="abertas-titulo">
+        <div class="painel-topo">
+            <h2 id="abertas-titulo">Abertas</h2>
+            <span class="suave">@Rotulos.Plural(_divergences.Count, "aberta", "abertas"), @Rotulos.Plural(_divergences.Count(Overdue), "vencida", "vencidas")</span>
+        </div>
+
+        @if (_divergences.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma divergência aberta.</strong>
+                <p>Tudo o que a loja vendeu foi aceito pelo ERP e a conferência diária bateu.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Prazo</th><th>O que houve</th><th>Responsável</th><th>Como foi resolvida</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _divergences.OrderBy(d => d.DueAt))
+                        {
+                            <tr>
+                                <td>
+                                    <Etiqueta Rotulo="@(Overdue(d) ? Rotulo.Urgente("Vencida") : Rotulo.Neutra("No prazo"))" />
+                                    <span class="secundario">@d.DueAt.ToLocalTime().ToString("dd/MM 'às' HH:mm")</span>
+                                </td>
+                                <td>
+                                    <strong>@Rotulos.Divergencia(d.Kind)</strong>
+                                    <span class="secundario"><code>@d.Reference</code></span>
+                                    <span class="secundario">@d.Detail</span>
+                                </td>
+                                <td>@d.Owner</td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como a divergência @d.Reference foi resolvida</span>
+                                            <input @bind="_notes[d.Id]" @bind:event="oninput" placeholder="Ex.: reenviada após corrigir o NCM" />
+                                        </label>
+                                        <button @onclick="() => ResolveAsync(d.Id)" disabled="@string.IsNullOrWhiteSpace(_notes.GetValueOrDefault(d.Id))">Fechar</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
 }
-else if (_divergences.Count == 0)
+else if (_error is null)
 {
-    <p class="muted">Nenhuma divergência aberta.</p>
-}
-else
-{
-    <table>
-        <thead>
-            <tr><th>Tipo</th><th>Referência</th><th>Detalhe</th><th>Dono</th><th>Prazo</th><th>Resolução</th></tr>
-        </thead>
-        <tbody>
-            @foreach (var d in _divergences)
-            {
-                <tr class="@(Overdue(d) ? "attention" : null)">
-                    <td>@Label(d.Kind)</td>
-                    <td><code>@d.Reference</code></td>
-                    <td>@d.Detail</td>
-                    <td>@d.Owner</td>
-                    <td>@d.DueAt.ToLocalTime().ToString("dd/MM HH:mm")@(Overdue(d) ? " · vencida" : "")</td>
-                    <td class="resolve">
-                        <input @bind="_notes[d.Id]" @bind:event="oninput" placeholder="como foi resolvida" />
-                        <button @onclick="() => ResolveAsync(d.Id)" disabled="@string.IsNullOrWhiteSpace(_notes.GetValueOrDefault(d.Id))">Fechar</button>
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </table>
+    <p class="carregando">Lendo as divergências…</p>
 }
 
 @code {
@@ -74,7 +94,7 @@ else
         }
         catch (HttpRequestException ex)
         {
-            _error = $"Gateway indisponível ou recusou a chamada: {ex.Message}";
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}).";
         }
     }
 
@@ -88,17 +108,9 @@ else
         }
         catch (HttpRequestException ex)
         {
-            _error = $"Não foi possível fechar: {ex.Message}";
+            _error = $"A divergência não foi fechada ({ex.Message}). Tente de novo.";
         }
     }
 
     private bool Overdue(DivergenceRow d) => d.DueAt < Time.GetUtcNow();
-
-    private static string Label(string kind) => kind switch
-    {
-        "RejectedByErp" => "Rejeitada pelo ERP",
-        "MissingInErp" => "Ausente no ERP",
-        "UnknownToPdv" => "Desconhecida no PDV",
-        _ => kind,
-    };
 }

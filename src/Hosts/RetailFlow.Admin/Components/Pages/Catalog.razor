@@ -1,68 +1,96 @@
 @page "/catalogo"
-@using System.Globalization
-@using RetailFlow.Admin.Gateway
 @inject GatewayClient Gateway
 
 <PageTitle>Catálogo · RetailFlow Admin</PageTitle>
 
-<h1>Catálogo</h1>
-<p>A réplica do catálogo como chegou do ERP, com o preço de lista vigente. Somente leitura: quem manda no catálogo é o ERP. Produto sem classificação fiscal não vai para as lojas, porque não daria para emitir a NFC-e.</p>
-
-<section class="toolbar">
-    <input @bind="_search" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="código, descrição ou GTIN" />
-    <button class="secondary" @onclick="LoadAsync">Buscar</button>
-    @if (_page is not null)
-    {
-        <span class="muted">@_page.Active ativos de @_page.Total · @_page.Priced com preço vigente · @_page.WithTax com classificação fiscal</span>
-    }
-</section>
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Catálogo</h1>
+        <p>Os produtos como chegaram do ERP, com o preço que o caixa cobra hoje. Só leitura: produto e preço se alteram no ERP.</p>
+    </div>
+    <div class="acoes">
+        <label class="busca">
+            <span class="sr-only">Buscar produto</span>
+            <Icone Nome="busca" />
+            <input @bind="_search" @bind:event="oninput" @onkeydown="SearchOnEnter" placeholder="Buscar por código, descrição ou GTIN" />
+        </label>
+        <button @onclick="LoadAsync">Buscar</button>
+    </div>
+</header>
 
 @if (_error is not null)
 {
-    <p class="error">@_error</p>
+    <div class="erro" role="alert"><div><strong>Não foi possível ler o catálogo.</strong><span>@_error</span></div></div>
 }
 
-@if (_page is null)
+@if (_page is not null)
 {
-    if (_error is null)
-    {
-        <p class="muted">Carregando…</p>
-    }
-}
-else if (_page.Products.Count == 0)
-{
-    <p class="muted">@(string.IsNullOrWhiteSpace(_search) ? "Nenhum produto ainda: o primeiro ciclo do ERP Connector ainda não chegou." : "Nenhum produto encontrado.")</p>
-}
-else
-{
-    <table>
-        <thead>
-            <tr><th>Código</th><th>Descrição</th><th>GTIN</th><th>Un.</th><th>NCM</th><th>Preço</th><th>Origem</th><th>Situação</th></tr>
-        </thead>
-        <tbody>
-            @foreach (var p in _page.Products)
+    <section class="painel numeros" aria-label="Resumo do catálogo">
+        <div class="numero"><strong>@_page.Active</strong><span>ativos de @_page.Total</span></div>
+        <div class="numero"><strong>@_page.Priced</strong><span>com preço vigente</span></div>
+        <div class="numero"><strong>@_page.WithTax</strong><span>com NCM, prontos para a loja</span></div>
+    </section>
+
+    <section class="painel" aria-label="Produtos">
+        @if (_page.Products.Count == 0)
+        {
+            <div class="vazio">
+                @if (string.IsNullOrWhiteSpace(_search))
+                {
+                    <strong>O catálogo ainda está vazio.</strong>
+                    <p>Os produtos chegam no primeiro ciclo do ERP Connector, a cada 5 minutos. Confira a integração se demorar mais que isso.</p>
+                }
+                else
+                {
+                    <strong>Nenhum produto com "@_search".</strong>
+                    <p>Tente parte da descrição, o código interno ou o GTIN completo.</p>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Produto</th><th>GTIN</th><th>Un.</th><th>NCM</th><th class="numero-celula">Preço</th><th>Situação</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _page.Products)
+                        {
+                            <tr>
+                                <td>
+                                    @p.Description
+                                    <span class="secundario"><code>@p.Code</code> do @p.Source</span>
+                                </td>
+                                <td><code>@(p.Gtin ?? "—")</code></td>
+                                <td>@p.Unit</td>
+                                <td><code>@(p.Ncm ?? "—")</code></td>
+                                <td class="numero-celula">@(p.Price is { } price ? price.ToString("C", Rotulos.PtBr) : "—")</td>
+                                <td>
+                                    <Etiqueta Rotulo="Situacao(p)" />
+                                    @if (p.Active && p.ValidPrices > 1)
+                                    {
+                                        <span class="secundario">@p.ValidPrices preços vigentes no ERP; o caixa cobra o menor (Lei 10.962)</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_page.Products.Count == 200)
             {
-                <tr class="@(p.Active && p.HasTax ? null : "attention")">
-                    <td><code>@p.Code</code></td>
-                    <td>@p.Description</td>
-                    <td>@p.Gtin</td>
-                    <td>@p.Unit</td>
-                    <td>@p.Ncm</td>
-                    <td>@(p.Price is { } price ? price.ToString("C", PtBr) : "—")</td>
-                    <td>@p.Source</td>
-                    <td>@Status(p)</td>
-                </tr>
+                <p class="suave painel-corpo">Mostrando os primeiros 200. Use a busca para encontrar os demais.</p>
             }
-        </tbody>
-    </table>
-    @if (_page.Products.Count == 200)
-    {
-        <p class="muted">Mostrando os primeiros 200. Use a busca para encontrar o resto.</p>
-    }
+        }
+    </section>
+}
+else if (_error is null)
+{
+    <p class="carregando">Lendo o catálogo…</p>
 }
 
 @code {
-    private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
     private CatalogPage? _page;
     private string? _search;
     private string? _error;
@@ -78,16 +106,15 @@ else
         }
         catch (HttpRequestException ex)
         {
-            _error = $"Gateway indisponível ou recusou a chamada: {ex.Message}";
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}).";
         }
     }
 
     private Task SearchOnEnter(KeyboardEventArgs e) => e.Key == "Enter" ? LoadAsync() : Task.CompletedTask;
 
-    private static string Status(CatalogProductRow p) =>
-        (!p.Active ? "Removido no ERP"
-        : !p.HasTax ? "Sem classificação fiscal: não vai para as lojas"
-        : p.Price is null ? "Sem preço vigente"
-        : "Vendável")
-        + (p.Active && p.ValidPrices > 1 ? $" · {p.ValidPrices} preços vigentes no ERP: vale o menor (Lei 10.962)" : string.Empty);
+    private static Rotulo Situacao(CatalogProductRow p) =>
+        !p.Active ? Rotulo.Neutra("Removido no ERP")
+        : !p.HasTax ? Rotulo.Atencao("Sem NCM")
+        : p.Price is null ? Rotulo.Atencao("Sem preço")
+        : Rotulo.Ok("Vendável");
 }
