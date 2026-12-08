@@ -141,12 +141,12 @@ Edge, abre no navegador do caixa e funciona sem internet, porque tudo o que ela 
 está na loja.
 
 - [x] Abrir caixa com fundo de troco; um caixa aberto só é retomado pelo operador que o abriu — ⏳ bloqueio de tela por inatividade e operadores vindos do Keycloak (hoje a matrícula vira um id estável)
-- [x] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), busca por nome
+- [x] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), peso em quilos ou gramas (`1,25kg*`, `350g*`), busca por nome
 - [x] Carrinho com preço da réplica, promoção aplicada visível (o Edge cota o carrinho inteiro a cada mudança), cancelamento de item com motivo — ⏳ o motivo ainda não vai para a nuvem
 - [x] Pagamento: dinheiro com troco, cartão pelo TEF simulado (`Tef:Simulated`, só em desenvolvimento), Pix, pagamento misto, CPF na nota
 - [x] Cupom: pré-visualização da DANFE NFC-e e aviso claro quando a venda saiu em contingência — ⏳ impressão ESC/POS pela impressora da loja (hoje, a impressão do navegador) e o QR Code desenhado no cupom
 - [x] Sangria, suprimento e fechamento com conferência cega
-- [ ] Devolução e troca no balcão
+- [x] Devolução e troca no balcão (F7): a venda é achada pela chave da NFC-e ou pelo número do cupom; devolução parcial por item e motivo, gerente acima do limite, estorno no cartão/Pix pelo TEF e o resto em dinheiro; na troca o crédito paga a venda nova. A NF-e de devolução continua emitida pela nuvem — ⏳ estorno não confirmado pela operadora fica devido e a retaguarda conclui
 - [ ] Indicador permanente de "online / offline / contingência" (ADR-0037), sem bloquear a venda — parcial: a tela mostra se o servidor da loja responde e se a última NFC-e saiu em contingência; falta o estado do link com a nuvem
 
 **Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
