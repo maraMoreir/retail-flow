@@ -22,9 +22,9 @@
 --   ADR-0020  catálogo e preço são RÉPLICA do ERP, nunca cadastro
 --   ADR-0021  schema erp_integration: De-Para explícito, watermarks, divergências
 --   ADR-0026  identidade é do dispositivo: shared.devices
---   C4 p.08   business_date é a chave de partição; created_at segue como instante real
---   C4 p.11   hierarquia de parâmetro rede > região > loja > dispositivo
---   C4 p.12   chave natural da transação: loja + dia de movimento + caixa + sequência
+--   business_date é a chave de partição; created_at segue como instante real
+--   hierarquia de parâmetro rede > região > loja > dispositivo
+--   chave natural da transação: loja + dia de movimento + caixa + sequência
 --
 -- CONVENÇÕES
 --   * Toda tabela transacional tem tenant_id como PRIMEIRA coluna da PK e dos
@@ -141,7 +141,7 @@ create table shared.devices (
 );
 create index devices_store_ix on shared.devices (tenant_id, store_id);
 
--- Hierarquia de parâmetro (C4 p.11): o escopo mais específico vence, com vigência.
+-- Hierarquia de parâmetro: o escopo mais específico vence, com vigência.
 -- O eixo fiscal (UF) NÃO entra aqui: é ortogonal e vive em shared.fiscal_state_rules.
 create table shared.parameters (
     tenant_id   uuid        not null,
@@ -220,7 +220,7 @@ create index idempotency_expires_ix on shared.idempotency_keys (expires_at);
 
 -- =============================================================================
 -- 4. STORE CATALOG — réplica do ERP (ADR-0020)
---    10M linhas aqui não são problema: lookup por SKU é B-tree (ADR-0012).
+--    10M linhas aqui não são problema: lookup por SKU é B-tree; não há motor de busca (ADR-0020).
 -- =============================================================================
 
 create table store_catalog.products (
@@ -455,7 +455,7 @@ create table sales.sales (   -- espelha a migração InitialSales
     tenders             jsonb          not null default '[]',  -- formas de pagamento como o caixa registrou
     exchange_id         uuid,          -- troca (ADR-0017): a devolução com o mesmo id pagou esta venda em crédito
     primary key (tenant_id, id, business_date),
-    -- Chave natural (C4 p.12; Oracle ReSA usa STORE+DAY_DT+TRAN_SEQ_NO+REGISTER_ID).
+    -- Chave natural (Oracle ReSA usa STORE+DAY_DT+TRAN_SEQ_NO+REGISTER_ID).
     -- Sequência por caixa: dois caixas nunca colidem, sem coordenação entre eles.
     -- Atenção: numa violação o Postgres informa o nome gerado da PARTIÇÃO, não este;
     -- o código verifica a chave natural explicitamente e usa o índice como garantia.

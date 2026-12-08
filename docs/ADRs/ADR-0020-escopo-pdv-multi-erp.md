@@ -73,7 +73,7 @@ Desenho em [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md).
 
 **Não se aplicam:**
 
-- **[0012](ADR-0012-opensearch-busca-catalogo.md)**: busca facetada de catálogo é problema
+- **Motor de busca (o antigo ADR-0012, OpenSearch, removido)**: busca facetada de catálogo é problema
   do ERP ou do e-commerce, não do PDV. O caixa busca por código de barras e por descrição
   curta, e PostgreSQL resolve. Não há motor de busca.
 - **Contexto de Reporting**: é o ERP que consolida. O RetailFlow expõe os dados da operação

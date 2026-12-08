@@ -99,7 +99,6 @@ Each ADR appears once, under the role that owns the decision. Roles with no deci
 | [0015](ADR-0015-import-copy-staging.md) | Binary COPY and staging for ERP→POS sync | Not implemented |
 | [0031](ADR-0031-identidade-da-transacao.md) | Transaction identity: business date + per-register sequence | Implemented |
 | [0032](ADR-0032-hierarquia-de-parametro.md) | Parameter hierarchy with scope and validity | Partial |
-| [0012](ADR-0012-opensearch-busca-catalogo.md) | OpenSearch for catalog search | Superseded by [ADR-0020](ADR-0020-escopo-pdv-multi-erp.md) |
 
 #### Arquiteto de Infraestrutura (Infrastructure Architect)
 

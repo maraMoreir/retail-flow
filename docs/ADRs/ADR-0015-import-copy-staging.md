@@ -69,8 +69,7 @@ sozinho dá pipeline com backpressure, que é o que o problema pede. O limite re
 de conexões — qualquer concorrência acima disso só enfileira.
 
 **Por que evento por lote.** Um evento por linha geraria 500 mil mensagens, cada uma
-disparando invalidação de cache e reindexação. O broker aguenta; os consumidores e o
-OpenSearch, não.
+disparando invalidação de cache. O broker aguenta; os consumidores, não.
 
 **Por que retomável e com rejeição por linha.** Import de 500 mil registros leva minutos e
 vai falhar em produção — arquivo malformado, deploy no meio, rede. Tudo-ou-nada significa

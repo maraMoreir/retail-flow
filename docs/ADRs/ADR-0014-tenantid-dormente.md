@@ -76,7 +76,6 @@ Auditoria do desenho atual contra o que a migração exigiria. A regra de corte 
 | PK da idempotência composta | [ADR-0004](ADR-0004-idempotencia-pdv.md) | A chave vem do cliente — sem isso é vazamento entre tenants |
 | Prefixo de tenant nas chaves Redis | [ADR-0007](ADR-0007-estoque-ledger-append-only.md) · [ADR-0009](ADR-0009-pricing-contexto-cache.md) | Reescrever esquema de chaves invalidaria todo o cache quente |
 | Caminho do XML no object storage | [ADR-0006](ADR-0006-fiscal-contexto-isolado.md) | Reorganizar 5 anos de XML depois é migração de petabytes |
-| Alias por tenant no OpenSearch | [ADR-0012](ADR-0012-opensearch-busca-catalogo.md) | Sem RLS no motor, a convenção de alias é a única barreira — e ela falha fechada |
 | Schema único compartilhado | este ADR | Migração de schema continua sendo uma só, para todos os tenants |
 
 ### Não está pronto — é o trabalho real da migração
