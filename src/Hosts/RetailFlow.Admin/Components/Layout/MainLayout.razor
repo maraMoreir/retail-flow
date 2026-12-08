@@ -1,13 +1,32 @@
 @inherits LayoutComponentBase
+@inject IWebHostEnvironment Environment
 
 <div class="shell">
-    <nav>
-        <NavLink href="" Match="NavLinkMatch.All">Visão geral</NavLink>
-        <NavLink href="lojas">Lojas</NavLink>
-        <NavLink href="dispositivos">Dispositivos</NavLink>
-        <NavLink href="catalogo">Catálogo</NavLink>
-        <NavLink href="integracao">Integração ERP</NavLink>
-        <NavLink href="divergencias">Divergências</NavLink>
-    </nav>
-    <main>@Body</main>
+    <aside class="lateral">
+        <a class="marca" href="">
+            <strong>RetailFlow</strong>
+            <span>Admin</span>
+        </a>
+
+        <nav aria-label="Seções">
+            <div class="grupo">
+                <span class="grupo-titulo">Operação</span>
+                <NavLink class="item" href="" Match="NavLinkMatch.All"><Icone Nome="visao" />Visão geral</NavLink>
+                <NavLink class="item" href="lojas"><Icone Nome="lojas" />Lojas</NavLink>
+                <NavLink class="item" href="dispositivos"><Icone Nome="dispositivos" />Dispositivos</NavLink>
+            </div>
+            <div class="grupo">
+                <span class="grupo-titulo">Catálogo e ERP</span>
+                <NavLink class="item" href="catalogo"><Icone Nome="catalogo" />Catálogo</NavLink>
+                <NavLink class="item" href="integracao"><Icone Nome="integracao" />Integração ERP</NavLink>
+                <NavLink class="item" href="divergencias"><Icone Nome="divergencias" />Divergências</NavLink>
+            </div>
+        </nav>
+
+        <p class="lateral-rodape">Ambiente: @(Environment.IsDevelopment() ? "desenvolvimento" : Environment.EnvironmentName)</p>
+    </aside>
+
+    <main class="conteudo">
+        <div class="pagina">@Body</div>
+    </main>
 </div>
