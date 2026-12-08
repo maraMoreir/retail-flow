@@ -114,6 +114,7 @@ builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
 builder.Services.AddSingleton<ReturnLocks>();
 builder.Services.AddSingleton<ExchangeDesk>();
+builder.Services.AddSingleton<ReturnCounter>();
 builder.Services.AddSingleton<CloudCustomerLookup>();
 builder.Services.AddSingleton<CustomerDesk>();
 builder.Services.AddSingleton(ReturnSettingsOf(builder.Configuration.GetSection("Returns")));

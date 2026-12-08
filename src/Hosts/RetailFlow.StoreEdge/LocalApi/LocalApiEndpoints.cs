@@ -85,6 +85,9 @@ internal static class LocalApiEndpoints
         api.MapPost("/quote", Quote);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
+        api.MapGet("/sales/lookup", (string? q, ReturnCounter counter, CancellationToken ct) => counter.LookupAsync(q, ct));
+        api.MapPost("/returns/preview", (ReturnRequest body, ReturnCounter counter, CancellationToken ct) => counter.PreviewAsync(body, ct));
+        api.MapPost("/tef/refund", (TefRefundBody body, ReturnCounter counter, CancellationToken ct) => counter.RefundAsync(body, ct));
         api.MapPost("/returns", async (ReturnRequest body, ReturnDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         api.MapPost("/exchanges", async (ExchangeRequest body, ExchangeDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         api.MapPost("/customers/lookup", async (CustomerLookupRequest body, CustomerDesk desk, CancellationToken ct) => ToResult(await desk.LookupAsync(body, ct)));
