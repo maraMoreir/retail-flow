@@ -16,14 +16,19 @@ namespace RetailFlow.Api.Cashier;
 
 internal sealed record CashMovementReplay(string Kind, decimal Amount, string Reason, Guid AuthorizedBy, DateTimeOffset OccurredAt);
 
-/// <summary>A drawer closed at the store: its movements, the blind declaration and the close, as they happened there.</summary>
+/// <summary>
+/// A drawer closed at the store: its movements, the blind declaration and the close, as
+/// they happened there. An automatic close (a till forgotten open, ADR-0018) has no
+/// declaration and says so.
+/// </summary>
 internal sealed record CloseCashSessionRequest(
     Guid SessionId,
     IReadOnlyList<CashMovementReplay>? Movements,
     IReadOnlyDictionary<string, decimal>? Declared,
-    DateTimeOffset CountedAt,
+    DateTimeOffset? CountedAt,
     DateTimeOffset ClosedAt,
-    string? Justification);
+    string? Justification,
+    bool AutoClosed = false);
 
 internal sealed record CashCountLineResponse(string Method, decimal Declared, decimal Expected, decimal Difference);
 
@@ -62,13 +67,13 @@ internal sealed class CashSessionCloser(
             return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "cashier.malformed", ex.Message);
         }
 
-        if (body is null || body.SessionId == Guid.Empty || body.Declared is null)
+        if (body is null || body.SessionId == Guid.Empty || (!body.AutoClosed && (body.Declared is null || body.CountedAt is null)))
         {
             return ApiOutcome.Fail(StatusCodes.Status400BadRequest, "cashier.malformed");
         }
 
         var declared = new Dictionary<PaymentMethod, decimal>();
-        foreach (var (code, amount) in body.Declared)
+        foreach (var (code, amount) in body.Declared ?? new Dictionary<string, decimal>())
         {
             if (!StoredCodes.PaymentMethods.Any(kv => kv.Value == code))
             {
@@ -104,17 +109,26 @@ internal sealed class CashSessionCloser(
             if (moved.IsFailure) return ApiOutcome.From(moved.Error);
         }
 
-        var closing = session.BeginClosing();
-        if (closing.IsFailure) return ApiOutcome.From(closing.Error);
-        var counted = session.Declare(declared, body.CountedAt);
-        if (counted.IsFailure) return ApiOutcome.From(counted.Error);
+        IReadOnlyList<CashCountLineResponse> lines = [];
+        if (body.AutoClosed)
+        {
+            var auto = session.AutoClose(body.ClosedAt);
+            if (auto.IsFailure) return ApiOutcome.From(auto.Error);
+        }
+        else
+        {
+            var closing = session.BeginClosing();
+            if (closing.IsFailure) return ApiOutcome.From(closing.Error);
+            var counted = session.Declare(declared, body.CountedAt!.Value);
+            if (counted.IsFailure) return ApiOutcome.From(counted.Error);
 
-        // The tolerance was the store's to apply, and it did; here the close is a record.
-        var closed = session.Close(decimal.MaxValue, body.Justification, body.ClosedAt);
-        if (closed.IsFailure) return ApiOutcome.From(closed.Error);
+            // The tolerance was the store's to apply, and it did; here the close is a record.
+            var closed = session.Close(decimal.MaxValue, body.Justification, body.ClosedAt);
+            if (closed.IsFailure) return ApiOutcome.From(closed.Error);
+            lines = [.. counted.Value.Select(c => new CashCountLineResponse(StoredCodes.PaymentMethods[c.Method], c.Declared, c.Expected, c.Difference))];
+        }
 
-        var responseJson = JsonSerializer.Serialize(new CashSessionClosedResponse(body.SessionId, [.. counted.Value.Select(c =>
-            new CashCountLineResponse(StoredCodes.PaymentMethods[c.Method], c.Declared, c.Expected, c.Difference))]), Json);
+        var responseJson = JsonSerializer.Serialize(new CashSessionClosedResponse(body.SessionId, lines), Json);
         try
         {
             await cashier.SaveChangesAsync(cancellationToken);
