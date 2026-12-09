@@ -311,3 +311,58 @@ table.filtravel tbody td { padding-block: var(--e2); }
 .lista-acoes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2); }
 .lista-acoes li { display: flex; gap: var(--e3); align-items: center; }
 tr.detalhe td { background: var(--tag-fundo); }
+
+/* --- fiscal (Notas fiscais, Inutilização) ------------------------------------------- */
+
+textarea {
+    font: inherit; font-size: var(--t-m); color: var(--tinta); background: var(--papel); resize: vertical;
+    border: 1px solid var(--linha); border-radius: var(--r-controle); padding: var(--e2) var(--e3); width: 100%; min-width: 0;
+}
+textarea:focus-visible { border-color: var(--acao); }
+.busca-notas { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: end; justify-content: flex-end; }
+.busca-notas input, .busca-notas select { min-width: 0; width: 16rem; max-width: 100%; }
+.danfe-cupom { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.danfe-cupom li { display: flex; flex-direction: column; padding: 2px 0; border-bottom: 1px dotted #bbb; }
+.danfe-cupom .linha-valor { display: flex; justify-content: space-between; gap: var(--e3); padding-left: 2.5em; }
+.chave { font-family: var(--fonte-codigo); font-size: 0.92em; overflow-wrap: anywhere; }
+tr.selecionada td { background: var(--oferta-fundo); }
+.aviso-texto { color: var(--tinta-suave); font-size: var(--t-s); margin: var(--e3) 0; }
+.nota-detalhe { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: var(--e6); align-items: start; }
+@media (max-width: 900px) { .nota-detalhe { grid-template-columns: 1fr; } }
+.nota-cancelar { display: flex; flex-direction: column; gap: var(--e3); border-left: 1px solid var(--linha-suave); padding-left: var(--e5); }
+.nota-cancelar h3 { margin: 0; font-size: var(--t-m); }
+@media (max-width: 900px) { .nota-cancelar { border-left: 0; padding-left: 0; } }
+
+/* The DANFE: black on white like paper, whatever the screen's theme. */
+.danfe {
+    position: relative; overflow: hidden; background: #fff; color: #111; border: 1px solid var(--linha);
+    padding: var(--e5); font-size: var(--t-s); line-height: 1.45; display: flex; flex-direction: column; gap: var(--e3);
+}
+.danfe.nfce { max-width: 420px; margin: 0 auto; font-family: var(--fonte-codigo); }
+.danfe.nfe { max-width: 820px; }
+.danfe-emitente { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; }
+.danfe-emitente strong { font-size: var(--t-m); }
+.danfe-titulo { text-align: center; font-weight: 700; margin: 0; border-top: 1px dashed #999; border-bottom: 1px dashed #999; padding: var(--e2) 0; }
+.danfe-alerta { text-align: center; font-weight: 700; margin: 0; }
+.danfe-itens { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.danfe-itens th, .danfe-itens td { padding: 2px 4px; text-align: left; border-bottom: 1px dotted #bbb; vertical-align: top; }
+.danfe-itens .num { text-align: right; white-space: nowrap; }
+.danfe-totais { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--e4); margin: 0; }
+.danfe-totais dt, .danfe-totais dd { margin: 0; }
+.danfe-totais dd { text-align: right; }
+.danfe-totais .forte { font-weight: 700; font-size: var(--t-m); }
+.danfe-tributos, .danfe-consumidor { margin: 0; text-align: center; border-top: 1px dashed #999; padding-top: var(--e2); }
+.danfe-rodape { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--e1); border-top: 1px dashed #999; padding-top: var(--e2); }
+.danfe-info { color: #444; }
+.qrcode svg { width: 160px; height: 160px; display: block; }
+.carimbo {
+    position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%) rotate(-24deg);
+    font: 800 3.2rem var(--fonte); letter-spacing: 0.1em; color: rgba(190, 30, 30, 0.32);
+    border: 6px solid rgba(190, 30, 30, 0.32); padding: 0 var(--e4); pointer-events: none; white-space: nowrap;
+}
+
+@media print {
+    body * { visibility: hidden; }
+    .danfe, .danfe * { visibility: visible; }
+    .danfe { position: absolute; left: 0; top: 0; border: 0; }
+}

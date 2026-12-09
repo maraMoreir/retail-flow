@@ -1,0 +1,256 @@
+@page "/notas"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+@inject IJSRuntime Js
+
+<PageTitle>Notas fiscais · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Notas fiscais</h1>
+        <p>As NFC-e e NF-e que as lojas e a nuvem emitiram, com o DANFE tirado do XML arquivado. Uma nota autorizada pode ser cancelada aqui, dentro do prazo da UF.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="SearchAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_notice is not null)
+{
+    <div class="sucesso" role="status"><div><span>@_notice</span></div></div>
+}
+
+<section class="painel" aria-labelledby="notas-titulo">
+    <div class="painel-topo">
+        <h2 id="notas-titulo">Notas</h2>
+        <form class="busca-notas" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+            <label class="campo">
+                Chave ou número
+                <input @bind="_search" placeholder="parte da chave de acesso ou o número" inputmode="numeric" />
+            </label>
+            <label class="campo">
+                Situação
+                <select @bind="_status" @bind:after="SearchAsync">
+                    <option value="">Todas</option>
+                    <option value="authorized">Autorizadas</option>
+                    <option value="cancelled">Canceladas</option>
+                    <option value="contingency_pending">Em contingência</option>
+                    <option value="rejected">Rejeitadas</option>
+                    <option value="indeterminate">Sem resposta da SEFAZ</option>
+                </select>
+            </label>
+            <button type="submit"><Icone Nome="busca" />Buscar</button>
+        </form>
+    </div>
+
+    @if (_page is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo as notas…</p>
+        }
+    }
+    else if (_page.Items.Count == 0)
+    {
+        <div class="vazio">
+            <strong>Nenhuma nota encontrada.</strong>
+            <p>As NFC-e chegam aqui depois que a loja as envia ao arquivo; as NF-e de devolução, quando a nuvem as emite.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Emitida</th><th>Loja</th><th>Modelo</th><th>Série / número</th><th>Situação</th><th>Chave de acesso</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var n in _page.Items)
+                    {
+                        <tr class="@(n.Id == _selected?.Document.Id ? "selecionada" : null)">
+                            <td>@n.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</td>
+                            <td>@Loja(n.StoreId)</td>
+                            <td>@Rotulos.Modelo(n.Model)@(n.ReferenceKind == "return" ? " · devolução" : null)</td>
+                            <td>@n.Series / @n.Number</td>
+                            <td><Etiqueta Rotulo="Rotulos.NotaFiscal(n.Status)" /></td>
+                            <td><span class="chave" title="@n.AccessKey">@Abreviada(n.AccessKey)</span></td>
+                            <td><button class="discreto" @onclick="() => OpenAsync(n.Id)">Ver DANFE</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Paginacao Pagina="_pageNumber" PorPagina="_pageSize" Total="_page.Total" Itens="notas, as mais recentes primeiro"
+                   Rotulo="Páginas das notas fiscais" PaginaChanged="GoToAsync" PorPaginaChanged="ResizeAsync" />
+    }
+</section>
+
+@if (_selected is { } detalhe)
+{
+    <section class="painel" aria-labelledby="nota-titulo" id="nota">
+        <div class="painel-topo">
+            <h2 id="nota-titulo">@Rotulos.Modelo(detalhe.Document.Model) @detalhe.Document.Series / @detalhe.Document.Number</h2>
+            <div class="acoes">
+                @if (detalhe.Danfe is not null)
+                {
+                    <button class="secundario" @onclick="PrintAsync">Imprimir</button>
+                }
+                <button class="secundario" @onclick="() => _selected = null">Fechar</button>
+            </div>
+        </div>
+        <div class="painel-corpo nota-detalhe">
+            <div>
+                @if (detalhe.Danfe is { } danfe)
+                {
+                    <Danfe Nota="danfe" Cancelada="@(detalhe.Document.Status == "cancelled")" />
+                }
+                else
+                {
+                    <div class="aviso"><div><strong>Sem DANFE.</strong><span>@detalhe.DanfeError</span></div></div>
+                }
+            </div>
+
+            <aside class="nota-cancelar" aria-labelledby="cancelar-titulo">
+                <h3 id="cancelar-titulo">Cancelamento</h3>
+                @if (detalhe.Document.Status == "cancelled")
+                {
+                    <p>Cancelada em @detalhe.Document.CancelledAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr), protocolo <strong>@detalhe.Document.CancelProtocol</strong>.</p>
+                    <p class="suave">Justificativa: @detalhe.Document.CancelReason</p>
+                }
+                else if (detalhe.CannotCancel is { } motivo)
+                {
+                    <p>@motivo</p>
+                }
+                else
+                {
+                    var resta = detalhe.CancellableUntil!.Value - Time.GetUtcNow();
+                    <p>Pode ser cancelada até <strong>@detalhe.CancellableUntil.Value.ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong> (hora da loja) — @Restante(resta).</p>
+                    <label class="campo">
+                        Justificativa (de 15 a 255 caracteres; vai para a SEFAZ)
+                        <textarea rows="3" maxlength="255" @bind="_reason" @bind:event="oninput"></textarea>
+                        <span class="suave">@_reason.Trim().Length / 255</span>
+                    </label>
+                    <p class="aviso-texto">Cancelar a nota não desfaz a venda: estoque, caixa e ERP continuam com ela. Para receber a mercadoria de volta, faça uma devolução.</p>
+                    @if (_confirming)
+                    {
+                        <span class="confirmar">
+                            <span>Cancelar na SEFAZ? Não tem volta.</span>
+                            <button class="perigo" disabled="@_busy" @onclick="CancelAsync">@(_busy ? "Enviando…" : "Sim, cancelar")</button>
+                            <button class="secundario" disabled="@_busy" @onclick="() => _confirming = false">Voltar</button>
+                        </span>
+                    }
+                    else
+                    {
+                        <button class="perigo" disabled="@(_reason.Trim().Length < 15)" @onclick="() => _confirming = true">Cancelar nota…</button>
+                    }
+                }
+            </aside>
+        </div>
+    </section>
+}
+
+@code {
+    private FiscalDocumentPage? _page;
+    private FiscalDocumentDetail? _selected;
+    private Dictionary<Guid, string> _stores = [];
+    private int _pageNumber = 1;
+    private int _pageSize = 20;
+    private string _search = string.Empty;
+    private string _status = string.Empty;
+    private string _reason = string.Empty;
+    private bool _confirming;
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Guard(async () =>
+        {
+            var directory = await Gateway.StoresAsync();
+            _stores = directory.Stores.ToDictionary(s => s.Id, s => $"{s.Code} · {s.Name}");
+        });
+        await SearchAsync();
+    }
+
+    private Task SearchAsync() => GoToAsync(1);
+
+    private async Task GoToAsync(int page)
+    {
+        _pageNumber = page;
+        await Guard(async () => _page = await Gateway.FiscalDocumentsAsync(_search, _status, page, _pageSize));
+    }
+
+    private Task ResizeAsync(int size)
+    {
+        _pageSize = size;
+        return GoToAsync(1);
+    }
+
+    private async Task OpenAsync(Guid id)
+    {
+        _notice = null;
+        _reason = string.Empty;
+        _confirming = false;
+        await Guard(async () => _selected = await Gateway.FiscalDocumentAsync(id));
+    }
+
+    private async Task CancelAsync()
+    {
+        if (_selected is null) return;
+        _busy = true;
+        try
+        {
+            await Guard(async () =>
+            {
+                try
+                {
+                    var result = await Gateway.CancelFiscalDocumentAsync(_selected.Document.Id, _reason);
+                    _notice = $"Nota cancelada na SEFAZ, protocolo {result.Protocol}. O evento ficou arquivado junto com a nota.";
+                    _confirming = false;
+                    _reason = string.Empty;
+                }
+                catch (GatewayRefusalException ex)
+                {
+                    _error = ex.Message;
+                    _confirming = false;
+                }
+
+                _selected = await Gateway.FiscalDocumentAsync(_selected.Document.Id);
+                _page = await Gateway.FiscalDocumentsAsync(_search, _status, _pageNumber, _pageSize);
+            });
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PrintAsync() => await Js.InvokeVoidAsync("print");
+
+    private string Loja(Guid store) => _stores.TryGetValue(store, out var name) ? name : "loja não cadastrada";
+
+    private static string Abreviada(string? key) => key is { Length: 44 } k ? $"{k[..4]} … {k[^9..]}" : key ?? "—";
+
+    private static string Restante(TimeSpan left) => left.TotalMinutes < 60
+        ? $"faltam {Math.Max(1, (int)left.TotalMinutes)} min"
+        : $"faltam {(int)left.TotalHours} h {left.Minutes} min";
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway ou o serviço Fiscal não respondeu ({ex.Message}). Confira se estão no ar nas portas 5100 e 5150.";
+        }
+    }
+}

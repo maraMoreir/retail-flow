@@ -57,6 +57,34 @@ internal static class Rotulos
         _ => Rotulo.Neutra(stage),
     };
 
+    public static Rotulo NotaFiscal(string status) => status switch
+    {
+        "authorized" => Rotulo.Ok("Autorizada"),
+        "cancelled" => Rotulo.Neutra("Cancelada"),
+        "rejected" => Rotulo.Urgente("Rejeitada"),
+        "indeterminate" => Rotulo.Urgente("Sem resposta da SEFAZ"),
+        "contingency_pending" => Rotulo.Atencao("Em contingência"),
+        "pending" => Rotulo.Atencao("Pendente"),
+        _ => Rotulo.Neutra(status),
+    };
+
+    public static string Modelo(int model) => model switch
+    {
+        65 => "NFC-e",
+        55 => "NF-e",
+        _ => model.ToString(CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>12.345.678/0001-95 or 123.456.789-09; anything else as it came.</summary>
+    public static string Documento(string? digits) => digits switch
+    {
+        { Length: 14 } d => $"{d[..2]}.{d[2..5]}.{d[5..8]}/{d[8..12]}-{d[12..]}",
+        { Length: 11 } d => $"{d[..3]}.{d[3..6]}.{d[6..9]}-{d[9..]}",
+        _ => digits ?? string.Empty,
+    };
+
+    public static string Dinheiro(decimal value) => value.ToString("C", PtBr);
+
     public static string Divergencia(string kind) => kind switch
     {
         "RejectedByErp" => "Recusada pelo ERP",

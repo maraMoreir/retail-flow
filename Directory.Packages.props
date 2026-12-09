@@ -1,10 +1,8 @@
 <Project>
-
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
-
   <!--
     All package versions are pinned here (Central Package Management) so every project
     in the solution uses exactly one version of a given dependency. Individual .csproj
@@ -16,16 +14,15 @@
     RabbitMQ transport, Saga orchestration, and a transactional EF Core/Postgres
     outbox/inbox in one actively-maintained, free library.
   -->
-
   <ItemGroup Label="ASP.NET Core / OpenAPI / Hosting">
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.11" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.11" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.11" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.11" />
     <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.11" />
+    <PackageVersion Include="QRCoder" Version="1.9.0" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
   </ItemGroup>
-
   <ItemGroup Label="Persistence">
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.11" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11" />
@@ -37,7 +34,6 @@
     <PackageVersion Include="StackExchange.Redis" Version="3.1.31" />
     <PackageVersion Include="RabbitMQ.Client" Version="7.2.2" />
   </ItemGroup>
-
   <ItemGroup Label="Messaging / Mediator / Saga / Outbox (Wolverine, MIT)">
     <PackageVersion Include="WolverineFx" Version="6.29.2" />
     <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.29.2" />
@@ -46,7 +42,6 @@
     <PackageVersion Include="WolverineFx.FluentValidation" Version="6.29.2" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.29.2" />
   </ItemGroup>
-
   <ItemGroup Label="Fiscal">
     <!-- 10.0.14: earlier 10.0.x carry published advisories (NuGet audit fails the build). -->
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.14" />
@@ -54,17 +49,14 @@
     <PackageVersion Include="AWSSDK.S3" Version="4.0.0.7" />
     <PackageVersion Include="AWSSDK.Core" Version="4.0.3.25" />
   </ItemGroup>
-
   <ItemGroup Label="Validation">
     <PackageVersion Include="FluentValidation" Version="12.1.1" />
   </ItemGroup>
-
   <ItemGroup Label="Resilience">
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.9.0" />
     <PackageVersion Include="Microsoft.Extensions.Http" Version="10.0.11" />
     <PackageVersion Include="Polly.Core" Version="8.7.0" />
   </ItemGroup>
-
   <ItemGroup Label="Logging and telemetry (ADR-0013)">
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.20.1" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.20.1" />
@@ -75,13 +67,11 @@
     <PackageVersion Include="Serilog.Enrichers.Environment" Version="3.0.1" />
     <PackageVersion Include="Serilog.Enrichers.Thread" Version="4.0.0" />
   </ItemGroup>
-
   <ItemGroup Label="Health Checks">
     <PackageVersion Include="AspNetCore.HealthChecks.NpgSql" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.Rabbitmq" Version="9.0.0" />
     <PackageVersion Include="AspNetCore.HealthChecks.Redis" Version="9.0.0" />
   </ItemGroup>
-
   <ItemGroup Label="Testing">
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.0" />
@@ -97,5 +87,4 @@
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.11" />
   </ItemGroup>
-
 </Project>

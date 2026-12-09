@@ -1,0 +1,20 @@
+@using QRCoder
+@* A QR code drawn on the server as inline SVG (QRCoder, MIT): the DANFE's consultation link. *@
+
+@if (!string.IsNullOrWhiteSpace(Conteudo))
+{
+    <div class="qrcode" role="img" aria-label="@Descricao">@((MarkupString)Svg(Conteudo))</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string? Conteudo { get; set; }
+
+    [Parameter] public string Descricao { get; set; } = "QR code";
+
+    private static string Svg(string content)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(content, QRCodeGenerator.ECCLevel.M);
+        return new SvgQRCode(data).GetGraphic(3);
+    }
+}
