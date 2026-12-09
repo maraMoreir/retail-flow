@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using Npgsql;
 using RetailFlow.Fiscal.Nfce;
 using RetailFlow.SharedKernel.Identity;
@@ -20,7 +21,7 @@ public sealed record InutilizationRow(
 /// cancellation done by hand, and the inutilizações - each with the SEFAZ protocol and the
 /// archived XML that prove it.
 /// </summary>
-public sealed class FiscalAdminStore(NpgsqlDataSource db)
+public sealed class FiscalAdminStore(TenantDatabase database)
 {
     public const string Schema = """
         alter table fiscal.documents add column if not exists cancelled_at    timestamptz;
@@ -56,7 +57,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
 
     public async Task EnsureSchemaAsync(CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(Schema);
+        await using var command = database.System.CreateCommand(Schema);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -65,7 +66,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
         TenantId tenant, string? search, string? status, int skip, int take, CancellationToken cancellationToken = default)
     {
         var digits = new string((search ?? string.Empty).Where(char.IsAsciiDigit).ToArray());
-        await using var command = db.CreateCommand($"""
+        await using var command = database.For(tenant).CreateCommand($"""
             select {Columns}, count(*) over() from fiscal.documents
             where tenant_id = @t
               and (@status::text is null or status = @status)
@@ -93,7 +94,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
 
     public async Task<FiscalDocumentRow?> DocumentAsync(TenantId tenant, Guid id, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand($"select {Columns} from fiscal.documents where tenant_id = @t and id = @id");
+        await using var command = database.For(tenant).CreateCommand($"select {Columns} from fiscal.documents where tenant_id = @t and id = @id");
         command.Parameters.AddWithValue("t", tenant.Value);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -106,7 +107,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             update fiscal.documents
             set status = 'cancelled', cancelled_at = @at, cancel_protocol = @p, cancel_reason = @reason,
                 cancel_xml_uri = @uri, cancelled_by = @by
@@ -127,7 +128,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
     public async Task<IReadOnlyList<long>> NumbersInUseAsync(
         TenantId tenant, string cnpj, int model, int series, long first, long last, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             select distinct number from fiscal.documents
             where tenant_id = @t and model = @m and series = @s and number between @first and @last
               and substr(access_key, 7, 14) = @cnpj
@@ -149,7 +150,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
     public async Task RecordInutilizationAsync(TenantId tenant, InutilizationRow row, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(row);
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             insert into fiscal.inutilizations (tenant_id, id, created_at, cnpj, state_code, model, series, first_number, last_number,
                                                reason, protocol, xml_uri, requested_by)
             values (@t, @id, @at, @cnpj, @uf, @m, @s, @first, @last, @reason, @p, @uri, @by)
@@ -173,7 +174,7 @@ public sealed class FiscalAdminStore(NpgsqlDataSource db)
     public async Task<(IReadOnlyList<InutilizationRow> Items, int Total)> InutilizationsAsync(
         TenantId tenant, int skip, int take, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             select id, created_at, cnpj, state_code, model, series, first_number, last_number, reason, protocol, xml_uri, requested_by,
                    count(*) over()
             from fiscal.inutilizations where tenant_id = @t

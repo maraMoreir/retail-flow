@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using RetailFlow.SharedKernel.Identity;
 
 namespace RetailFlow.Fiscal.Host;
@@ -10,30 +11,31 @@ public static class FiscalAdminEndpoints
 {
     public static IEndpointRouteBuilder MapFiscalAdminEndpoints(this IEndpointRouteBuilder app)
     {
-        var admin = app.MapGroup("/fiscal/admin/v1").RequireAuthorization(AdminAuthentication.Policy);
+        var admin = app.MapGroup("/fiscal/admin/v1").RequireAuthorization(AdminAuthentication.Policy)
+            .AddEndpointFilter(FiscalTenancy.Required); // no tenant, no database: 403 before any handler runs
 
-        admin.MapGet("/documents", async (string? search, string? status, int? page, int? pageSize, FiscalAdminStore store, IConfiguration configuration, CancellationToken ct) =>
+        admin.MapGet("/documents", async (string? search, string? status, int? page, int? pageSize, FiscalAdminStore store, HttpContext http, TenancyOptions tenancy, CancellationToken ct) =>
         {
             var (skip, take) = Paging(page, pageSize);
-            var (items, total) = await store.SearchAsync(Tenant(configuration), search, status, skip, take, ct);
+            var (items, total) = await store.SearchAsync(tenancy.Resolve(http.User)!.Value, search, status, skip, take, ct);
             return Results.Ok(new { items, total });
         });
 
-        admin.MapGet("/documents/{id:guid}", async (Guid id, FiscalAdministration fiscal, IConfiguration configuration, CancellationToken ct) =>
-            await fiscal.DetailAsync(Tenant(configuration), id, ct) is { } detail ? Results.Ok(detail) : Results.NotFound());
+        admin.MapGet("/documents/{id:guid}", async (Guid id, FiscalAdministration fiscal, HttpContext http, TenancyOptions tenancy, CancellationToken ct) =>
+            await fiscal.DetailAsync(tenancy.Resolve(http.User)!.Value, id, ct) is { } detail ? Results.Ok(detail) : Results.NotFound());
 
-        admin.MapPost("/documents/{id:guid}/cancellation", async (Guid id, CancellationRequest request, HttpContext http, FiscalAdministration fiscal, IConfiguration configuration, CancellationToken ct) =>
-            ToHttp(await fiscal.CancelAsync(Tenant(configuration), id, request.Reason, AdminAuthentication.Who(http.User), ct)));
+        admin.MapPost("/documents/{id:guid}/cancellation", async (Guid id, CancellationRequest request, HttpContext http, FiscalAdministration fiscal, TenancyOptions tenancy, CancellationToken ct) =>
+            ToHttp(await fiscal.CancelAsync(tenancy.Resolve(http.User)!.Value, id, request.Reason, AdminAuthentication.Who(http.User), ct)));
 
-        admin.MapGet("/inutilizations", async (int? page, int? pageSize, FiscalAdminStore store, IConfiguration configuration, CancellationToken ct) =>
+        admin.MapGet("/inutilizations", async (int? page, int? pageSize, FiscalAdminStore store, HttpContext http, TenancyOptions tenancy, CancellationToken ct) =>
         {
             var (skip, take) = Paging(page, pageSize);
-            var (items, total) = await store.InutilizationsAsync(Tenant(configuration), skip, take, ct);
+            var (items, total) = await store.InutilizationsAsync(tenancy.Resolve(http.User)!.Value, skip, take, ct);
             return Results.Ok(new { items, total });
         });
 
-        admin.MapPost("/inutilizations", async (InutilizationRequest request, HttpContext http, FiscalAdministration fiscal, IConfiguration configuration, CancellationToken ct) =>
-            ToHttp(await fiscal.InutilizeAsync(Tenant(configuration), request, AdminAuthentication.Who(http.User), ct)));
+        admin.MapPost("/inutilizations", async (InutilizationRequest request, HttpContext http, FiscalAdministration fiscal, TenancyOptions tenancy, CancellationToken ct) =>
+            ToHttp(await fiscal.InutilizeAsync(tenancy.Resolve(http.User)!.Value, request, AdminAuthentication.Who(http.User), ct)));
 
         return app;
     }
@@ -43,9 +45,6 @@ public static class FiscalAdminEndpoints
         var size = Math.Clamp(pageSize ?? 20, 1, 100);
         return ((Math.Max(page ?? 1, 1) - 1) * size, size);
     }
-
-    private static TenantId Tenant(IConfiguration configuration) => TenantId.From(configuration.GetValue<Guid?>("Tenancy:TenantId")
-        ?? throw new InvalidOperationException("Missing required configuration: Tenancy:TenantId."));
 
     private static IResult ToHttp(AdminResult result) => result.Verdict switch
     {

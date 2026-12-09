@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using Npgsql;
 using RetailFlow.SharedKernel.Identity;
 
@@ -11,7 +12,7 @@ public sealed record NumberLease(Guid DeviceId, int Model, int Series, long Star
 /// devices asking at once get disjoint blocks without any lock held across requests -
 /// and an exclusion constraint makes an overlap impossible even if this code were wrong.
 /// </summary>
-public sealed class NumberRangeAllocator(NpgsqlDataSource db, TimeProvider time)
+public sealed class NumberRangeAllocator(TenantDatabase database, TimeProvider time)
 {
     public const int MaxBlock = 10_000;
 
@@ -47,7 +48,7 @@ public sealed class NumberRangeAllocator(NpgsqlDataSource db, TimeProvider time)
 
     public async Task EnsureSchemaAsync(CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(Schema);
+        await using var command = database.System.CreateCommand(Schema);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -55,8 +56,8 @@ public sealed class NumberRangeAllocator(NpgsqlDataSource db, TimeProvider time)
     {
         if (size is < 1 or > MaxBlock) throw new ArgumentOutOfRangeException(nameof(size), size, $"A block has 1 to {MaxBlock} numbers.");
 
-        await using var connection = await db.OpenConnectionAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await database.For(tenant).BeginAsync(cancellationToken);
+        var (connection, transaction) = (scoped.Connection, scoped.Transaction);
 
         await using (var seed = new NpgsqlCommand(
             "insert into fiscal.number_cursors (tenant_id, cnpj, model, series, next) values (@t, @c, @m, @s, 1) on conflict do nothing",

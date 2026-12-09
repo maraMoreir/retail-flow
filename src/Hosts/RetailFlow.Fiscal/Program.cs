@@ -1,6 +1,6 @@
 using RetailFlow.Telemetry;
 using Amazon.S3;
-using Npgsql;
+using RetailFlow.Platform.Tenancy;
 using RetailFlow.Fiscal.Archive;
 using RetailFlow.Fiscal.Host;
 using RetailFlow.Platform;
@@ -31,8 +31,7 @@ builder.AddAdminAuthentication();
 
 builder.Services.AddHostedService<SefazReconciliationWorker>();
 
-// Number-range leasing on its own data source: short transactions, one UPDATE ... RETURNING.
-builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!));
+// Number-range leasing: short transactions, one UPDATE ... RETURNING, on the tenant's own connections (ADR-0014).
 builder.Services.AddSingleton<NumberRangeAllocator>();
 
 // Five years of XML in S3-compatible object storage (SeaweedFS in dev).
@@ -60,6 +59,11 @@ var app = builder.Build();
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
 await app.Services.GetRequiredService<FiscalDocumentStore>().EnsureSchemaAsync();
 await app.Services.GetRequiredService<FiscalAdminStore>().EnsureSchemaAsync();
+
+// Row-level security on what this host owns: a connection without app.tenant_id sees nothing (ADR-0014).
+await TenantIsolation.EnsureAsync(
+    app.Services.GetRequiredService<TenantDatabase>().System, builder.Configuration.GetConnectionString(TenantDatabase.AppConnectionName),
+    ["fiscal.documents", "fiscal.inutilizations", "fiscal.number_cursors", "fiscal.number_leases"]);
 
 app.UseAuthentication();
 app.UseAuthorization();
