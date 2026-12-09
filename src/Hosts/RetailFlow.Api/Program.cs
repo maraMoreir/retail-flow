@@ -1,13 +1,26 @@
+using RetailFlow.Telemetry;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
 using RetailFlow.Api.Authentication;
+using RetailFlow.Api.Cashier;
+using RetailFlow.Api.Devices;
 using RetailFlow.Api.ErrorHandling;
 using RetailFlow.Api.HealthChecks;
 using RetailFlow.Api.Middleware;
+using RetailFlow.Api.Sales;
+using RetailFlow.Api.Persistence;
+using RetailFlow.Api.Tenancy;
+using RetailFlow.Payments.Persistence;
+using RetailFlow.Sales.Persistence;
+using RetailFlow.Customers.Persistence;
+using RetailFlow.Returns.Persistence;
+using RetailFlow.StockLedger.Persistence;
+using RetailFlow.StoreCatalog.Persistence;
+using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
-using RetailFlow.Platform;
+using RetailFlow.DeviceManagement.Contracts;
 using RetailFlow.Platform;
 using Serilog;
 
@@ -31,13 +44,43 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Api")
         .Enrich.WithProperty("Environment", context.HostingEnvironment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"));
+        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+
+    builder.AddRetailFlowTelemetry("RetailFlow.Api");
 
     builder.AddRetailFlowInfrastructure(
-        typeof(RetailFlow.Sales.SaleLineItem).Assembly,
+        typeof(RetailFlow.Sales.Sale).Assembly,
         typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
-        typeof(RetailFlow.Fiscal.FiscalDocumentType).Assembly,
-        typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
+        typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly,
+        typeof(RetailFlow.Api.Catalog.CatalogChangedHandler).Assembly);
+
+    // The Api hosts sales, returns, cash, payments, the catalog and customer replicas and devices (C4).
+    // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
+    var postgres = builder.Configuration.GetConnectionString("Postgres")!;
+    builder.Services
+        .AddCashierPersistence(postgres)
+        .AddSalesPersistence(postgres)
+        .AddPaymentsPersistence(postgres)
+        .AddStockLedgerPersistence(postgres)
+        .AddStoreCatalogPersistence(postgres)
+        .AddReturnsPersistence(postgres)
+        .AddCustomersPersistence(postgres, builder.Configuration["Customers:FingerprintKey"]
+            ?? throw new InvalidOperationException("Missing required configuration: Customers:FingerprintKey."));
+    builder.Services.AddSingleton<RequestContext>();
+    builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
+    builder.Services.AddSingleton<DeviceRegistry>();
+    builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
+    builder.Services.AddScoped<SaleRecorder>();
+    builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
+    builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
+    builder.Services.AddSingleton(builder.Configuration.GetSection("Returns").Get<RetailFlow.Api.Returns.ReturnOptions>() ?? new RetailFlow.Api.Returns.ReturnOptions());
+    builder.Services.AddScoped<CashSessionOpener>();
+    builder.Services.AddScoped<CashSessionCloser>();
+    builder.Services.AddScoped<RetailFlow.Api.Sales.DayAuditor>();
+
+    builder.Services.AddSingleton(new ContractWindow(
+        builder.Configuration.GetValue("EdgeContract:Minimum", 1),
+        builder.Configuration.GetValue("EdgeContract:Current", 1)).Validate());
 
     builder.Services.AddOpenApi();
 
@@ -46,8 +89,42 @@ try
     var keycloakAudience = builder.Configuration["Keycloak:Audience"]
         ?? throw new InvalidOperationException("Missing required configuration: Keycloak:Audience.");
 
+    // Two kinds of caller: people and back-office systems with a Keycloak token, Store
+    // Edges with a short-lived device token (ADR-0026). A policy scheme reads the token's
+    // issuer and forwards to the scheme that can validate it.
+    builder.Services.AddSingleton<DeviceTokens>();
+    var deviceKey = new DeviceTokens(builder.Configuration, TimeProvider.System).Key;
     builder.Services
-        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddAuthentication(options =>
+        {
+            options.DefaultScheme = "KeycloakOrDevice";
+            options.DefaultChallengeScheme = "KeycloakOrDevice";
+        })
+        .AddPolicyScheme("KeycloakOrDevice", "Keycloak or device token", options =>
+        {
+            options.ForwardDefaultSelector = context =>
+            {
+                var header = context.Request.Headers.Authorization.ToString();
+                if (!header.StartsWith("Bearer ", StringComparison.Ordinal)) return JwtBearerDefaults.AuthenticationScheme;
+                var handler = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler();
+                var raw = header["Bearer ".Length..].Trim();
+                return handler.CanReadToken(raw) && handler.ReadJsonWebToken(raw).Issuer == DeviceTokens.Issuer
+                    ? DeviceTokens.Scheme
+                    : JwtBearerDefaults.AuthenticationScheme;
+            };
+        })
+        .AddJwtBearer(DeviceTokens.Scheme, options =>
+        {
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidIssuer = DeviceTokens.Issuer,
+                ValidAudience = DeviceTokens.Issuer,
+                IssuerSigningKey = deviceKey,
+                ValidateLifetime = true,
+                ClockSkew = TimeSpan.FromSeconds(30),
+            };
+        })
         .AddJwtBearer(options =>
         {
             options.Authority = keycloakAuthority;
@@ -76,6 +153,16 @@ try
 
     var app = builder.Build();
 
+    // Dev and tests only. In a real environment migrations are a deploy step, run once,
+    // never raced by every replica on startup.
+    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    {
+        await app.MigrateModuleSchemasAsync();
+    }
+
+    await app.Services.GetRequiredService<RetailFlow.Api.Stores.StoreDirectory>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
+
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
@@ -83,11 +170,24 @@ try
 
     app.UseExceptionHandler();
     app.UseMiddleware<CorrelationIdMiddleware>();
+    app.UseMiddleware<EdgeContractMiddleware>();
     app.UseSerilogRequestLogging();
 
     app.UseHttpsRedirection();
     app.UseAuthentication();
     app.UseAuthorization();
+
+    app.MapDeviceEndpoints(builder.Configuration);
+    app.MapFleetEndpoints();
+    RetailFlow.Api.Stores.StoreEndpoints.MapStoreEndpoints(app);
+    app.MapCashSessionEndpoints();
+    app.MapSaleEndpoints();
+    app.MapDayAuditEndpoints();
+    RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
+    RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
+    app.MapEdgeSyncEndpoints();
+    RetailFlow.Api.Catalog.CatalogAdminEndpoints.MapCatalogAdminEndpoints(app);
+    RetailFlow.Api.Customers.CustomerEndpoints.MapCustomerEndpoints(app);
 
     // /health/live: is the process itself up - no dependency checks, always cheap.
     app.MapHealthChecks("/health/live", new HealthCheckOptions

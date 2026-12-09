@@ -11,7 +11,7 @@ namespace RetailFlow.ArchitectureTests;
 /// Layers (dependencies point downwards, never up):
 ///   3  Returns
 ///   2  Sales
-///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration
+///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration, DeviceManagement, Customers
 ///   0  Contracts, SharedKernel
 /// </summary>
 public class ModuleDependencyTests
@@ -26,7 +26,9 @@ public class ModuleDependencyTests
 
     private const string Hosts = "RetailFlow.Api";
     private static readonly string[] AllModules =
-        ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal"];
+        ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal", "RetailFlow.Returns",
+         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration",
+         "RetailFlow.DeviceManagement", "RetailFlow.Customers"];
 
     [Fact]
     public void SharedKernel_DependsOnNothing()
@@ -72,28 +74,56 @@ public class ModuleDependencyTests
         Assert.True(result.IsSuccessful, Describe(result));
     }
 
-    [Fact]
-    public void Modules_DoNotDependOnEachOther()
+    /// <summary>
+    /// The allowed module-to-module edges, exactly as drawn in ADR-0022. Anything not
+    /// listed is forbidden. Sales orchestrates the leaves; Returns sits above Sales because
+    /// a return without a sale does not exist - the one deliberate upward-facing edge.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> AllowedModuleEdges = new()
     {
-        // Each module owns its own schema and exposes one public surface. Cross-module
-        // reads go through that surface or an event - never a type reference, and never
-        // a JOIN across schemas.
-        foreach (var (assembly, self) in new[]
-                 {
-                     (Sales, "RetailFlow.Sales"),
-                     (StockLedger, "RetailFlow.StockLedger"),
-                     (Fiscal, "RetailFlow.Fiscal"),
-                 })
-        {
-            var others = AllModules.Where(m => m != self).ToArray();
+        ["RetailFlow.Returns"] = ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Payments", "RetailFlow.Cashier"],
+        ["RetailFlow.Sales"] = ["RetailFlow.StoreCatalog", "RetailFlow.Cashier", "RetailFlow.StockLedger", "RetailFlow.Payments"],
+        ["RetailFlow.StoreCatalog"] = [],
+        ["RetailFlow.Cashier"] = [],
+        ["RetailFlow.Payments"] = [],
+        ["RetailFlow.StockLedger"] = [],
+        ["RetailFlow.Fiscal"] = [],
+        ["RetailFlow.ErpIntegration"] = [],
+        ["RetailFlow.DeviceManagement"] = [],
+        ["RetailFlow.Customers"] = [],
+    };
 
-            var result = Types.InAssembly(assembly)
+    [Fact]
+    public void ModuleEdges_FollowTheDependencyGraph()
+    {
+        // Each module owns its own schema and exposes one public surface. A reference that
+        // is not in the graph is a boundary violation, caught here instead of in review.
+        var modules = AllowedModuleEdges.Keys.ToArray();
+
+        foreach (var (module, allowed) in AllowedModuleEdges)
+        {
+            var forbidden = modules.Where(m => m != module && !allowed.Contains(m)).ToArray();
+
+            var result = Types.InAssembly(Assembly.Load(module))
                 .Should()
-                .NotHaveDependencyOnAny(others)
+                .NotHaveDependencyOnAny(forbidden)
                 .GetResult();
 
-            Assert.True(result.IsSuccessful, $"{self}: {Describe(result)}");
+            Assert.True(result.IsSuccessful, $"{module}: {Describe(result)}");
         }
+    }
+
+    [Fact]
+    public void ErpIntegration_ReferencesNoDomainModule()
+    {
+        // Touches everything, references nothing: it talks to the domain only through
+        // events. That is what keeps any one ERP's model from reaching the domain.
+        var result = Types.InAssembly(Assembly.Load("RetailFlow.ErpIntegration"))
+            .Should()
+            .NotHaveDependencyOnAny(AllowedModuleEdges.Keys.Where(m => m != "RetailFlow.ErpIntegration").ToArray())
+            .GetResult();
+
+        Assert.True(result.IsSuccessful, Describe(result));
     }
 
     [Fact]
@@ -102,9 +132,9 @@ public class ModuleDependencyTests
         // The counterintuitive one, and the reason it holds: Fiscal serves both Sales and
         // Returns. If it depended on Sales, a return would have to go through a sale just
         // to issue a document. So it takes a neutral request and is reached by event.
-        foreach (var (assembly, name) in new[] { (Sales, "Sales"), (StockLedger, "StockLedger") })
+        foreach (var name in AllModules.Where(m => m != "RetailFlow.Fiscal"))
         {
-            var result = Types.InAssembly(assembly)
+            var result = Types.InAssembly(Assembly.Load(name))
                 .Should()
                 .NotHaveDependencyOn("RetailFlow.Fiscal")
                 .GetResult();
@@ -148,11 +178,62 @@ public class ModuleDependencyTests
     {
         // A module describes behaviour; Platform decides how it is stored and transported.
         // Without this, swapping the broker or the ORM becomes a change inside the domain.
-        foreach (var assembly in new[] { Sales, StockLedger, Fiscal })
+        foreach (var assembly in AllModules.Select(Assembly.Load))
         {
             var result = Types.InAssembly(assembly)
                 .Should()
                 .NotHaveDependencyOnAny("Microsoft.EntityFrameworkCore", "Wolverine", "Npgsql", "StackExchange.Redis")
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{assembly.GetName().Name}: {Describe(result)}");
+        }
+    }
+
+    private static readonly (string Persistence, string Module)[] PersistenceAssemblies =
+        [
+            ("RetailFlow.Cashier.Persistence", "RetailFlow.Cashier"),
+            ("RetailFlow.Sales.Persistence", "RetailFlow.Sales"),
+            ("RetailFlow.Payments.Persistence", "RetailFlow.Payments"),
+            ("RetailFlow.StockLedger.Persistence", "RetailFlow.StockLedger"),
+            ("RetailFlow.StoreCatalog.Persistence", "RetailFlow.StoreCatalog"),
+            ("RetailFlow.Returns.Persistence", "RetailFlow.Returns"),
+            ("RetailFlow.Customers.Persistence", "RetailFlow.Customers"),
+        ];
+
+    [Fact]
+    public void PersistenceAssemblies_KnowOnlyTheirOwnModule()
+    {
+        // Each module persists itself, in its own schema and DbContext. A persistence
+        // assembly that reached into another module would rebuild the cross-schema
+        // coupling the per-module DbContext exists to prevent.
+        foreach (var (persistence, module) in PersistenceAssemblies)
+        {
+            // Its own module, plus what that module may see (Sales persistence maps the
+            // CashSessionId and TefReference a Sale carries) - and no other persistence.
+            var visible = AllowedModuleEdges[module].Append(module).ToHashSet();
+            var others = AllModules.Where(m => !visible.Contains(m))
+                .Concat(PersistenceAssemblies.Select(p => p.Persistence).Where(p => p != persistence))
+                .ToArray();
+
+            var result = Types.InAssembly(Assembly.Load(persistence))
+                .Should()
+                .NotHaveDependencyOnAny(others)
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{persistence}: {Describe(result)}");
+        }
+    }
+
+    [Fact]
+    public void NoDomainModule_ReferencesAPersistenceAssembly()
+    {
+        // Without this, Sales - which may reference Cashier - could reach CashierDbContext
+        // directly, and the allowlist above would not notice.
+        foreach (var assembly in AllModules.Select(Assembly.Load))
+        {
+            var result = Types.InAssembly(assembly)
+                .Should()
+                .NotHaveDependencyOnAny(PersistenceAssemblies.Select(p => p.Persistence).ToArray())
                 .GetResult();
 
             Assert.True(result.IsSuccessful, $"{assembly.GetName().Name}: {Describe(result)}");

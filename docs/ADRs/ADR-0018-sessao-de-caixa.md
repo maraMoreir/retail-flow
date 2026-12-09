@@ -4,9 +4,6 @@
 
 ## Contexto
 
-Pendência aberta no [documento de arquitetura](../DesignDocs/architecture-c4.md): o módulo
-`Cashier` existia no nível 2 sem nível 3.
-
 Gestão de caixa é o que transforma "o sistema registrou vendas" em "o dinheiro bate". Sem
 ela não há como responder quem era o responsável pelo caixa às 14h, de onde veio a
 diferença de R$ 47,00, ou se a sangria de R$ 2.000 realmente chegou ao cofre. É também o

@@ -4,8 +4,8 @@
 
 ## Contexto
 
-O desenho original tratava o fiscal como "mais um consumidor RabbitMQ": a venda publica um
-evento, um worker genérico gera a nota. Isso ignora três características da emissão fiscal:
+Tratar o fiscal como "mais um consumidor de fila" (a venda publica um evento, um worker
+genérico gera a nota) ignora três características da emissão fiscal:
 
 1. **A NFC-e precisa estar autorizada antes de imprimir o cupom.** O DANFE carrega o
    protocolo de autorização. Não dá para imprimir e autorizar depois.

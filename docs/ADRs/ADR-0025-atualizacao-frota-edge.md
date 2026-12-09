@@ -5,9 +5,8 @@
 
 ## Contexto
 
-O [ADR-0005](ADR-0005-store-edge-operacao-offline.md) reconheceu que o Edge é "uma frota
-de software para versionar, comparável a manter um app móvel" — e parou aí, como
-consequência negativa.
+O Edge é "uma frota de software para versionar, comparável a manter um app móvel"
+([ADR-0005](ADR-0005-store-edge-operacao-offline.md)).
 
 Para um produto em que cada loja tem uma caixa rodando software que **emite documento
 fiscal**, a estratégia de atualização é decisão arquitetural de primeira classe. Uma

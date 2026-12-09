@@ -7,8 +7,8 @@
 O RetailFlow precisa importar catálogos de fornecedor com centenas de milhares de
 registros: produtos, clientes, preços, estoque, fornecedores.
 
-O desenho original anunciava `Parallel.ForEachAsync` + `Channels` + `SemaphoreSlim` e EF
-Core. Isso parte de um diagnóstico errado: **o gargalo do import não é CPU**. É throughput
+Paralelizar com `Parallel.ForEachAsync` + `Channels` + `SemaphoreSlim` e gravar com EF
+Core parte de um diagnóstico errado: **o gargalo do import não é CPU**. É throughput
 de escrita no banco. Paralelizar 64 tarefas contra um pool de 20 conexões produz fila,
 contenção e timeout — não velocidade.
 
@@ -69,8 +69,7 @@ sozinho dá pipeline com backpressure, que é o que o problema pede. O limite re
 de conexões — qualquer concorrência acima disso só enfileira.
 
 **Por que evento por lote.** Um evento por linha geraria 500 mil mensagens, cada uma
-disparando invalidação de cache e reindexação. O broker aguenta; os consumidores e o
-OpenSearch, não.
+disparando invalidação de cache. O broker aguenta; os consumidores, não.
 
 **Por que retomável e com rejeição por linha.** Import de 500 mil registros leva minutos e
 vai falhar em produção — arquivo malformado, deploy no meio, rede. Tudo-ou-nada significa

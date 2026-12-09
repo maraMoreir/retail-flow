@@ -44,10 +44,13 @@ flowchart TB
         LED["StockLedger"]
         FIS["Fiscal"]
         ERP["ErpIntegration"]
+        CUS["Customers"]
+        DEV["DeviceManagement"]
     end
     subgraph L0["Camada 0"]
         SK["SharedKernel"]
         CTR["Contracts"]
+        COO["Coordination"]
     end
 
     RET --> SAL
@@ -65,8 +68,22 @@ flowchart TB
     FIS --> SK
     ERP --> SK
     ERP --> CTR
+    CUS --> SK
+    DEV --> SK
     CTR --> SK
+    COO --> SK
+    CAT -.-> COO
+    CSH -.-> COO
+    PAY -.-> COO
+    LED -.-> COO
+    FIS -.-> COO
+    ERP -.-> COO
+    CUS -.-> COO
+    DEV -.-> COO
 ```
+
+Linha tracejada: `Coordination` é referenciado por **todos** os módulos, inclusive `Sales`
+e `Returns`; as setas de `Sales` e `Returns` para a camada 0 ficam implícitas.
 
 ### Quem referencia quem, e por quê
 
@@ -74,14 +91,21 @@ flowchart TB
 |---|---|---|
 | **SharedKernel** | — | `Money`, `StoreId`, `TenantId`, `Cpf`, `Quantity`, `Result`. Zero regra de negócio de qualquer contexto |
 | **Contracts** | SharedKernel | Eventos versionados. Carregam value objects |
+| **Coordination** | SharedKernel | Mecanismos que evitam coordenação: outbox, idempotência, particionamento (faixa de numeração, escopo de parâmetro — [ADR-0032](ADR-0032-hierarquia-de-parametro.md)). Sem regra de contexto |
 | **StoreCatalog** | SharedKernel | Réplica de produto e preço vinda do ERP. Somente leitura, folha por natureza |
 | **Cashier** | SharedKernel | Sessão de caixa não precisa conhecer venda. A dependência é no sentido oposto |
 | **Payments** | SharedKernel | Guarda `reference_id` + `reference_kind`, não o agregado que originou |
 | **StockLedger** | SharedKernel | Idem: movimento aponta para uma referência opaca |
 | **Fiscal** | SharedKernel | Recebe um `FiscalDocumentRequest` neutro. **Não conhece Sale nem Return** |
 | **ErpIntegration** | SharedKernel, Contracts | **Só isso** — ver abaixo |
+| **Customers** | SharedKernel | Réplica mínima de cliente, acesso e expurgo por LGPD ([ADR-0027](ADR-0027-dados-pessoais-e-retencao.md)) |
+| **DeviceManagement** | SharedKernel | Dispositivo, enrollment e frota ([ADR-0025](ADR-0025-atualizacao-frota-edge.md), [ADR-0026](ADR-0026-identidade-do-edge.md)) |
 | **Sales** | + StoreCatalog, Cashier, StockLedger, Payments | É o orquestrador: resolve item e preço, valida sessão aberta, grava movimento e pagamento na mesma transação |
 | **Returns** | + Sales, StockLedger, Payments, Cashier | Precisa dos itens da venda original para validar quantidade devolvida |
+
+Todos os módulos referenciam também `Coordination`. Os projetos `*.Persistence` referenciam
+o próprio módulo e `SharedKernel` (quase todos também `RetailFlow.Platform`; StoreCatalog e
+Customers também `Contracts`); não entram no grafo de domínio.
 
 ## Por quê
 

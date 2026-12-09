@@ -4,7 +4,7 @@
 
 ## Contexto
 
-Não havia modelo de autenticação do Edge. O [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md)
+O Edge precisa de um modelo de autenticação próprio. O [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md)
 cuida do certificado **fiscal** e menciona "credenciais de sincronização" de passagem,
 mas certificado A1 é para assinar documento perante a SEFAZ — não é credencial de acesso
 à nossa cloud. São coisas distintas com ciclos de vida distintos.

@@ -4,13 +4,13 @@
 
 ## Contexto
 
-Pendência aberta e pré-requisito para a primeira loja em produção. O
+Pré-requisito para a primeira loja em produção. O
 [ADR-0005](ADR-0005-store-edge-operacao-offline.md) aceitou que o certificado A1 vive na
 loja — consequência inevitável de emitir NFC-e em contingência offline
 ([ADR-0006](ADR-0006-fiscal-contexto-isolado.md)): se o link caiu, um assinador remoto
 também está inalcançável.
 
-O ADR-0005 listou mitigações mas não definiu o ciclo de vida. Sem isso: alguém copia o
+Mitigações sem ciclo de vida definido não bastam. Sem ele: alguém copia o
 `.pfx` num pendrive, a senha vai por WhatsApp, o certificado vence num sábado e a rede
 inteira para.
 

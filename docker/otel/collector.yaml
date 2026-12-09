@@ -1,0 +1,51 @@
+# OTel Collector (C4 "OTel Collector"): receives traces, logs and metrics from every
+# container - and from the Store Edge telemetry buffer - over OTLP.
+#
+# Production ships to the Grafana stack. In local dev the only backend is Seq, which
+# ingests OTLP logs and traces; metrics go to the debug exporter until a Grafana
+# stack is part of the compose file.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+  # ADR-0013: tail sampling - decided after the trace ends, so every error and every
+  # slow request is kept, and only a sample of the (least interesting) happy path.
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 2000 }
+      - name: happy-path
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+
+exporters:
+  otlphttp/seq:
+    endpoint: http://seq:5341/ingest/otlp
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling, batch]
+      exporters: [otlphttp/seq]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/seq]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]

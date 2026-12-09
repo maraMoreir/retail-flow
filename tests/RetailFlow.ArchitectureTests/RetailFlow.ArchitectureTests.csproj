@@ -22,6 +22,21 @@
     <ProjectReference Include="..\..\src\Modules\RetailFlow.Fiscal\RetailFlow.Fiscal.csproj" />
     <ProjectReference Include="..\..\src\Platform\RetailFlow.Platform\RetailFlow.Platform.csproj" />
     <ProjectReference Include="..\..\src\Hosts\RetailFlow.Api\RetailFlow.Api.csproj" />
+    <ProjectReference Include="..\..\src\Hosts\RetailFlow.StoreEdge\RetailFlow.StoreEdge.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Returns\RetailFlow.Returns.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier\RetailFlow.Cashier.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Payments\RetailFlow.Payments.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StoreCatalog\RetailFlow.StoreCatalog.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.ErpIntegration\RetailFlow.ErpIntegration.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.DeviceManagement\RetailFlow.DeviceManagement.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Cashier.Persistence\RetailFlow.Cashier.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Sales.Persistence\RetailFlow.Sales.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Payments.Persistence\RetailFlow.Payments.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StockLedger.Persistence\RetailFlow.StockLedger.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.StoreCatalog.Persistence\RetailFlow.StoreCatalog.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Returns.Persistence\RetailFlow.Returns.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Customers\RetailFlow.Customers.csproj" />
+    <ProjectReference Include="..\..\src\Modules\RetailFlow.Customers.Persistence\RetailFlow.Customers.Persistence.csproj" />
   </ItemGroup>
 
 </Project>

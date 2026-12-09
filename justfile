@@ -8,7 +8,7 @@
 default:
     @just --list
 
-# Start local dependencies (Postgres, RabbitMQ, Redis, Seq, Keycloak).
+# Start local dependencies (Postgres, PgBouncer, RabbitMQ, Redis, Object Storage, OTel Collector, Seq, Keycloak).
 up:
     docker compose up -d
 

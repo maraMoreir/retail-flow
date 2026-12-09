@@ -1,0 +1,203 @@
+@page "/catalogo"
+@inject GatewayClient Gateway
+
+<PageTitle>Catálogo · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Catálogo</h1>
+        <p>Os produtos do ERP com o preço que o caixa cobra hoje. Para alterar, use o ERP.</p>
+    </div>
+    @if (!_filter.IsEmpty)
+    {
+        <div class="acoes">
+            <button class="secundario" @onclick="ClearAsync">Limpar filtros</button>
+        </div>
+    }
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não foi possível ler o catálogo.</strong><span>@_error</span></div></div>
+}
+
+<section class="painel" aria-label="Produtos">
+
+    <div class="tabela">
+        <table class="filtravel">
+            <thead>
+                <tr>
+                    <th scope="col" class="col-produto">Produto</th>
+                    <th scope="col" class="col-gtin">GTIN</th>
+                    <th scope="col" class="col-un">Un.</th>
+                    <th scope="col" class="col-ncm">NCM</th>
+                    <th scope="col" class="col-preco numero-celula">Preço</th>
+                    <th scope="col" class="col-situacao">Situação</th>
+                </tr>
+                <tr class="filtros">
+                    <td>
+                        <input aria-label="Filtrar por código ou descrição" placeholder="Código ou descrição"
+                               @bind="_filter.Product" @bind:after="ApplyAsync" />
+                    </td>
+                    <td><input aria-label="Filtrar por GTIN" placeholder="GTIN" inputmode="numeric" @bind="_filter.Gtin" @bind:after="ApplyAsync" /></td>
+                    <td><input aria-label="Filtrar por unidade" placeholder="UN" @bind="_filter.Unit" @bind:after="ApplyAsync" /></td>
+                    <td><input aria-label="Filtrar por NCM" placeholder="NCM" inputmode="numeric" @bind="_filter.Ncm" @bind:after="ApplyAsync" /></td>
+                    <td>
+                        <span class="faixa">
+                            <input type="number" min="0" step="0.01" aria-label="Preço a partir de" placeholder="de"
+                                   @bind="_filter.PriceMin" @bind:after="ApplyAsync" />
+                            <input type="number" min="0" step="0.01" aria-label="Preço até" placeholder="até"
+                                   @bind="_filter.PriceMax" @bind:after="ApplyAsync" />
+                        </span>
+                    </td>
+                    <td>
+                        <select aria-label="Filtrar por situação" @bind="_filter.Situation" @bind:after="ApplyAsync">
+                            <option value="">Todas</option>
+                            <option value="sellable">Vendável</option>
+                            <option value="no-tax">Sem NCM</option>
+                            <option value="no-price">Sem preço</option>
+                            <option value="removed">Removido no ERP</option>
+                        </select>
+                    </td>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_page is null)
+                {
+                    <tr><td colspan="6" class="carregando">@(_error is null ? "Lendo o catálogo…" : "—")</td></tr>
+                }
+                else if (_page.Products.Count == 0)
+                {
+                    <tr>
+                        <td colspan="6">
+                            <div class="vazio">
+                                @if (_filter.IsEmpty)
+                                {
+                                    <strong>O catálogo ainda está vazio.</strong>
+                                    <p>Os produtos chegam no primeiro ciclo do ERP Connector, a cada 5 minutos. Confira a integração se demorar mais que isso.</p>
+                                }
+                                else
+                                {
+                                    <strong>Nenhum produto com estes filtros.</strong>
+                                    <p>Afrouxe um dos filtros ou limpe todos para ver o catálogo inteiro.</p>
+                                    <button class="secundario" @onclick="ClearAsync">Limpar filtros</button>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var p in _page.Products)
+                    {
+                        <tr>
+                            <td>
+                                <span class="linha-unica" title="@p.Description (código @p.Code no @p.Source)">@p.Description@if (p.Code != p.Description) { <code class="suave"> @p.Code</code> }</span>
+                            </td>
+                            <td><code>@(p.Gtin ?? "—")</code></td>
+                            <td>@p.Unit</td>
+                            <td><code>@(p.Ncm ?? "—")</code></td>
+                            <td class="numero-celula">@(p.Price is { } price ? price.ToString("C", Rotulos.PtBr) : "—")</td>
+                            <td>
+                                <Etiqueta Rotulo="Situacao(p)" />
+                                @if (p.Active && p.ValidPrices > 1)
+                                {
+                                    <span class="secundario" title="O caixa cobra o menor preço vigente (Lei 10.962)">@p.ValidPrices preços vigentes, vale o menor</span>
+                                }
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (_page is { Matching: > 0 })
+    {
+        <nav class="paginacao" aria-label="Páginas do catálogo">
+            <span class="suave">@(((_page.Page - 1) * _page.PageSize) + 1)–@Math.Min(_page.Page * _page.PageSize, _page.Matching) de @_page.Matching@(_filter.IsEmpty ? " produtos" : $" com estes filtros ({_page.Total} no catálogo)")</span>
+            <div class="paginas">
+                <button class="secundario" disabled="@(_page.Page == 1)" @onclick="() => GoToAsync(_page.Page - 1)" aria-label="Página anterior">Anterior</button>
+                @foreach (var n in Numbers(_page.Page, _page.Pages))
+                {
+                    if (n == 0)
+                    {
+                        <span class="reticencias" aria-hidden="true">…</span>
+                    }
+                    else
+                    {
+                        var target = n;
+                        <button class="@(target == _page.Page ? "atual" : "secundario")" aria-current="@(target == _page.Page ? "page" : null)"
+                                aria-label="Página @target" @onclick="() => GoToAsync(target)">@target</button>
+                    }
+                }
+                <button class="secundario" disabled="@(_page.Page == _page.Pages)" @onclick="() => GoToAsync(_page.Page + 1)" aria-label="Próxima página">Próxima</button>
+            </div>
+            <label class="por-pagina">
+                Por página
+                <select @bind="_pageSize" @bind:after="ApplyAsync">
+                    <option value="10">10</option>
+                    <option value="20">20</option>
+                    <option value="50">50</option>
+                </select>
+            </label>
+        </nav>
+    }
+</section>
+
+@code {
+    private CatalogFilter _filter = new();
+    private CatalogPage? _page;
+    private int _pageSize = 10;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync(1);
+
+    /// <summary>A filter changed: back to the first page, since the old page may not exist.</summary>
+    private Task ApplyAsync() => LoadAsync(1);
+
+    private Task GoToAsync(int page) => LoadAsync(page);
+
+    private Task ClearAsync()
+    {
+        _filter = new CatalogFilter();
+        return LoadAsync(1);
+    }
+
+    private async Task LoadAsync(int page)
+    {
+        try
+        {
+            _error = null;
+            _page = await Gateway.CatalogAsync(_filter, page, _pageSize);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}).";
+        }
+    }
+
+    /// <summary>First, last, and the two around the current page; 0 marks a gap.</summary>
+    private static IEnumerable<int> Numbers(int current, int last)
+    {
+        var shown = new SortedSet<int> { 1, last };
+        for (var n = current - 1; n <= current + 1; n++)
+        {
+            if (n >= 1 && n <= last) shown.Add(n);
+        }
+
+        var previous = 0;
+        foreach (var n in shown)
+        {
+            if (previous != 0 && n - previous > 1) yield return 0;
+            yield return n;
+            previous = n;
+        }
+    }
+
+    private static Rotulo Situacao(CatalogProductRow p) =>
+        !p.Active ? Rotulo.Neutra("Removido no ERP")
+        : !p.HasTax ? Rotulo.Atencao("Sem NCM")
+        : p.Price is null ? Rotulo.Atencao("Sem preço")
+        : Rotulo.Ok("Vendável");
+}
