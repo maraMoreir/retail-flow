@@ -1,18 +1,233 @@
 @page "/lojas"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
 
 <PageTitle>Lojas · RetailFlow Admin</PageTitle>
 
 <header class="cabecalho">
     <div class="titulo">
         <h1>Lojas</h1>
-        <p>O cadastro das lojas da rede: fuso horário, início do dia comercial e quais são piloto nas atualizações.</p>
+        <p>O cadastro das lojas da rede: CNPJ e UF (que definem o certificado A1 e os prazos fiscais), fuso horário, a hora em que vira o dia de movimento e quais lojas são piloto nas atualizações.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+        <button @onclick="() => Edit(new StoreForm { Id = Guid.CreateVersion7() }, nova: true)">Nova loja</button>
     </div>
 </header>
 
-<section class="painel">
-    <div class="vazio">
-        <strong>Esta tela ainda não existe.</strong>
-        <p>Ela está planejada na Fase 10 do cronograma (docs/CRONOGRAMA.md). Por enquanto, as lojas aparecem pelos dispositivos registrados.</p>
-        <a href="dispositivos">Ver dispositivos</a>
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_form is not null)
+{
+    <section class="painel" aria-labelledby="form-titulo">
+        <div class="painel-topo">
+            <h2 id="form-titulo">@(_nova ? "Nova loja" : $"Loja {_form.Code}")</h2>
+            <span class="suave">id <code>@_form.Id</code></span>
+        </div>
+        <div class="painel-corpo pilha">
+            <div class="grade-form">
+                <label class="campo">Código <input @bind="_form.Code" maxlength="20" placeholder="001" /></label>
+                <label class="campo largo">Nome <input @bind="_form.Name" maxlength="120" placeholder="Loja Centro" /></label>
+                <label class="campo">CNPJ da filial <input @bind="_form.Document" inputmode="numeric" maxlength="18" placeholder="00.000.000/0000-00" /></label>
+                <label class="campo">UF
+                    <select @bind="_form.StateCode">
+                        @foreach (var uf in Ufs)
+                        {
+                            <option value="@uf">@uf</option>
+                        }
+                    </select>
+                </label>
+                <label class="campo">Fuso horário
+                    <select @bind="_form.TimeZone">
+                        @foreach (var (zona, nome) in Fusos)
+                        {
+                            <option value="@zona">@nome</option>
+                        }
+                    </select>
+                </label>
+                <label class="campo">Início do dia de movimento <input @bind="_form.DayStart" maxlength="5" placeholder="06:00" /></label>
+                <label class="opcao"><input type="checkbox" @bind="_form.Active" /> Loja ativa</label>
+                <label class="opcao"><input type="checkbox" @bind="_form.Pilot" /> Loja piloto: recebe as atualizações antes do resto da rede</label>
+            </div>
+            <p class="suave">Venda feita antes de @_form.DayStart conta no dia anterior: um caixa que fecha às 2h da manhã continua no mesmo dia de movimento. Ao marcar ou desmarcar piloto, os Store Edges desta loja mudam de anel na hora.</p>
+            <div class="acoes">
+                <button @onclick="SaveAsync" disabled="@_saving">@(_saving ? "Salvando…" : "Salvar")</button>
+                <button class="secundario" @onclick="() => _form = null">Cancelar</button>
+            </div>
+        </div>
+    </section>
+}
+
+@if (_directory is { Unregistered.Count: > 0 })
+{
+    <section class="painel" aria-labelledby="sem-cadastro-titulo">
+        <div class="painel-topo">
+            <h2 id="sem-cadastro-titulo">Lojas com dispositivo e sem cadastro</h2>
+            <span class="suave">@Rotulos.Plural(_directory.Unregistered.Count, "loja", "lojas")</span>
+        </div>
+        <div class="painel-corpo pilha">
+            <p class="suave">Estes ids já têm Store Edge registrado, mas a loja ainda não foi cadastrada. Cadastre para definir fuso, início do dia e anel de atualização.</p>
+            <ul class="lista-acoes">
+                @foreach (var id in _directory.Unregistered)
+                {
+                    <li><code title="@id">@id</code> <button class="secundario" @onclick="() => Edit(new StoreForm { Id = id }, nova: true)">Cadastrar</button></li>
+                }
+            </ul>
+        </div>
+    </section>
+}
+
+<section class="painel" aria-labelledby="lojas-titulo">
+    <div class="painel-topo">
+        <h2 id="lojas-titulo">Rede</h2>
+        @if (_directory is not null)
+        {
+            <span class="suave">@Rotulos.Plural(_directory.Stores.Count(s => s.Active), "ativa", "ativas"), @Rotulos.Plural(_directory.Stores.Count(s => s.Pilot), "piloto", "piloto")</span>
+        }
     </div>
+
+    @if (_directory is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo as lojas…</p>
+        }
+    }
+    else if (_directory.Stores.Count == 0)
+    {
+        <div class="vazio">
+            <strong>Nenhuma loja cadastrada ainda.</strong>
+            <p>Use "Nova loja", ou cadastre as lojas que já têm dispositivo, acima.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Loja</th><th>CNPJ · UF</th><th>Fuso · dia vira às</th><th>Situação</th><th>Dispositivos</th><th><span class="sr-only">Ações</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in _directory.Stores)
+                    {
+                        <tr>
+                            <td><strong>@s.Code · @s.Name</strong><span class="secundario"><code title="@s.Id">@Rotulos.Curto(s.Id)</code></span></td>
+                            <td>@Cnpj(s.Document)<span class="secundario">@s.StateCode</span></td>
+                            <td>@NomeDoFuso(s.TimeZone)<span class="secundario">dia vira às @s.DayStart</span></td>
+                            <td>
+                                <Etiqueta Rotulo="@(s.Active ? Rotulo.Ok("Ativa") : Rotulo.Neutra("Inativa"))" />
+                                @if (s.Pilot)
+                                {
+                                    <Etiqueta Rotulo="@(Rotulo.Atencao("Piloto"))" />
+                                }
+                            </td>
+                            <td>
+                                @Rotulos.Plural(s.Devices, "ativo", "ativos")
+                                @if (s.LastSeen is { } visto)
+                                {
+                                    <span class="secundario">contato @Rotulos.Desde(visto, Time.GetUtcNow())</span>
+                                }
+                            </td>
+                            <td class="acoes-celula"><button class="discreto" @onclick="() => Edit(StoreForm.From(s), nova: false)">Editar</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
 </section>
+
+@code {
+    private static readonly string[] Ufs =
+        ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
+
+    private static readonly (string Zona, string Nome)[] Fusos =
+    [
+        ("America/Sao_Paulo", "Brasília (SP, RJ, MG, Sul, GO, DF…)"),
+        ("America/Bahia", "Bahia"),
+        ("America/Fortaleza", "Fortaleza (CE, RN, PB, PI, MA)"),
+        ("America/Recife", "Recife (PE)"),
+        ("America/Maceio", "Maceió (AL, SE)"),
+        ("America/Belem", "Belém (PA leste, AP)"),
+        ("America/Santarem", "Santarém (PA oeste)"),
+        ("America/Araguaina", "Araguaína (TO)"),
+        ("America/Cuiaba", "Cuiabá (MT)"),
+        ("America/Campo_Grande", "Campo Grande (MS)"),
+        ("America/Manaus", "Manaus (AM)"),
+        ("America/Porto_Velho", "Porto Velho (RO)"),
+        ("America/Boa_Vista", "Boa Vista (RR)"),
+        ("America/Rio_Branco", "Rio Branco (AC)"),
+        ("America/Noronha", "Fernando de Noronha"),
+    ];
+
+    private static readonly Dictionary<string, string> Problemas = new()
+    {
+        ["stores.invalid_code"] = "Informe o código da loja (até 20 caracteres).",
+        ["stores.invalid_name"] = "Informe o nome da loja.",
+        ["stores.invalid_cnpj"] = "O CNPJ não é válido: confira os 14 dígitos.",
+        ["stores.invalid_state"] = "Escolha a UF.",
+        ["stores.invalid_time_zone"] = "Escolha o fuso horário.",
+        ["stores.invalid_day_start"] = "O dia de movimento precisa virar entre 00:00 e 11:59.",
+        ["stores.code_taken"] = "Já existe outra loja com este código.",
+    };
+
+    private StoreDirectory? _directory;
+    private StoreForm? _form;
+    private bool _nova;
+    private bool _saving;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync() => await Guard(async () => _directory = await Gateway.StoresAsync());
+
+    private void Edit(StoreForm form, bool nova)
+    {
+        _form = form;
+        _nova = nova;
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_form is null) return;
+        _saving = true;
+        try
+        {
+            await Guard(async () =>
+            {
+                await Gateway.SaveStoreAsync(_form);
+                _form = null;
+                _directory = await Gateway.StoresAsync();
+            });
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string NomeDoFuso(string zona) => Fusos.FirstOrDefault(f => f.Zona == zona).Nome?.Split(" (")[0] ?? zona;
+
+    private static string Cnpj(string d) => d.Length == 14 ? $"{d[..2]}.{d[2..5]}.{d[5..8]}/{d[8..12]}-{d[12..]}" : d;
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = Problemas.GetValueOrDefault(ex.Code) ?? ex.Message;
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+}
