@@ -21,7 +21,8 @@ internal sealed partial class FleetAgent(
     IHttpClientFactory clients,
     FleetSettings settings,
     TimeProvider time,
-    ILogger<FleetAgent> logger) : BackgroundService
+    ILogger<FleetAgent> logger,
+    IEdgeHealthSource? health = null) : BackgroundService
 {
     public const string CheckInPath = "edge/v1/check-in";
 
@@ -54,6 +55,7 @@ internal sealed partial class FleetAgent(
             contract = settings.ContractVersion,
             updateStatus = updates.Status.ToString(),
             certificate = CertificateReport(),
+            health = health is null ? null : await health.ReadAsync(ct),
         }, ct);
         response.EnsureSuccessStatusCode();
         var answer = await response.Content.ReadFromJsonAsync<CheckInAnswer>(ct);

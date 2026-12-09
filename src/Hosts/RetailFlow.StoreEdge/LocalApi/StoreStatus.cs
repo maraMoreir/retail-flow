@@ -21,6 +21,9 @@ internal static class StoreStatus
     public const string CloudUnreachable = "cloud_unreachable";
     public const string SefazContingency = "sefaz_contingency";
 
+    /// <summary>SEFAZ out outranks the cloud out: it changes what the receipt is.</summary>
+    public static int Level(CloudLinkState cloud, bool inContingency) => inContingency ? 2 : cloud == CloudLinkState.Offline ? 1 : 0;
+
     /// <summary>
     /// Read-only and cheap: the till polls it. Nothing that sells reads this - a sale behaves
     /// the same at every level, which is the point of the levels.
@@ -33,7 +36,7 @@ internal static class StoreStatus
         var conditions = new List<string>();
         if (cloud.State == CloudLinkState.Offline) conditions.Add(CloudUnreachable);
         if (inContingency) conditions.Add(SefazContingency);
-        var level = inContingency ? 2 : cloud.State == CloudLinkState.Offline ? 1 : 0;
+        var level = Level(cloud.State, inContingency);
 
         return Results.Ok(new StoreStatusResponse(
             level,

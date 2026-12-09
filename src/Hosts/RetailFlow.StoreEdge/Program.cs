@@ -160,6 +160,8 @@ builder.Services.AddSingleton<FleetAgent>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
 builder.Services.AddSingleton<CloudLink>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Telemetry.RecentSales>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Fleet.IEdgeHealthSource, EdgeHealthReader>();
 builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
 builder.Services.AddSingleton<FiscalTransmissionWorker>();

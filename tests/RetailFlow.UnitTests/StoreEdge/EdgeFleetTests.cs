@@ -249,6 +249,50 @@ public sealed class EdgeFleetTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CheckIn_CarriesTheStoresHealth()
+    {
+        await EnrolledAsync();
+        JsonElement? report = null;
+        var factory = new Factory(request => Report(request, out report, Json(HttpStatusCode.OK, new { certificateStage = "Valid" })));
+        var health = new EdgeHealth(2, 7, _clock.GetUtcNow().AddMinutes(-12), 40, 1.8, 3, _clock.GetUtcNow().AddMinutes(-4));
+        var agent = new FleetAgent(new EdgeIdentity(_db, _clock), new UpdateAgent(_db, factory, new FixedHealth(true), Settings(), _clock),
+            new TestCertificate(), new FiscalSettings(), factory, new FleetSettings(), _clock, NullLogger<FleetAgent>.Instance, new FixedEdgeHealth(health));
+
+        await agent.CheckInOnceAsync();
+
+        var sent = report!.Value.GetProperty("health");
+        Assert.Equal((2, 7L, 1.8, 3), (sent.GetProperty("level").GetInt32(), sent.GetProperty("outboxPending").GetInt64(),
+            sent.GetProperty("saleCloseP95Seconds").GetDouble(), sent.GetProperty("contingencyLastHour").GetInt32()));
+    }
+
+    [Fact]
+    public void RecentSales_KeepsTheLastHour_AndItsP95()
+    {
+        using var recent = new RetailFlow.StoreEdge.Telemetry.RecentSales(_clock, listen: false);
+        for (var i = 1; i <= 20; i++) recent.Closed(TimeSpan.FromSeconds(i / 10.0), i == 20 ? "contingency" : "normal");
+
+        // 20 closes of 0.1 s to 2.0 s: the 19th is the slowest 5% boundary.
+        Assert.Equal((20, 1.9, 1), recent.LastHour());
+
+        _clock.Advance(TimeSpan.FromMinutes(61));
+        Assert.Equal((0, (double?)null, 0), recent.LastHour());
+    }
+
+    [Fact]
+    public void RecentSales_HearsTheSameHistogramTheOperatorsDashboardsDo()
+    {
+        using var recent = new RetailFlow.StoreEdge.Telemetry.RecentSales(_clock);
+        RetailFlow.Telemetry.BusinessMetrics.SaleClosed(TimeSpan.FromMilliseconds(700), "contingency");
+        var (sales, _, contingency) = recent.LastHour();
+        Assert.True(sales >= 1 && contingency >= 1); // other tests may close sales in parallel; this one is in there
+    }
+
+    private sealed class FixedEdgeHealth(EdgeHealth health) : IEdgeHealthSource
+    {
+        public Task<EdgeHealth> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult(health);
+    }
+
+    [Fact]
     public async Task ANotYetEnrolledEdge_DoesNotCheckIn()
     {
         var calls = 0;
