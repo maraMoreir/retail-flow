@@ -40,7 +40,7 @@
                 <table>
                     <thead><tr><th>Dia</th><th>Loja</th><th>Último contato do Store Edge</th></tr></thead>
                     <tbody>
-                        @foreach (var (dia, loja) in _pendentes.Take(50))
+                        @foreach (var (dia, loja) in _pendentes.Skip((_paginaPendentes - 1) * _porPaginaPendentes).Take(_porPaginaPendentes))
                         {
                             <tr>
                                 <td>@Dia(dia)</td>
@@ -51,10 +51,9 @@
                     </tbody>
                 </table>
             </div>
-            @if (_pendentes.Count > 50)
-            {
-                <p class="suave">Mostrando 50 de @_pendentes.Count.</p>
-            }
+            <Paginacao Pagina="_paginaPendentes" PorPagina="_porPaginaPendentes" Total="_pendentes.Count" Itens="dias"
+                       Rotulo="Páginas dos dias que não fecharam" PaginaChanged="p => _paginaPendentes = p"
+                       PorPaginaChanged="t => { _porPaginaPendentes = t; _paginaPendentes = 1; }" />
         </div>
     </section>
 }
@@ -138,6 +137,8 @@
     private IReadOnlyList<DayAuditRow>? _audits;
     private Dictionary<Guid, StoreRow> _lojas = [];
     private List<(DateOnly Dia, StoreRow Loja)> _pendentes = [];
+    private int _paginaPendentes = 1;
+    private int _porPaginaPendentes = 10;
     private (Guid, DateOnly)? _aberto;
     private string? _error;
 
@@ -157,6 +158,7 @@
 
             // Past days of active stores that have an Edge, with no result yet.
             var conferidos = todos.Select(a => (a.StoreId, a.BusinessDate)).ToHashSet();
+            _paginaPendentes = 1;
             _pendentes = [.. directory.Stores.Where(s => s.Active && s.Devices > 0)
                 .SelectMany(s => Enumerable.Range(1, _dias).Select(n => (Dia: hoje.AddDays(-n), Loja: s)))
                 .Where(p => !conferidos.Contains((p.Loja.Id, p.Dia)))

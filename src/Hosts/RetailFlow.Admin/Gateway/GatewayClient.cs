@@ -55,6 +55,8 @@ public sealed record ErpIntegrationView(
 
 public sealed record ErpMappingRow(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt);
 
+public sealed record ErpMappingPage(int Page, int PageSize, int Total, IReadOnlyList<ErpMappingRow> Items);
+
 public sealed record DayFindingRow(string Kind, Guid SaleId, decimal? StoreTotal, decimal? CloudTotal);
 
 public sealed record DayAuditRow(
@@ -172,9 +174,10 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
         await http.GetFromJsonAsync<ErpIntegrationView>($"erp/v1/integration?tenant={settings.TenantId}", ct)
         ?? new ErpIntegrationView(false, null, null, null, null, null, null, false, 0, null);
 
-    public async Task<IReadOnlyList<ErpMappingRow>> MappingsAsync(string? entity, string? search, CancellationToken ct = default) =>
-        await http.GetFromJsonAsync<List<ErpMappingRow>>(
-            $"erp/v1/integration/mappings?tenant={settings.TenantId}&entity={Uri.EscapeDataString(entity ?? "")}&q={Uri.EscapeDataString(search ?? "")}", ct) ?? [];
+    public async Task<ErpMappingPage> MappingsAsync(string? entity, string? search, int page, int pageSize, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<ErpMappingPage>(
+            $"erp/v1/integration/mappings?tenant={settings.TenantId}&entity={Uri.EscapeDataString(entity ?? "")}&q={Uri.EscapeDataString(search ?? "")}&page={page}&pageSize={pageSize}", ct)
+        ?? new ErpMappingPage(page, pageSize, 0, []);
 
     /// <summary>Runs one sync cycle now; false when one is already running.</summary>
     public async Task<bool> RunCycleAsync(CancellationToken ct = default)

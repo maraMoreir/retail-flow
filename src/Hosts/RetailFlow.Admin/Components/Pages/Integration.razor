@@ -7,7 +7,7 @@
 <header class="cabecalho">
     <div class="titulo">
         <h1>Integração ERP</h1>
-        <p>O que o ERP do cliente oferece, como cada cadastro é lido, até onde já foi lido, como foi o último ciclo e a tabela de De-Para entre os códigos do ERP e os ids do RetailFlow.</p>
+        <p>O que o ERP do cliente oferece, como cada cadastro é lido, até onde já foi lido, como foi o último ciclo e qual código do ERP corresponde a qual item no RetailFlow.</p>
     </div>
     <div class="acoes">
         <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
@@ -54,7 +54,7 @@ else
         <div class="tabela">
             <table>
                 <thead>
-                    <tr><th>Cadastro</th><th>Como o ERP entrega</th><th>Lido até</th><th>Último ciclo</th><th>De-Para</th></tr>
+                    <tr><th>Cadastro</th><th>Como o ERP entrega</th><th>Lido até</th><th>Último ciclo</th><th>Códigos ligados</th></tr>
                 </thead>
                 <tbody>
                     @foreach (var (entidade, modo) in Cadastros(_view))
@@ -115,12 +115,13 @@ else
         </div>
     </section>
 
-    <section class="painel" aria-labelledby="depara-titulo">
+    <section class="painel" aria-labelledby="codigos-titulo">
         <div class="painel-topo">
-            <h2 id="depara-titulo">De-Para</h2>
-            <span class="suave">o id interno nunca muda; o código é o do ERP</span>
+            <h2 id="codigos-titulo">Correspondência de códigos</h2>
+            <span class="suave">cada código do ERP ligado a um item do RetailFlow</span>
         </div>
         <div class="painel-corpo pilha">
+            <p class="suave">Quando o ERP manda um produto ou cliente novo, o RetailFlow dá a ele um id próprio, que nunca muda, e guarda aqui a ligação com o código do ERP. Se o ERP trocar ou reaproveitar um código, é aqui que se confere a que item ele pertence.</p>
             <form class="grade-form" @onsubmit="SearchAsync">
                 <label class="campo">Cadastro
                     <select @bind="_entity">
@@ -137,7 +138,7 @@ else
 
             @if (_mappings is not null)
             {
-                @if (_mappings.Count == 0)
+                @if (_mappings.Total == 0)
                 {
                     <p class="suave">Nada encontrado.</p>
                 }
@@ -147,7 +148,7 @@ else
                         <table>
                             <thead><tr><th>Cadastro</th><th>Código no ERP</th><th>Id no RetailFlow</th><th>Desde</th></tr></thead>
                             <tbody>
-                                @foreach (var m in _mappings)
+                                @foreach (var m in _mappings.Items)
                                 {
                                     <tr>
                                         <td>@Entidade(m.Entity)</td>
@@ -159,7 +160,8 @@ else
                             </tbody>
                         </table>
                     </div>
-                    <p class="suave">Mostrando até 50, os mais recentes primeiro.</p>
+                    <Paginacao Pagina="_mappings.Page" PorPagina="_mappings.PageSize" Total="_mappings.Total" Itens="códigos, os mais recentes primeiro"
+                               Rotulo="Páginas da correspondência de códigos" PaginaChanged="GoToAsync" PorPaginaChanged="ResizeAsync" />
                 }
             }
         </div>
@@ -168,7 +170,8 @@ else
 
 @code {
     private ErpIntegrationView? _view;
-    private IReadOnlyList<ErpMappingRow>? _mappings;
+    private ErpMappingPage? _mappings;
+    private int _pageSize = 20;
     private string _entity = string.Empty;
     private string _search = string.Empty;
     private bool _running;
@@ -183,7 +186,16 @@ else
 
     private async Task LoadAsync() => await Guard(async () => _view = await Gateway.IntegrationAsync());
 
-    private async Task SearchAsync() => await Guard(async () => _mappings = await Gateway.MappingsAsync(_entity, _search));
+    // A new search starts again at the first page.
+    private Task SearchAsync() => GoToAsync(1);
+
+    private async Task GoToAsync(int page) => await Guard(async () => _mappings = await Gateway.MappingsAsync(_entity, _search, page, _pageSize));
+
+    private Task ResizeAsync(int size)
+    {
+        _pageSize = size;
+        return GoToAsync(1);
+    }
 
     private async Task RunAsync()
     {

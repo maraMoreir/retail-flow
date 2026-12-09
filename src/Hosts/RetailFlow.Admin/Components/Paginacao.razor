@@ -1,0 +1,81 @@
+@* Page navigation for a list: "11–20 de 57", previous/next, numbered pages and a page-size
+   choice. The same look as the catalog's; the parent loads the page it is told to. *@
+
+@if (Total > 0)
+{
+    <nav class="paginacao" aria-label="@Rotulo">
+        <span class="suave">@(((Pagina - 1) * PorPagina) + 1)–@Math.Min(Pagina * PorPagina, Total) de @Total @Itens</span>
+        @if (Paginas > 1)
+        {
+            <div class="paginas">
+                <button class="secundario" disabled="@(Pagina == 1)" @onclick="() => IrParaAsync(Pagina - 1)" aria-label="Página anterior">Anterior</button>
+                @foreach (var n in Numeros(Pagina, Paginas))
+                {
+                    if (n == 0)
+                    {
+                        <span class="reticencias" aria-hidden="true">…</span>
+                    }
+                    else
+                    {
+                        var alvo = n;
+                        <button class="@(alvo == Pagina ? "atual" : "secundario")" aria-current="@(alvo == Pagina ? "page" : null)"
+                                aria-label="Página @alvo" @onclick="() => IrParaAsync(alvo)">@alvo</button>
+                    }
+                }
+                <button class="secundario" disabled="@(Pagina == Paginas)" @onclick="() => IrParaAsync(Pagina + 1)" aria-label="Próxima página">Próxima</button>
+            </div>
+        }
+        <label class="por-pagina">
+            Por página
+            <select value="@PorPagina" @onchange="MudarTamanhoAsync">
+                @foreach (var tamanho in new[] { 10, 20, 50 })
+                {
+                    <option value="@tamanho">@tamanho</option>
+                }
+            </select>
+        </label>
+    </nav>
+}
+
+@code {
+    [Parameter, EditorRequired] public int Pagina { get; set; }
+
+    [Parameter, EditorRequired] public int PorPagina { get; set; }
+
+    [Parameter, EditorRequired] public int Total { get; set; }
+
+    /// <summary>What is being counted, in the plural: "códigos", "dias".</summary>
+    [Parameter] public string Itens { get; set; } = "itens";
+
+    [Parameter] public string Rotulo { get; set; } = "Páginas";
+
+    /// <summary>Called with the page to show.</summary>
+    [Parameter] public EventCallback<int> PaginaChanged { get; set; }
+
+    /// <summary>Called with the new page size; the parent goes back to page 1.</summary>
+    [Parameter] public EventCallback<int> PorPaginaChanged { get; set; }
+
+    private int Paginas => Math.Max(1, (int)Math.Ceiling(Total / (double)PorPagina));
+
+    private Task IrParaAsync(int pagina) => PaginaChanged.InvokeAsync(Math.Clamp(pagina, 1, Paginas));
+
+    private Task MudarTamanhoAsync(ChangeEventArgs e) =>
+        int.TryParse(e.Value?.ToString(), out var tamanho) ? PorPaginaChanged.InvokeAsync(tamanho) : Task.CompletedTask;
+
+    private static IEnumerable<int> Numeros(int atual, int ultima)
+    {
+        var mostradas = new SortedSet<int> { 1, ultima };
+        for (var n = atual - 1; n <= atual + 1; n++)
+        {
+            if (n >= 1 && n <= ultima) mostradas.Add(n);
+        }
+
+        var anterior = 0;
+        foreach (var n in mostradas)
+        {
+            if (anterior != 0 && n - anterior > 1) yield return 0;
+            yield return n;
+            anterior = n;
+        }
+    }
+}
