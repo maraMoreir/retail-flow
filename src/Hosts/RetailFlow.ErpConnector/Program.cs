@@ -26,8 +26,7 @@ builder.AddRetailFlowTelemetry("RetailFlow.ErpConnector");
 builder.AddRetailFlowInfrastructure(typeof(Program).Assembly, typeof(RetailFlow.Contracts.Sales.SaleCompletedV1).Assembly);
 
 builder.Services.Configure<SyncOptions>(builder.Configuration.GetSection("Sync"));
-builder.Services.AddSingleton(sp => new ErpStore(
-    Npgsql.NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!), sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<ErpStore>(); // on the tenant's connections (ADR-0014)
 builder.Services.AddHttpClient();
 builder.Services.AddSingleton(sp => new ErpClients(
     builder.Configuration.GetSection("Erp:Clients").Get<List<ErpClientOptions>>() ?? [], sp.GetRequiredService<IHttpClientFactory>()));
@@ -37,6 +36,31 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<SyncOrchestrator>(
 var app = builder.Build();
 
 await app.Services.GetRequiredService<ErpStore>().EnsureSchemaAsync();
+await RetailFlow.Platform.Tenancy.TenantIsolation.EnsureAsync(
+    app.Services.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
+    builder.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName),
+    ["erp_integration.divergences", "erp_integration.mappings", "erp_integration.published_sales", "erp_integration.watermarks"]);
+
+// The back office names the tenant in the query; the Gateway, which read the token, names it
+// in a header. They must agree, and a back-office call without the header did not come
+// through the Gateway - refused (ADR-0014).
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/erp/v1/divergences") || path.StartsWithSegments("/erp/v1/integration"))
+    {
+        var header = context.Request.Headers["X-RetailFlow-Tenant"].ToString();
+        var query = context.Request.Query["tenant"].ToString();
+        if (!Guid.TryParse(header, out var stamped) || !Guid.TryParse(query, out var asked) || stamped != asked)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { title = "tenancy.unknown", status = 403, detail = "The tenant must come from the Gateway and match the request." });
+            return;
+        }
+    }
+
+    await next(context);
+});
 
 app.MapGet("/health/live", () => Results.Ok());
 

@@ -27,7 +27,7 @@ public sealed class ErpConnectorTests : IAsyncLifetime
     {
         await _postgres.StartAsync();
         _db = NpgsqlDataSource.Create(_postgres.GetConnectionString());
-        _store = new ErpStore(_db, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        _store = new ErpStore(new RetailFlow.Platform.Tenancy.TenantDatabase(_postgres.GetConnectionString(), null), new FakeTimeProvider(DateTimeOffset.UtcNow));
         await _store.EnsureSchemaAsync();
     }
 

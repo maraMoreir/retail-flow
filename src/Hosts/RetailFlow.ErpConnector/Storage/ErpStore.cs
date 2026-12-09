@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using Npgsql;
 using RetailFlow.ErpIntegration.Canonical;
 using RetailFlow.ErpIntegration.Divergences;
@@ -12,7 +13,7 @@ namespace RetailFlow.ErpConnector.Storage;
 /// entity, the De-Para, the divergence queue and the sales sent to each ERP. Nothing else
 /// in the system reads it; the ERP's world stops here.
 /// </summary>
-public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermarkStore, IMappingStore, IDivergenceQueue
+public sealed class ErpStore(TenantDatabase database, TimeProvider time) : IWatermarkStore, IMappingStore, IDivergenceQueue
 {
     public const string Schema = """
         create schema if not exists erp_integration;
@@ -66,7 +67,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task EnsureSchemaAsync(CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(Schema);
+        await using var command = database.System.CreateCommand(Schema);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -74,7 +75,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<string?> GetAsync(TenantId client, SyncEntity entity, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select watermark from erp_integration.watermarks where tenant_id = $1 and entity = $2");
+        await using var command = database.For(client).CreateCommand("select watermark from erp_integration.watermarks where tenant_id = $1 and entity = $2");
         command.Parameters.AddWithValue(client.Value);
         command.Parameters.AddWithValue(entity.ToString());
         return await command.ExecuteScalarAsync(cancellationToken) as string;
@@ -82,7 +83,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task SaveAsync(TenantId client, SyncEntity entity, string watermark, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(
+        await using var command = database.For(client).CreateCommand(
             "insert into erp_integration.watermarks (tenant_id, entity, watermark, updated_at) values ($1, $2, $3, $4) " +
             "on conflict (tenant_id, entity) do update set watermark = $3, updated_at = $4");
         command.Parameters.AddWithValue(client.Value);
@@ -96,7 +97,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<Guid?> ResolveAsync(TenantId client, SyncEntity entity, string erpCode, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select internal_id from erp_integration.mappings where tenant_id = $1 and entity = $2 and erp_code = $3");
+        await using var command = database.For(client).CreateCommand("select internal_id from erp_integration.mappings where tenant_id = $1 and entity = $2 and erp_code = $3");
         command.Parameters.AddWithValue(client.Value);
         command.Parameters.AddWithValue(entity.ToString());
         command.Parameters.AddWithValue(erpCode);
@@ -106,7 +107,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
     /// <summary>Race-safe: two syncs meeting a new code both end up with the same internal id.</summary>
     public async Task<Guid> GetOrCreateAsync(TenantId client, SyncEntity entity, string erpCode, CancellationToken cancellationToken = default)
     {
-        await using (var insert = db.CreateCommand(
+        await using (var insert = database.For(client).CreateCommand(
             "insert into erp_integration.mappings (tenant_id, entity, erp_code, internal_id, created_at) values ($1, $2, $3, $4, $5) on conflict do nothing"))
         {
             insert.Parameters.AddWithValue(client.Value);
@@ -127,7 +128,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
         ArgumentNullException.ThrowIfNull(divergences);
         foreach (var d in divergences)
         {
-            await using var command = db.CreateCommand(
+            await using var command = database.For(d.Client).CreateCommand(
                 "insert into erp_integration.divergences (id, tenant_id, kind, reference, detail, owner, due_at, created_at) " +
                 "values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing");
             command.Parameters.AddWithValue(d.Id);
@@ -144,7 +145,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<IReadOnlyList<Divergence>> OpenDivergencesAsync(TenantId client, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(
+        await using var command = database.For(client).CreateCommand(
             "select id, kind, reference, detail, owner, due_at from erp_integration.divergences where tenant_id = $1 and resolved_at is null order by due_at");
         command.Parameters.AddWithValue(client.Value);
         var list = new List<Divergence>();
@@ -160,7 +161,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
     /// <summary>Closes an open divergence, recording who closed it and how. False when there is none open with that id.</summary>
     public async Task<bool> ResolveDivergenceAsync(TenantId client, Guid id, string resolvedBy, string resolution, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(
+        await using var command = database.For(client).CreateCommand(
             "update erp_integration.divergences set resolved_at = $3, resolution = $4 " +
             "where tenant_id = $1 and id = $2 and resolved_at is null");
         command.Parameters.AddWithValue(client.Value);
@@ -174,7 +175,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<bool> WasPublishedAsync(TenantId client, Guid saleId, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select 1 from erp_integration.published_sales where tenant_id = $1 and sale_id = $2");
+        await using var command = database.For(client).CreateCommand("select 1 from erp_integration.published_sales where tenant_id = $1 and sale_id = $2");
         command.Parameters.AddWithValue(client.Value);
         command.Parameters.AddWithValue(saleId);
         return await command.ExecuteScalarAsync(cancellationToken) is not null;
@@ -182,7 +183,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task RecordPublishedAsync(TenantId client, Guid saleId, DateOnly businessDate, string adapter, string? erpDocument, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(
+        await using var command = database.For(client).CreateCommand(
             "insert into erp_integration.published_sales (tenant_id, sale_id, business_date, adapter, erp_document, published_at) " +
             "values ($1, $2, $3, $4, $5, $6) on conflict do nothing");
         command.Parameters.AddWithValue(client.Value);
@@ -198,7 +199,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<IReadOnlyList<(string Entity, string Watermark, DateTimeOffset UpdatedAt)>> WatermarksAsync(TenantId client, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select entity, watermark, updated_at from erp_integration.watermarks where tenant_id = $1 order by entity");
+        await using var command = database.For(client).CreateCommand("select entity, watermark, updated_at from erp_integration.watermarks where tenant_id = $1 order by entity");
         command.Parameters.AddWithValue(client.Value);
         var rows = new List<(string, string, DateTimeOffset)>();
         await using var r = await command.ExecuteReaderAsync(cancellationToken);
@@ -208,7 +209,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<IReadOnlyDictionary<string, long>> MappingCountsAsync(TenantId client, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select entity, count(*) from erp_integration.mappings where tenant_id = $1 group by entity");
+        await using var command = database.For(client).CreateCommand("select entity, count(*) from erp_integration.mappings where tenant_id = $1 group by entity");
         command.Parameters.AddWithValue(client.Value);
         var counts = new Dictionary<string, long>(StringComparer.Ordinal);
         await using var r = await command.ExecuteReaderAsync(cancellationToken);
@@ -220,7 +221,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
     public async Task<(IReadOnlyList<(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt)> Items, long Total)> MappingsAsync(
         TenantId client, string? entity, string? search, int skip, int take, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(
+        await using var command = database.For(client).CreateCommand(
             "select entity, erp_code, internal_id, created_at, count(*) over () from erp_integration.mappings " +
             "where tenant_id = $1 and ($2::text is null or entity = $2) " +
             "and ($3::text is null or erp_code ilike '%' || $3 || '%' or internal_id::text like lower($3) || '%') " +
@@ -253,7 +254,7 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
 
     public async Task<IReadOnlyList<Guid>> PublishedOnAsync(TenantId client, DateOnly businessDate, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("select sale_id from erp_integration.published_sales where tenant_id = $1 and business_date = $2");
+        await using var command = database.For(client).CreateCommand("select sale_id from erp_integration.published_sales where tenant_id = $1 and business_date = $2");
         command.Parameters.AddWithValue(client.Value);
         command.Parameters.AddWithValue(businessDate);
         var ids = new List<Guid>();
