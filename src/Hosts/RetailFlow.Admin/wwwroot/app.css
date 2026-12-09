@@ -299,8 +299,13 @@ table.filtravel tbody td { padding-block: var(--e2); }
 
 /* --- forms on a panel (Lojas) ------------------------------------------------------ */
 
-.grade-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--e3) var(--e4); align-items: end; }
+.grade-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--e3) var(--e4); align-items: end; }
+/* A field fills its own column and never spills into the next one (inputs carry a 260px minimum elsewhere). */
+.grade-form .campo { min-width: 0; }
+.grade-form .campo input, .grade-form .campo select { width: 100%; min-width: 0; }
 .grade-form .largo { grid-column: span 2; }
+.grade-form .opcao { grid-column: 1 / -1; }
+@media (max-width: 640px) { .grade-form .largo { grid-column: 1 / -1; } }
 .opcao { display: flex; gap: var(--e2); align-items: center; font-size: var(--t-s); }
 .opcao input { width: auto; min-width: 0; }
 .lista-acoes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--e2); }
