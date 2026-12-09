@@ -82,6 +82,9 @@ public sealed class FiscalAdministration(
             var xml = row.XmlUri is null ? null : await archive.ReadAsync(row.XmlUri, cancellationToken);
             if (xml is null) error = "O XML desta nota ainda não está no arquivo.";
             else danfe = DanfeView.Read(XDocument.Parse(xml));
+
+            // The store archives the bare NFe; its protocol is in the index, not in the XML.
+            if (danfe is { Protocol: null } && row.Protocol is not null) danfe = danfe with { Protocol = row.Protocol };
         }
         catch (Exception ex) when (ex is FormatException or System.Xml.XmlException)
         {
