@@ -151,12 +151,12 @@ está na loja.
 
 **Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
 
-## Fase 10 — Admin completo · 3 a 4 semanas · **em andamento**
+## Fase 10 — Admin completo · 3 a 4 semanas · **concluída**
 
 - [x] **Lojas**: cadastro (`shared.stores`: código, nome, CNPJ com dígito verificador, UF), fuso, início do dia comercial, loja piloto (os Edges da loja mudam de anel na hora, e um Edge registrado depois já entra no piloto); lojas que têm dispositivo e não têm cadastro aparecem para cadastrar — ⏳ o Edge ainda lê fuso e início do dia da própria configuração, até existir o canal de parâmetros do ADR-0032
 - [x] **Integração ERP**: capacidades declaradas pelo adaptador e o modo de cada cadastro, até onde cada um foi lido (marca d'água em palavras), resultado do último ciclo por entidade (itens ou o erro), vendas enviadas hoje, busca no De-Para por código do ERP ou id interno, e "rodar um ciclo agora" (um ciclo por vez: o timer e o botão não leem a mesma marca d'água em paralelo) — ⏳ o último ciclo fica em memória no conector; some se ele reiniciar
 - [x] **Fechamento do dia**: tela com os dias conferidos (bateu ou as diferenças venda a venda, explicadas) e os dias passados de lojas ativas que ainda não fecharam; caixa esquecido aberto de um dia anterior é fechado sozinho pelo Store Edge depois de 20 h (`Edge:AutoCloseAfterHours`), sem contagem e marcado como automático, e a nuvem registra assim — o manifesto do dia deixa de ficar preso
-- [ ] **Saúde da rede**: os SLIs que a telemetria já mede (fechamento de venda p95, contingência, backlog da outbox, idade do preço) por loja
+- [x] **Saúde da rede**: cada Store Edge manda no check-in (a cada 15 min) um resumo dos SLIs — nível de degradação, fila não confirmada e a mensagem mais antiga, p95 do fechamento de venda e notas em contingência na última hora (lidos do mesmo histograma que vai por OTLP), idade do preço — e o Admin mostra por loja contra os limites (sem contato > 35 min, fila > 15 min, p95 > 2 s, preço > 30 min), piores primeiro
 
 ## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas
 
