@@ -20,6 +20,10 @@ internal static class StoreEndpoints
                 : Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "stores.code_taken", detail: $"Code {store.Code} belongs to another store.");
         });
 
+        // Network health: every active Edge with the SLIs it reported on its last check-in.
+        app.MapGroup("/admin/v1").RequireAuthorization("AdminOnly")
+            .MapGet("/network-health", (NetworkHealth network, RequestContext context, CancellationToken ct) => network.ListAsync(context.Tenant.Value, ct));
+
         return app;
     }
 }

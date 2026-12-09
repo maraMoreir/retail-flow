@@ -70,6 +70,7 @@ try
     builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
+    builder.Services.AddSingleton<RetailFlow.Api.Stores.NetworkHealth>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
@@ -162,6 +163,7 @@ try
 
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.StoreDirectory>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Stores.NetworkHealth>().EnsureSchemaAsync();
 
     if (app.Environment.IsDevelopment())
     {
