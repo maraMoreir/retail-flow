@@ -95,7 +95,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 |---|---|---|
 | [0007](ADR-0007-estoque-ledger-append-only.md) | Estoque como ledger append-only | Implementada |
 | [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Parcial: partições mensais por `business_date`; retenção de partições não automatizada |
-| [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 | Implementada |
+| [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 — revisado: etapa 1 do multi-tenant (tenant do token, RLS, quota por tenant) | Implementada |
 | [0015](ADR-0015-import-copy-staging.md) | COPY binário e staging no sync ERP→PDV | Não implementada |
 | [0031](ADR-0031-identidade-da-transacao.md) | Identidade da transação: data de movimento + sequência por caixa | Implementada |
 | [0032](ADR-0032-hierarquia-de-parametro.md) | Hierarquia de parâmetro com escopo e vigência | Parcial |
