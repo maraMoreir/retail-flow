@@ -17,6 +17,9 @@ public interface IXmlArchive
 {
     Task<string> StoreAsync(TenantId tenant, AccessKey key, DateTimeOffset issuedAt, string xml, CancellationToken cancellationToken = default);
 
+    /// <summary>Any other fiscal XML (an event, an inutilização) at a path of <see cref="ArchivePath"/>; write-once like the documents.</summary>
+    Task<string> StoreAtAsync(string path, string xml, CancellationToken cancellationToken = default);
+
     Task<string?> ReadAsync(string path, CancellationToken cancellationToken = default);
 }
 
@@ -27,6 +30,14 @@ public static class ArchivePath
     /// <summary><c>{tenant}/{cnpj}/{yyyy}/{MM}/{chave}.xml</c> - by issuer and month, as an audit asks for it.</summary>
     public static string For(TenantId tenant, AccessKey key, DateTimeOffset issuedAt) =>
         string.Create(CultureInfo.InvariantCulture, $"{tenant.Value}/{key.Cnpj}/{issuedAt:yyyy}/{issuedAt:MM}/{key.Value}.xml");
+
+    /// <summary>An event next to its document: <c>{chave}-{tpEvento}-{nSeqEvento}.xml</c> (the cancellation is 110111-01).</summary>
+    public static string ForEvent(TenantId tenant, AccessKey key, DateTimeOffset issuedAt, string eventType, int sequence) =>
+        string.Create(CultureInfo.InvariantCulture, $"{tenant.Value}/{key.Cnpj}/{issuedAt:yyyy}/{issuedAt:MM}/{key.Value}-{eventType}-{sequence:00}.xml");
+
+    /// <summary>An inutilização under the issuer and the month it was requested, named by its Id.</summary>
+    public static string ForInutilization(TenantId tenant, string cnpj, DateTimeOffset requestedAt, string inutilizationId) =>
+        string.Create(CultureInfo.InvariantCulture, $"{tenant.Value}/{cnpj}/{requestedAt:yyyy}/{requestedAt:MM}/inut-{inutilizationId}.xml");
 }
 
 public sealed class ArchiveConflictException(string path)
