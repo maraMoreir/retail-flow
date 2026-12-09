@@ -27,6 +27,7 @@ builder.AddRetailFlowInfrastructure(
     typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
 builder.AddDeviceAuthentication();
+builder.AddAdminAuthentication();
 
 builder.Services.AddHostedService<SefazReconciliationWorker>();
 
@@ -49,10 +50,16 @@ builder.Services.AddSingleton<ICertificateVault, ConfiguredCertificateVault>();
 builder.Services.AddSingleton<ISefazClients, SoapSefazClients>();
 builder.Services.AddSingleton<ReturnNfeIssuer>();
 
+// Fixing documents by hand from the back office: DANFE preview, cancellation, inutilização.
+builder.Services.AddSingleton(builder.Configuration.GetSection(FiscalAdminOptions.SectionName).Get<FiscalAdminOptions>() ?? new());
+builder.Services.AddSingleton<FiscalAdminStore>();
+builder.Services.AddSingleton<FiscalAdministration>();
+
 var app = builder.Build();
 
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
 await app.Services.GetRequiredService<FiscalDocumentStore>().EnsureSchemaAsync();
+await app.Services.GetRequiredService<FiscalAdminStore>().EnsureSchemaAsync();
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -61,6 +68,7 @@ app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new() { Predicate = check => check.Tags.Contains("ready") });
 app.MapNumberRangeEndpoints();
 app.MapNfceArchiveEndpoints();
+app.MapFiscalAdminEndpoints();
 
 await app.RunAsync();
 
