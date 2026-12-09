@@ -69,6 +69,7 @@ try
     builder.Services.AddSingleton<RequestContext>();
     builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
     builder.Services.AddSingleton<DeviceRegistry>();
+    builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
@@ -159,6 +160,7 @@ try
         await app.MigrateModuleSchemasAsync();
     }
 
+    await app.Services.GetRequiredService<RetailFlow.Api.Stores.StoreDirectory>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
 
     if (app.Environment.IsDevelopment())
@@ -177,6 +179,7 @@ try
 
     app.MapDeviceEndpoints(builder.Configuration);
     app.MapFleetEndpoints();
+    RetailFlow.Api.Stores.StoreEndpoints.MapStoreEndpoints(app);
     app.MapCashSessionEndpoints();
     app.MapSaleEndpoints();
     app.MapDayAuditEndpoints();
