@@ -11,7 +11,7 @@ namespace RetailFlow.ArchitectureTests;
 /// Layers (dependencies point downwards, never up):
 ///   3  Returns
 ///   2  Sales
-///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration
+///   1  Catalog, Cashier, Payments, StockLedger, Fiscal, ErpIntegration, DeviceManagement, Customers
 ///   0  Contracts, SharedKernel
 /// </summary>
 public class ModuleDependencyTests
@@ -27,7 +27,8 @@ public class ModuleDependencyTests
     private const string Hosts = "RetailFlow.Api";
     private static readonly string[] AllModules =
         ["RetailFlow.Sales", "RetailFlow.StockLedger", "RetailFlow.Fiscal", "RetailFlow.Returns",
-         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration"];
+         "RetailFlow.Cashier", "RetailFlow.Payments", "RetailFlow.StoreCatalog", "RetailFlow.ErpIntegration",
+         "RetailFlow.DeviceManagement", "RetailFlow.Customers"];
 
     [Fact]
     public void SharedKernel_DependsOnNothing()
@@ -88,6 +89,8 @@ public class ModuleDependencyTests
         ["RetailFlow.StockLedger"] = [],
         ["RetailFlow.Fiscal"] = [],
         ["RetailFlow.ErpIntegration"] = [],
+        ["RetailFlow.DeviceManagement"] = [],
+        ["RetailFlow.Customers"] = [],
     };
 
     [Fact]
@@ -180,6 +183,57 @@ public class ModuleDependencyTests
             var result = Types.InAssembly(assembly)
                 .Should()
                 .NotHaveDependencyOnAny("Microsoft.EntityFrameworkCore", "Wolverine", "Npgsql", "StackExchange.Redis")
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{assembly.GetName().Name}: {Describe(result)}");
+        }
+    }
+
+    private static readonly (string Persistence, string Module)[] PersistenceAssemblies =
+        [
+            ("RetailFlow.Cashier.Persistence", "RetailFlow.Cashier"),
+            ("RetailFlow.Sales.Persistence", "RetailFlow.Sales"),
+            ("RetailFlow.Payments.Persistence", "RetailFlow.Payments"),
+            ("RetailFlow.StockLedger.Persistence", "RetailFlow.StockLedger"),
+            ("RetailFlow.StoreCatalog.Persistence", "RetailFlow.StoreCatalog"),
+            ("RetailFlow.Returns.Persistence", "RetailFlow.Returns"),
+            ("RetailFlow.Customers.Persistence", "RetailFlow.Customers"),
+        ];
+
+    [Fact]
+    public void PersistenceAssemblies_KnowOnlyTheirOwnModule()
+    {
+        // Each module persists itself, in its own schema and DbContext. A persistence
+        // assembly that reached into another module would rebuild the cross-schema
+        // coupling the per-module DbContext exists to prevent.
+        foreach (var (persistence, module) in PersistenceAssemblies)
+        {
+            // Its own module, plus what that module may see (Sales persistence maps the
+            // CashSessionId and TefReference a Sale carries) - and no other persistence.
+            var visible = AllowedModuleEdges[module].Append(module).ToHashSet();
+            var others = AllModules.Where(m => !visible.Contains(m))
+                .Concat(PersistenceAssemblies.Select(p => p.Persistence).Where(p => p != persistence))
+                .ToArray();
+
+            var result = Types.InAssembly(Assembly.Load(persistence))
+                .Should()
+                .NotHaveDependencyOnAny(others)
+                .GetResult();
+
+            Assert.True(result.IsSuccessful, $"{persistence}: {Describe(result)}");
+        }
+    }
+
+    [Fact]
+    public void NoDomainModule_ReferencesAPersistenceAssembly()
+    {
+        // Without this, Sales - which may reference Cashier - could reach CashierDbContext
+        // directly, and the allowlist above would not notice.
+        foreach (var assembly in AllModules.Select(Assembly.Load))
+        {
+            var result = Types.InAssembly(assembly)
+                .Should()
+                .NotHaveDependencyOnAny(PersistenceAssemblies.Select(p => p.Persistence).ToArray())
                 .GetResult();
 
             Assert.True(result.IsSuccessful, $"{assembly.GetName().Name}: {Describe(result)}");

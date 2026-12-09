@@ -9,8 +9,6 @@
 > O que continua válido: Store Edge, fiscal, caixa, devolução, saga, idempotência,
 > observabilidade e PgBouncer. O que não vale mais: Catalog, Pricing e Inventory como
 > contextos donos, Reporting e OpenSearch.
->
-> **Diagrama atual:** [../../retail-flow.drawio](../../retail-flow.drawio)
 
 > **Status:** parcialmente superado pelo ADR-0020
 > **Data:** 2026-09-30
@@ -210,7 +208,7 @@ mais comum de bug de preço em varejo. → [ADR-0009](../ADRs/ADR-0009-pricing-c
 **OpenSearch** — Postgres resolve *lookup* de SKU em milhões de linhas sem esforço. O que
 ele não resolve é busca facetada com ranking sobre catálogo grande. São problemas
 diferentes e o segundo justifica um segundo datastore.
-→ [ADR-0012](../ADRs/ADR-0012-opensearch-busca-catalogo.md)
+→ ADR-0012 removido: o PDV não tem motor de busca ([ADR-0020](../ADRs/ADR-0020-escopo-pdv-multi-erp.md)).
 
 **Um só destino de telemetria** — tudo sai por OTLP para o Collector. O README tinha
 Seq + Prometheus + Grafana + OTel, o que dá três UIs para investigar um incidente. Seq fica

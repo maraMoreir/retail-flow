@@ -1,10 +1,13 @@
 name: CI
 
+# Every branch in the promotion path is gated, not only main: code reaches
+# staging through a pull request from dev, and an unchecked dev -> staging merge
+# is exactly where a Release-only failure would slip through.
 on:
   push:
-    branches: [main]
+    branches: [main, staging, dev]
   pull_request:
-    branches: [main]
+    branches: [main, staging, dev]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -48,3 +51,35 @@ jobs:
         with:
           name: test-results
           path: ./TestResults
+
+  # The reference schema is an architectural artifact, so it is executed, not just
+  # read: applied to a real Postgres and then attacked by schema-checks.sql, which
+  # tries to violate each decision (natural key, business-date partitioning, TEF
+  # id, parameter scope, device identity, tenant-scoped idempotency...) and fails
+  # the build if the database accepts it.
+  schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: retailflow
+          POSTGRES_PASSWORD: retailflow
+          POSTGRES_DB: schema_check
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U retailflow"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: retailflow
+      PGPASSWORD: retailflow
+      PGDATABASE: schema_check
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply schema
+        run: psql -v ON_ERROR_STOP=1 -q -f docs/DesignDocs/schema-v1.sql
+
+      - name: Prove the schema decisions
+        run: psql -v ON_ERROR_STOP=1 -q -f docs/DesignDocs/schema-checks.sql

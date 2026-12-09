@@ -1,0 +1,195 @@
+@page "/dispositivos"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+@inject IJSRuntime Js
+
+<PageTitle>Dispositivos · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Dispositivos</h1>
+        <p>Os Store Edges da rede: se estão em contato, em que versão e anel de atualização, e quando vence o certificado A1 de cada loja.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+<section class="painel" aria-labelledby="registrar-titulo">
+    <div class="painel-topo">
+        <h2 id="registrar-titulo">Registrar um dispositivo</h2>
+    </div>
+    <div class="painel-corpo pilha">
+        <div class="acoes base">
+            <label class="campo">
+                Loja
+                <input @bind="_store" @bind:event="oninput" list="lojas-conhecidas" placeholder="id da loja" aria-describedby="loja-ajuda" />
+                <datalist id="lojas-conhecidas">
+                    @foreach (var loja in LojasConhecidas)
+                    {
+                        <option value="@loja"></option>
+                    }
+                </datalist>
+            </label>
+            <button @onclick="IssueTokenAsync" disabled="@(!Guid.TryParse(_store, out _))"><Icone Nome="chave" />Gerar token</button>
+        </div>
+        <p id="loja-ajuda" class="suave">Escolha uma loja da lista ou cole o id. O token vale uma única vez e aparece só agora: o servidor guarda apenas o hash.</p>
+
+        @if (_issued is not null)
+        {
+            <div class="sucesso" role="status">
+                <div>
+                    <strong>Token gerado. Vale até @_issued.ExpiresAt.ToLocalTime().ToString("dd/MM 'às' HH:mm").</strong>
+                    <div class="acoes">
+                        <span class="token">@_issued.Token</span>
+                        <button class="secundario" @onclick="CopyAsync"><Icone Nome="@(_copied ? "certo" : "copiar")" />@(_copied ? "Copiado" : "Copiar")</button>
+                    </div>
+                    <span>No Edge novo, rode <code>RetailFlow.StoreEdge --enroll &lt;token&gt;</code>.</span>
+                    <span>Num Edge que a nuvem não reconhece mais, use <code>--reenroll &lt;token&gt;</code>: ele recebe uma identidade nova e mantém as vendas e os dados da loja.</span>
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+<section class="painel" aria-labelledby="frota-titulo">
+    <div class="painel-topo">
+        <h2 id="frota-titulo">Frota</h2>
+        @if (_devices is not null)
+        {
+            <span class="suave">@Rotulos.Plural(_devices.Count(d => d.Status == "Active"), "ativo", "ativos") de @_devices.Count</span>
+        }
+    </div>
+
+    @if (_devices is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo a frota…</p>
+        }
+    }
+    else if (_devices.Count == 0)
+    {
+        <div class="vazio">
+            <strong>Nenhum dispositivo registrado ainda.</strong>
+            <p>Gere um token acima e use no Store Edge da loja para ele entrar na rede.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Dispositivo</th><th>Situação</th><th>Último contato</th><th>Versão</th><th>Atualização</th><th>Certificado A1</th><th>Alertas</th><th><span class="sr-only">Ações</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in _devices)
+                    {
+                        <tr>
+                            <td>
+                                <code title="@d.Id">@Rotulos.Curto(d.Id)</code>
+                                <span class="secundario">loja <code title="@d.Store">@Rotulos.Curto(d.Store)</code>, anel @Rotulos.Anel(d.Ring).ToLowerInvariant()</span>
+                            </td>
+                            <td><Etiqueta Rotulo="Rotulos.Dispositivo(d.Status)" /></td>
+                            <td>
+                                @if (d.Silent)
+                                {
+                                    <Etiqueta Rotulo="Rotulo.Urgente(Rotulos.Desde(d.LastSeen, Time.GetUtcNow()))" />
+                                    <span class="secundario">sem contato</span>
+                                }
+                                else
+                                {
+                                    @Rotulos.Desde(d.LastSeen, Time.GetUtcNow())
+                                }
+                            </td>
+                            <td>@(d.Version ?? "—")</td>
+                            <td><Etiqueta Rotulo="Rotulos.Atualizacao(d.UpdateStatus)" /></td>
+                            <td>
+                                <Etiqueta Rotulo="Rotulos.Certificado(d.CertificateStage)" />
+                                @if (d.CertificateNotAfter is { } until)
+                                {
+                                    <span class="secundario">até @until.ToLocalTime().ToString("dd/MM/yyyy")</span>
+                                }
+                            </td>
+                            <td>@(d.Alerts.Count == 0 ? "—" : string.Join("; ", d.Alerts))</td>
+                            <td class="acoes-celula">
+                                @if (d.Status == "Active")
+                                {
+                                    @if (_confirming == d.Id)
+                                    {
+                                        <span class="confirmar">
+                                            <span>Revogar?</span>
+                                            <button class="perigo" @onclick="() => RevokeAsync(d.Id)">Sim, revogar</button>
+                                            <button class="secundario" @onclick="() => _confirming = null">Cancelar</button>
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <button class="discreto" @onclick="() => _confirming = d.Id">Revogar</button>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<DeviceRow>? _devices;
+    private EnrollmentToken? _issued;
+    private string? _store;
+    private string? _error;
+    private Guid? _confirming;
+    private bool _copied;
+
+    private IEnumerable<Guid> LojasConhecidas => _devices?.Select(d => d.Store).Distinct() ?? [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync() => await Guard(async () => _devices = await Gateway.DevicesAsync());
+
+    private async Task IssueTokenAsync()
+    {
+        if (!Guid.TryParse(_store, out var store)) return;
+        await Guard(async () =>
+        {
+            _issued = await Gateway.EnrollmentTokenAsync(store);
+            _copied = false;
+        });
+    }
+
+    private async Task CopyAsync()
+    {
+        if (_issued is null) return;
+        await Js.InvokeVoidAsync("navigator.clipboard.writeText", _issued.Token);
+        _copied = true;
+    }
+
+    private async Task RevokeAsync(Guid device) => await Guard(async () =>
+    {
+        await Gateway.RevokeAsync(device);
+        _confirming = null;
+        _devices = await Gateway.DevicesAsync();
+    });
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+}

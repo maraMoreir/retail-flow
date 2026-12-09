@@ -1,0 +1,23 @@
+{
+  "d": {
+    "results": [
+      {
+        "__metadata": { "type": "API_BUSINESS_PARTNER.A_BusinessPartnerType" },
+        "BusinessPartner": "1000042",
+        "BusinessPartnerFullName": "MARIA DA SILVA",
+        "LastChangeDate": "/Date(1763164800000)/",
+        "to_BusinessPartnerTax": { "results": [
+          { "BPTaxType": "BR1", "BPTaxNumber": "11222333000181" },
+          { "BPTaxType": "BR2", "BPTaxNumber": "123.456.789-09" }
+        ] }
+      },
+      {
+        "__metadata": { "type": "API_BUSINESS_PARTNER.A_BusinessPartnerType" },
+        "BusinessPartner": "1000043",
+        "BusinessPartnerFullName": "JOAO SEM CPF",
+        "LastChangeDate": "/Date(1763164800000)/",
+        "to_BusinessPartnerTax": { "results": [] }
+      }
+    ]
+  }
+}

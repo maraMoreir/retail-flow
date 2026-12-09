@@ -10,7 +10,7 @@ de escala horizontal:
 ```
 30 pods de Api × pool máx. 100  = 3.000 conexões
 10 pods de Workers × 50         =   500
- 4 pods de BatchImport × 50     =   200
+ 4 pods de carga em massa × 50  =   200
                                   -------
                                    3.700 conexões
 ```
@@ -44,7 +44,7 @@ PgBouncer:
 | Fiscal | `rf_fiscal` | 10 | primary |
 | Workers | `rf_worker` | 20 | primary |
 | OutboxRelay | `rf_relay` | 6 | primary |
-| **BatchImport** | `rf_batch` | **8** | primary |
+| **Carga em massa** ([ADR-0015](ADR-0015-import-copy-staging.md)) | `rf_batch` | **8** | primary |
 | Reporting/Admin | `rf_report` | 10 | réplica |
 
 O teto baixo do `rf_batch` é intencional: é o mecanismo que impede a importação em massa
@@ -71,7 +71,7 @@ fim de cada transação.
 
 **Por que usuários distintos por workload.** É o mecanismo mais simples de isolamento no
 PgBouncer: o pool é por par (usuário, banco). Sem isso, todos competem pelo mesmo pool e o
-BatchImport pode monopolizá-lo. Bônus: permissões diferenciadas por usuário — `rf_report`
+a carga em massa pode monopolizá-lo. Bônus: permissões diferenciadas por usuário — `rf_report`
 só precisa de `SELECT`, e isso reduz o raio de um incidente.
 
 **Por que isolamento de recurso e não só fila separada.** Fila separada

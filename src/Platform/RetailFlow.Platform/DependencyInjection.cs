@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RabbitMQ.Client;
+using RetailFlow.Coordination.Idempotency;
 using RetailFlow.Platform.Caching;
+using RetailFlow.Platform.Idempotency;
 using RetailFlow.Platform.Messaging;
 using RetailFlow.Platform.Persistence;
 using RetailFlow.SharedKernel.Correlation;
@@ -28,6 +30,18 @@ namespace RetailFlow.Platform;
 /// </summary>
 public static class DependencyInjection
 {
+    public const string MigrationsHistoryTable = "__ef_migrations_history";
+
+    /// <summary>The fanout exchange every integration event is published to.</summary>
+    public const string IntegrationEventsExchange = "retailflow.integration-events";
+
+    /// <summary>
+    /// A direct, session-pooled connection to Postgres - for what needs session state:
+    /// the durable messaging agent and schema migrations. Optional; without it they use
+    /// <c>ConnectionStrings:Postgres</c>, as in development without PgBouncer.
+    /// </summary>
+    public const string SessionConnectionName = "PostgresSession";
+
     /// <param name="moduleAssemblies">
     /// Assemblies Wolverine should scan for handlers. Platform deliberately does not
     /// reference the modules - per docs/ADRs/ADR-0022, dependencies point from the
@@ -43,6 +57,13 @@ public static class DependencyInjection
         var postgresConnectionString = configuration.GetConnectionString("Postgres")
             ?? throw new InvalidOperationException("Missing required configuration: ConnectionStrings:Postgres.");
 
+        // Business data goes through PgBouncer in transaction pooling (ADR-0011). The durable
+        // messaging agent elects its leader with session-level advisory locks, which do not
+        // survive transaction pooling, so it takes a direct session connection when one is
+        // configured. The envelope itself is still written inside the business transaction,
+        // on the business connection - the outbox guarantee does not depend on this one.
+        var sessionConnectionString = configuration.GetConnectionString(SessionConnectionName) ?? postgresConnectionString;
+
         var rabbitMq = configuration.GetSection(RabbitMqOptions.SectionName).Get<RabbitMqOptions>()
             ?? throw new InvalidOperationException($"Missing required configuration section: {RabbitMqOptions.SectionName}.");
 
@@ -50,6 +71,14 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException($"Missing required configuration section: {RedisOptions.SectionName}.");
 
         services.AddSingleton<IClock, SystemClock>();
+        services.AddSingleton(TimeProvider.System);
+
+        // The shared schema (idempotency keys). No EF retry strategy here or on any
+        // context that joins a SharedTransaction: retrying is the client's job, around
+        // the whole unit, with the same Idempotency-Key.
+        services.AddDbContext<SharedDbContext>(db => db.UseNpgsql(postgresConnectionString, npgsql => npgsql
+            .MigrationsHistoryTable(MigrationsHistoryTable, SharedDbContext.Schema)));
+        services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<ICorrelationIdProvider, AmbientCorrelationIdProvider>();
 
         services.AddSingleton<IConnectionMultiplexer>(
@@ -64,23 +93,40 @@ public static class DependencyInjection
                 opts.Discovery.IncludeAssembly(assembly);
             }
 
-            opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
+            var rabbit = opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
 
-            // Transactional outbox/inbox: Wolverine persists not-yet-sent messages in
-            // Postgres in the SAME transaction as the EF Core SaveChanges call below,
-            // and only actually publishes to RabbitMQ once that transaction commits.
-            // See docs/ADRs/002-outbox-pattern-for-reliability.md.
-            opts.PersistMessagesWithPostgresql(postgresConnectionString);
+            // A host that consumes integration events names its own queue; it is bound to
+            // the fanout exchange, so each consumer has its own queue, retries and dead
+            // letters, and a slow one never holds the others back (ADR-0008).
+            var listenQueue = configuration["Messaging:ListenQueue"];
+            if (!string.IsNullOrWhiteSpace(listenQueue))
+            {
+                rabbit.BindExchange(IntegrationEventsExchange, Wolverine.RabbitMQ.ExchangeType.Fanout).ToQueue(listenQueue);
+                opts.ListenToRabbitQueue(listenQueue);
+            }
 
-            // "Database: retry 3x, exponential backoff" resilience policy from the
-            // project plan - applies to every EF Core call against this DbContext,
-            // not just Wolverine's own transactional-outbox writes.
-            opts.Services.AddDbContextWithWolverineIntegration<RetailFlowDbContext>(
-                db => db.UseNpgsql(postgresConnectionString, npgsql => npgsql.EnableRetryOnFailure(
-                    maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorCodesToAdd: null)));
+            // Transactional outbox/inbox (ADR-0003): an envelope is persisted in Postgres
+            // in the SAME transaction as the business change - a module DbContext enrolled
+            // in IDbContextOutbox - and published to RabbitMQ only after that commit.
+            opts.PersistMessagesWithPostgresql(sessionConnectionString);
+
+            // Without durable sending endpoints the envelope is never persisted, only
+            // sent after the flush - which is exactly the dual write the outbox removes.
+            opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
+
+            // Integration events (RetailFlow.Contracts) leave through one fanout exchange;
+            // each consumer binds its own queue, with its own retry and dead letter.
+            opts.Publish(publish =>
+            {
+                publish.MessagesImplementing<RetailFlow.Contracts.IIntegrationEvent>();
+                publish.ToRabbitExchange(IntegrationEventsExchange);
+            });
 
             opts.UseEntityFrameworkCoreTransactions();
-            opts.Policies.AutoApplyTransactions();
+            // No AutoApplyTransactions: every write path owns its transaction explicitly
+            // (SharedTransaction + IDbContextOutbox for a sale). The automatic policy also
+            // broke code generation for handlers that resolve a DbContext ("Frame chain is
+            // being re-arranged"), and such a handler drops every message it receives.
 
             opts.UseFluentValidation();
 

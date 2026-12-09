@@ -1,15 +1,13 @@
 # ADR-0024 — Integração com ERP baseada em capacidades
 
 **Status:** Proposto · **Data:** 2026-09-30
-**Substitui a porta definida em:** [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md)
+**Substitui:** a porta de adaptador do [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md)
 
 ## Contexto
 
-O [ADR-0021](ADR-0021-erp-connector-anticorrupcao.md) definiu uma porta de adaptador com
-sete operações fixas: `PullCatalog`, `PullPrices`, `PullStock`, `PullCustomers`,
-`PushSales`, `PushReturns`, `PushCashierClosing`.
-
-Isso assume que todo ERP faz as sete, da mesma forma. Nenhum faz:
+Uma porta de adaptador com sete operações fixas (`PullCatalog`, `PullPrices`, `PullStock`,
+`PullCustomers`, `PushSales`, `PushReturns`, `PushCashierClosing`) assume que todo ERP faz
+as sete, da mesma forma. Nenhum faz:
 
 - há ERP que devolve catálogo e preço **na mesma resposta**;
 - há ERP sem delta nenhum — só dump completo;

@@ -15,3 +15,9 @@ public interface ICommand<TResponse>;
 
 /// <summary>A request that reads state and returns <typeparamref name="TResponse"/>, changing nothing.</summary>
 public interface IQuery<TResponse>;
+
+/// <summary>
+/// A fact published to other modules and services through the outbox. Versioned in the
+/// type name (<c>SaleCompletedV1</c>): a breaking change is a new type, never an edit.
+/// </summary>
+public interface IIntegrationEvent;

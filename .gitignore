@@ -52,3 +52,10 @@ logs/
 ## OS
 .DS_Store
 Thumbs.db
+
+# Store Edge local database (SQLite + WAL)
+retailflow-edge.db*
+telemetry-buffer/
+
+# Development database dumps (docker-compose postgres-backup)
+.backups/

@@ -1,0 +1,116 @@
+@page "/divergencias"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+
+<PageTitle>Divergências · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Divergências</h1>
+        <p>O que o ERP recusou ou não bateu na conferência diária. Cada uma tem um responsável e um prazo; para fechar, diga como foi resolvida.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_divergences is not null)
+{
+    <section class="painel" aria-labelledby="abertas-titulo">
+        <div class="painel-topo">
+            <h2 id="abertas-titulo">Abertas</h2>
+            <span class="suave">@Rotulos.Plural(_divergences.Count, "aberta", "abertas"), @Rotulos.Plural(_divergences.Count(Overdue), "vencida", "vencidas")</span>
+        </div>
+
+        @if (_divergences.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma divergência aberta.</strong>
+                <p>Tudo o que a loja vendeu foi aceito pelo ERP e a conferência diária bateu.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Prazo</th><th>O que houve</th><th>Responsável</th><th>Como foi resolvida</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in _divergences.OrderBy(d => d.DueAt))
+                        {
+                            <tr>
+                                <td>
+                                    <Etiqueta Rotulo="@(Overdue(d) ? Rotulo.Urgente("Vencida") : Rotulo.Neutra("No prazo"))" />
+                                    <span class="secundario">@d.DueAt.ToLocalTime().ToString("dd/MM 'às' HH:mm")</span>
+                                </td>
+                                <td>
+                                    <strong>@Rotulos.Divergencia(d.Kind)</strong>
+                                    <span class="secundario"><code>@d.Reference</code></span>
+                                    <span class="secundario">@d.Detail</span>
+                                </td>
+                                <td>@d.Owner</td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como a divergência @d.Reference foi resolvida</span>
+                                            <input @bind="_notes[d.Id]" @bind:event="oninput" placeholder="Ex.: reenviada após corrigir o NCM" />
+                                        </label>
+                                        <button @onclick="() => ResolveAsync(d.Id)" disabled="@string.IsNullOrWhiteSpace(_notes.GetValueOrDefault(d.Id))">Fechar</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+else if (_error is null)
+{
+    <p class="carregando">Lendo as divergências…</p>
+}
+
+@code {
+    private IReadOnlyList<DivergenceRow>? _divergences;
+    private readonly Dictionary<Guid, string?> _notes = [];
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _divergences = await Gateway.DivergencesAsync();
+            foreach (var d in _divergences) _notes.TryAdd(d.Id, null);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}).";
+        }
+    }
+
+    private async Task ResolveAsync(Guid id)
+    {
+        try
+        {
+            await Gateway.ResolveAsync(id, _notes[id]!);
+            _notes.Remove(id);
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"A divergência não foi fechada ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private bool Overdue(DivergenceRow d) => d.DueAt < Time.GetUtcNow();
+}

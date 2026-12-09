@@ -9,9 +9,8 @@ O Edge é uma frota. Rollout escalonado significa, por definição, versões dif
 falando com a mesma cloud ao mesmo tempo. Uma loja pode ficar semanas offline e voltar
 com uma versão antiga.
 
-Não havia nada escrito sobre isso: nem por quantas versões a cloud mantém
-compatibilidade, nem como um campo novo é introduzido, nem o que acontece com um Edge
-muito atrasado.
+É preciso definir por quantas versões a cloud mantém compatibilidade, como um campo novo
+é introduzido e o que acontece com um Edge muito atrasado.
 
 ## Decisão
 
