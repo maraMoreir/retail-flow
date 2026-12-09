@@ -40,6 +40,21 @@ public sealed record StoreRow(
     Guid Id, string Code, string Name, string Document, string StateCode, string TimeZone, string DayStart, bool Active, bool Pilot,
     int Devices, DateTimeOffset? LastSeen);
 
+public sealed record ErpCapabilitiesView(string Catalog, string Pricing, bool PricingBundledWithCatalog, string Stock, string Customers, bool PublishesSales);
+
+public sealed record ErpStepView(string Entity, string Mode);
+
+public sealed record ErpWatermarkView(string Entity, string Watermark, DateTimeOffset UpdatedAt);
+
+public sealed record ErpStepReport(string Entity, string Mode, DateTimeOffset At, int? Items, int? Pages, string? Error);
+
+public sealed record ErpIntegrationView(
+    bool Configured, string? Adapter, ErpCapabilitiesView? Capabilities, IReadOnlyList<ErpStepView>? Steps,
+    IReadOnlyList<ErpWatermarkView>? Watermarks, IReadOnlyDictionary<string, long>? Mappings, IReadOnlyList<ErpStepReport>? LastRun,
+    bool Running, int PublishedToday, string? DivergenceOwner);
+
+public sealed record ErpMappingRow(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt);
+
 public sealed record StoreDirectory(IReadOnlyList<StoreRow> Stores, IReadOnlyList<Guid> Unregistered);
 
 /// <summary>The store form; everything a string so the screen can hold what the person typed.</summary>
@@ -130,6 +145,23 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
         }
 
         response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<ErpIntegrationView> IntegrationAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<ErpIntegrationView>($"erp/v1/integration?tenant={settings.TenantId}", ct)
+        ?? new ErpIntegrationView(false, null, null, null, null, null, null, false, 0, null);
+
+    public async Task<IReadOnlyList<ErpMappingRow>> MappingsAsync(string? entity, string? search, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<ErpMappingRow>>(
+            $"erp/v1/integration/mappings?tenant={settings.TenantId}&entity={Uri.EscapeDataString(entity ?? "")}&q={Uri.EscapeDataString(search ?? "")}", ct) ?? [];
+
+    /// <summary>Runs one sync cycle now; false when one is already running.</summary>
+    public async Task<bool> RunCycleAsync(CancellationToken ct = default)
+    {
+        using var response = await http.PostAsync(new Uri($"erp/v1/integration/cycle?tenant={settings.TenantId}", UriKind.Relative), null, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict) return false;
+        response.EnsureSuccessStatusCode();
+        return true;
     }
 
     public async Task<IReadOnlyList<DivergenceRow>> DivergencesAsync(CancellationToken ct = default) =>
