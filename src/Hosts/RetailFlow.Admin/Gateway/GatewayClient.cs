@@ -61,6 +61,14 @@ public sealed record DayAuditRow(
     Guid StoreId, DateOnly BusinessDate, string Status, int StoreCount, decimal StoreTotal, int CloudCount, decimal CloudTotal,
     IReadOnlyList<DayFindingRow> Findings, DateTimeOffset AuditedAt);
 
+public sealed record EdgeHealthRow(
+    int Level, long OutboxPending, DateTimeOffset? OldestPendingAt, int SalesLastHour, double? SaleCloseP95Seconds, int ContingencyLastHour,
+    DateTimeOffset? PriceAppliedAt);
+
+public sealed record DeviceHealthRow(Guid DeviceId, string? Version, DateTimeOffset? LastSeen, DateTimeOffset? ReportedAt, EdgeHealthRow? Health);
+
+public sealed record StoreHealthRow(Guid StoreId, string? Code, string? Name, bool Pilot, IReadOnlyList<DeviceHealthRow> Devices);
+
 public sealed record StoreDirectory(IReadOnlyList<StoreRow> Stores, IReadOnlyList<Guid> Unregistered);
 
 /// <summary>The store form; everything a string so the screen can hold what the person typed.</summary>
@@ -156,6 +164,9 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
     public async Task<IReadOnlyList<DayAuditRow>> DayAuditsAsync(DateOnly from, string? status, CancellationToken ct = default) =>
         await http.GetFromJsonAsync<List<DayAuditRow>>(
             $"api/admin/v1/day-audits?from={from:yyyy-MM-dd}&status={Uri.EscapeDataString(status ?? "")}", ct) ?? [];
+
+    public async Task<IReadOnlyList<StoreHealthRow>> NetworkHealthAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<StoreHealthRow>>("api/admin/v1/network-health", ct) ?? [];
 
     public async Task<ErpIntegrationView> IntegrationAsync(CancellationToken ct = default) =>
         await http.GetFromJsonAsync<ErpIntegrationView>($"erp/v1/integration?tenant={settings.TenantId}", ct)

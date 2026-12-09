@@ -1,0 +1,201 @@
+@page "/saude"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+
+<PageTitle>Saúde da rede · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Saúde da rede</h1>
+        <p>O que cada Store Edge disse sobre a própria loja no último contato (a cada 15 minutos): em que nível está, a fila que a nuvem ainda não confirmou, quanto tempo o caixa leva para fechar uma venda, quantas notas saíram em contingência e há quanto tempo o preço foi atualizado.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+<section class="painel" aria-labelledby="rede-titulo">
+    <div class="painel-topo">
+        <h2 id="rede-titulo">Lojas</h2>
+        @if (_stores is not null)
+        {
+            <span class="suave">@Rotulos.Plural(_stores.Count(s => Pior(s) == 0), "bem", "bem"), @Rotulos.Plural(_stores.Count(s => Pior(s) == 1), "com atenção", "com atenção"), @Rotulos.Plural(_stores.Count(s => Pior(s) == 2), "com problema", "com problema")</span>
+        }
+    </div>
+
+    @if (_stores is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo a rede…</p>
+        }
+    }
+    else if (_stores.Count == 0)
+    {
+        <div class="vazio">
+            <strong>Nenhum Store Edge ativo.</strong>
+            <p>Registre um Store Edge em Dispositivos; a saúde aparece no primeiro contato dele.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Loja</th><th>Situação</th><th>Fila para a nuvem</th><th>Fechamento de venda (p95)</th><th>Contingência</th><th>Preço</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var store in _stores.OrderByDescending(Pior).ThenBy(s => s.Code))
+                    {
+                        @foreach (var d in store.Devices)
+                        {
+                            var h = d.Health;
+                            <tr>
+                                <td>
+                                    <strong>@(store.Code is null ? $"loja {Rotulos.Curto(store.StoreId)} (sem cadastro)" : $"{store.Code} · {store.Name}")</strong>
+                                    <span class="secundario">Edge <code title="@d.DeviceId">@Rotulos.Curto(d.DeviceId)</code> @d.Version @(store.Pilot ? "· piloto" : "")</span>
+                                </td>
+                                <td>
+                                    @foreach (var r in Situacao(d))
+                                    {
+                                        <Etiqueta Rotulo="@r" />
+                                    }
+                                    <span class="secundario">contato @(d.LastSeen is { } v ? Rotulos.Desde(v, Agora) : "nunca")</span>
+                                </td>
+                                @if (h is null)
+                                {
+                                    <td colspan="4"><span class="suave">Este Store Edge ainda não mandou saúde (versão anterior ou ainda não fez contato).</span></td>
+                                }
+                                else
+                                {
+                                    <td>
+                                        <Etiqueta Rotulo="@Fila(h)" />
+                                        @if (h.OldestPendingAt is { } antiga && h.OutboxPending > 0)
+                                        {
+                                            <span class="secundario">a mais antiga @Rotulos.Desde(antiga, Agora)</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (h.SaleCloseP95Seconds is { } p95)
+                                        {
+                                            <Etiqueta Rotulo="@(p95 > 5 ? Rotulo.Urgente(Segundos(p95)) : p95 > Slo ? Rotulo.Atencao(Segundos(p95)) : Rotulo.Ok(Segundos(p95)))" />
+                                            <span class="secundario">@Rotulos.Plural(h.SalesLastHour, "venda", "vendas") na última hora</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="suave">nenhuma venda na última hora</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (h.ContingencyLastHour > 0)
+                                        {
+                                            <Etiqueta Rotulo="@(Rotulo.Atencao(Rotulos.Plural(h.ContingencyLastHour, "nota", "notas")))" />
+                                            <span class="secundario">em contingência na última hora</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="suave">nenhuma</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (h.PriceAppliedAt is { } preco)
+                                        {
+                                            <Etiqueta Rotulo="@(Agora - preco > PrecoVelho ? Rotulo.Atencao(Rotulos.Desde(preco, Agora)) : Rotulo.Ok(Rotulos.Desde(preco, Agora)))" />
+                                        }
+                                        else
+                                        {
+                                            <span class="suave">sem atualização desde que o Edge subiu</span>
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section class="painel" aria-labelledby="limites-titulo">
+    <div class="painel-topo"><h2 id="limites-titulo">O que é "bem"</h2></div>
+    <div class="painel-corpo">
+        <ul class="lista-acoes">
+            <li>Contato: o Store Edge fala a cada 15 minutos; mais de @SemContato.TotalMinutes.ToString("0") minutos calado é problema (loja sem internet, Edge desligado ou travado). A loja continua vendendo sem nuvem.</li>
+            <li>Fila: o que a loja vendeu e a nuvem ainda não confirmou. A mais antiga com mais de @FilaVelha.TotalMinutes.ToString("0") minutos pede atenção.</li>
+            <li>Fechamento de venda: 95% das vendas da última hora fecharam em até @Segundos(Slo); acima de 5 s o operador sente.</li>
+            <li>Contingência: notas emitidas com a SEFAZ fora; são transmitidas depois, mas precisam ser acompanhadas.</li>
+            <li>Preço: há quanto tempo o Edge confirmou o catálogo com a nuvem; mais de @PrecoVelho.TotalMinutes.ToString("0") minutos pode ser preço desatualizado na gôndola.</li>
+        </ul>
+    </div>
+</section>
+
+@code {
+    private static readonly TimeSpan SemContato = TimeSpan.FromMinutes(35);
+    private static readonly TimeSpan FilaVelha = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan PrecoVelho = TimeSpan.FromMinutes(30);
+    private const double Slo = 2.0;
+
+    private IReadOnlyList<StoreHealthRow>? _stores;
+    private string? _error;
+
+    private DateTimeOffset Agora => Time.GetUtcNow();
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _stores = await Gateway.NetworkHealthAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+
+    private IEnumerable<Rotulo> Situacao(DeviceHealthRow d)
+    {
+        if (d.LastSeen is not { } visto || Agora - visto > SemContato)
+        {
+            yield return Rotulo.Urgente("Sem contato");
+            yield break;
+        }
+
+        switch (d.Health?.Level)
+        {
+            case 2: yield return Rotulo.Atencao("SEFAZ fora · contingência"); break;
+            case 1: yield return Rotulo.Atencao("Sem nuvem"); break;
+            case 0: yield return Rotulo.Ok("Normal"); break;
+            default: yield return Rotulo.Neutra("Sem dados"); break;
+        }
+    }
+
+    private Rotulo Fila(EdgeHealthRow h) => h.OutboxPending == 0
+        ? Rotulo.Ok("vazia")
+        : h.OldestPendingAt is { } antiga && Agora - antiga > FilaVelha
+            ? Rotulo.Atencao(Rotulos.Plural((int)h.OutboxPending, "mensagem", "mensagens"))
+            : Rotulo.Neutra(Rotulos.Plural((int)h.OutboxPending, "mensagem", "mensagens"));
+
+    // 0 fine, 1 attention, 2 problem: the worst device of the store.
+    private int Pior(StoreHealthRow s) => s.Devices.Count == 0 ? 0 : s.Devices.Max(d =>
+    {
+        if (d.LastSeen is not { } visto || Agora - visto > SemContato) return 2;
+        var h = d.Health;
+        if (h is null) return 0;
+        if (h.SaleCloseP95Seconds > 5) return 2;
+        var atencao = h.Level > 0 || h.SaleCloseP95Seconds > Slo || h.ContingencyLastHour > 0
+            || (h.OutboxPending > 0 && h.OldestPendingAt is { } a && Agora - a > FilaVelha)
+            || (h.PriceAppliedAt is { } p && Agora - p > PrecoVelho);
+        return atencao ? 1 : 0;
+    });
+
+    private static string Segundos(double s) => s.ToString("0.0", Rotulos.PtBr) + " s";
+}
