@@ -1,0 +1,27 @@
+{
+  "items": [
+    {
+      "B1_COD": "000123         ",
+      "B1_DESC": "LEITE INTEGRAL 1L                       ",
+      "B1_CODBAR": "7891000200200",
+      "B1_POSIPI": "04012010",
+      "B1_UM": "UN",
+      "B1_CEST": "",
+      "DA1_PRCVEN": 5.49,
+      "DA1_DATVIG": "2026-11-01T00:00:00-03:00",
+      "tax": { "origem": 0, "cfop": "5102", "cstIcms": "Taxed", "aliqIcms": 7.0, "pisCofins": "ZeroRate" }
+    },
+    {
+      "B1_COD": "000456         ",
+      "B1_DESC": "ARROZ TIPO 1 5KG",
+      "B1_CODBAR": "7896006711155",
+      "B1_POSIPI": "10063021",
+      "B1_UM": "UN",
+      "DA1_PRCVEN": 27.9,
+      "DA1_DATVIG": "2026-11-01T00:00:00-03:00",
+      "tax": { "origem": 0, "cfop": "5102", "cstIcms": "Taxed", "aliqIcms": 7.0, "pisCofins": "ZeroRate" }
+    }
+  ],
+  "hasNext": false,
+  "lastChange": "2026-11-14T22:10:00-03:00"
+}

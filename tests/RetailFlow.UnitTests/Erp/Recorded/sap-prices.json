@@ -1,0 +1,60 @@
+{
+  "d": {
+    "results": [
+      {
+        "ConditionRecord": "0000012345",
+        "ConditionValidityEndDate": "/Date(253402214400000)/",
+        "ConditionValidityStartDate": "/Date(1763164800000)/",
+        "ConditionApplication": "V",
+        "ConditionType": "PR00",
+        "SalesOrganization": "1710",
+        "DistributionChannel": "10",
+        "Material": "7891000100103",
+        "to_SlsPrcgConditionRecord": {
+          "ConditionRecord": "0000012345",
+          "ConditionType": "PR00",
+          "CreationDate": "/Date(1763164800000)/",
+          "ConditionRateValue": "12.90",
+          "ConditionRateValueUnit": "BRL",
+          "ConditionIsDeleted": false
+        }
+      },
+      {
+        "ConditionRecord": "0000012346",
+        "ConditionValidityEndDate": "/Date(1763856000000)/",
+        "ConditionValidityStartDate": "/Date(1763251200000)/",
+        "ConditionApplication": "V",
+        "ConditionType": "PR00",
+        "SalesOrganization": "1710",
+        "DistributionChannel": "10",
+        "Material": "7891000100103",
+        "to_SlsPrcgConditionRecord": {
+          "ConditionRecord": "0000012346",
+          "ConditionType": "PR00",
+          "CreationDate": "/Date(1763251200000)/",
+          "ConditionRateValue": "9.90",
+          "ConditionRateValueUnit": "BRL",
+          "ConditionIsDeleted": false
+        }
+      },
+      {
+        "ConditionRecord": "0000012347",
+        "ConditionValidityEndDate": "/Date(253402214400000)/",
+        "ConditionValidityStartDate": "/Date(1763164800000)/",
+        "ConditionApplication": "V",
+        "ConditionType": "PR00",
+        "SalesOrganization": "1710",
+        "DistributionChannel": "10",
+        "Material": "7891000100110",
+        "to_SlsPrcgConditionRecord": {
+          "ConditionRecord": "0000012347",
+          "ConditionType": "PR00",
+          "CreationDate": "/Date(1763164800000)/",
+          "ConditionRateValue": "4.50",
+          "ConditionRateValueUnit": "BRL",
+          "ConditionIsDeleted": true
+        }
+      }
+    ]
+  }
+}

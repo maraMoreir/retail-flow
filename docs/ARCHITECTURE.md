@@ -1,257 +1,213 @@
-# RetailFlow Architecture
+# Arquitetura do RetailFlow
 
-This describes the system as it actually exists today (Phase 2: Architecture &
-Domain Design, building on Phase 1's foundation), not the full target design —
-see [Status](#status-whats-real-vs-planned) at the
-bottom for exactly where the line is. For *why* particular decisions were made,
-see [docs/ADRs](ADRs/README.md); this document is the map, the ADRs are the
-reasoning.
+O mapa do sistema como ele existe em `dev`. O raciocínio por trás de cada escolha está nos
+[ADRs](ADRs/README.md); a ordem do trabalho, no [CRONOGRAMA.md](CRONOGRAMA.md).
 
-## Shape of the system
+## Forma do sistema
 
-RetailFlow is a modular monolith organized as bounded contexts sharing one Clean
-Architecture core, not (yet) a set of independently deployable services. Two
-hosts run today:
-
-- **RetailFlow.Api** — the HTTP entry point (ASP.NET Core minimal APIs).
-- **RetailFlow.Worker** — a background host with no HTTP surface. Its job is
-  everything asynchronous: consuming domain events over RabbitMQ, projecting
-  read models, handling sagas. In Phase 1 it exists and is wired to the same
-  infrastructure as the API, but has no consumers yet — Wolverine's own hosted
-  service is what keeps it alive (see [`Program.cs`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Worker/Program.cs)).
-
-Both hosts are built from the same set of class libraries:
+O RetailFlow é um **monólito modular**: módulos divididos por contexto de negócio,
+implantados como poucos hosts (ADR-0001, ADR-0002). Um módulo nunca é dividido por camada
+técnica; um host só é extraído quando algo obriga: modo de falha, perfil de escala ou
+lugar de execução diferente.
 
 ```
-                     ┌──────────────┐  ┌───────────────┐
-                     │ RetailFlow   │  │ RetailFlow    │
-                     │ .Api         │  │ .Worker       │
-                     └──────┬───────┘  └───────┬───────┘
-                            │                  │
-              ┌─────────────┴─────────┬────────┘
-              ▼                       ▼
-     ┌─────────────────┐   ┌──────────────────────┐
-     │ RetailFlow       │   │ RetailFlow            │
-     │ .Reporting       │   │ .Infrastructure       │
-     │ (CQRS read side) │   │ (EF Core, Wolverine,  │
-     └────────┬─────────┘   │  Redis, health checks)│
-              │              └───────────┬───────────┘
-              │                          ▼
-              │               ┌──────────────────────┐
-              │               │ RetailFlow.Application│
-              │               │ (commands, queries,   │
-              │               │  validators)          │
-              │               └───────────┬───────────┘
-              │                           ▼
-              │               ┌──────────────────────┐
-              └──────────────▶│ RetailFlow.Shared     │◀──── RetailFlow.Domain
-                              │ (correlation, clock,  │      (entities, value
-                              │  Result<T>)           │       objects, events -
-                              └──────────────────────┘       ZERO dependencies)
+┌─ LOJA (uma por unidade) ─────────────────┐     ┌─ CLOUD ───────────────────────────────┐
+│                                          │     │                                       │
+│  Caixa ─► Store Edge (API local)         │     │  Gateway (YARP) ─┬─► Api              │
+│              │  SQLite + SQLCipher       │     │                  ├─► Fiscal           │
+│              ├─► Pinpad / TEF            │HTTPS│                  ├─► ErpConnector     │
+│              ├─► Impressora (ESC/POS)    │────►│                  └─► OTel Collector   │
+│              └─► SEFAZ (NFC-e assinada   │     │  Admin (Blazor) ─► Gateway            │
+│                  e enviada pela loja)    │     │  Workers, OutboxRelay                 │
+│                                          │     │  ErpConnector ─► ERP do cliente       │
+└──────────────────────────────────────────┘     └───────────────────────────────────────┘
 ```
 
-Arrows point from "depends on" to "depended upon." `RetailFlow.Domain` has no
-project references at all — enforced by
-[`RetailFlow.ArchitectureTests`](https://github.com/maraMoreir/retail-flow/blob/dev/tests/RetailFlow.ArchitectureTests/LayerDependencyTests.cs),
-which fails the build if that (or any other rule on this diagram) is violated.
-`RetailFlow.Reporting` deliberately does **not** reference `RetailFlow.Domain`:
-it's the CQRS read side, querying its own denormalized projections through a
-separate, read-only `DbContext` — never the write-side aggregates.
-
-## Bounded contexts
-
-The target design (per the original project plan) is five bounded contexts:
-**Sales**, **Inventory**, **Fiscal**, **Notification**, **Reporting**.
-`RetailFlow.Reporting` is its own project since it's genuinely different (no
-write model at all — see [CQRS](#cqrs--eventual-consistency) below). The other
-four now exist as namespaces/folders inside `RetailFlow.Domain`
-(`RetailFlow.Domain.Sales`, `.Inventory`, `.Fiscal`, `.Notification`) rather than
-as separate assemblies — splitting them into physically separate projects is a
-deferred decision, made if/when a context actually needs to deploy or scale
-independently, not before. Each namespace currently holds that context's domain
-event contracts (see [below](#domain-events)) and any payload-shape records they
-carry; the aggregates that will *raise* those events (`Sale`, `Product`, ...)
-are Phase 3 work — see [Status](#status-whats-real-vs-planned).
-
-Two value objects are shared kernel, living in `RetailFlow.Domain.Common.ValueObjects`
-rather than any one context, because more than one context needs them without
-depending on each other: `Money` (amount + currency; Sales prices with it,
-Inventory costs with it, Fiscal reports tax amounts with it) and `ProductCode`
-(a normalized product identifier every context can reference).
-
-## Domain events
-
-The vocabulary every context communicates through — each a `record` deriving
-from `RetailFlow.Domain.Common.DomainEvent`, immutable, past-tense. These are
-contracts other bounded contexts and `RetailFlow.Worker` react to; nothing that
-raises them exists yet (see [Status](#status-whats-real-vs-planned)).
-
-| Event | Context | Raised when |
+| Host | Roda em | Do que é dono |
 |---|---|---|
-| `SaleCreatedEvent` | Sales | A sale is opened, before payment |
-| `SaleCompletedEvent` | Sales | Payment confirmed — carries the final `Money` total and line items |
-| `SaleCancelledEvent` | Sales | A sale is cancelled, directly or as saga compensation |
-| `InventoryReservedEvent` | Inventory | Stock held for every line of a sale |
-| `InventoryReleasedEvent` | Inventory | A reservation given back (cancellation or compensation) |
-| `FiscalGeneratedEvent` | Fiscal | A fiscal document (NFC-e/NF-e) is authorized |
-| `NotificationSentEvent` | Notification | A notification is actually dispatched |
+| **Gateway** | Cloud | A única porta de entrada: rotas, rate limit por loja, políticas de dispositivo e admin |
+| **Api** | Cloud | Vendas, devoluções, sessões de caixa, pagamentos, réplica de catálogo, registro de dispositivos, o feed do Edge |
+| **Fiscal** | Cloud | NF-e, faixas de numeração, conciliação, arquivo de XML por cinco anos (ADR-0006) |
+| **ErpConnector** | Cloud | A camada de anticorrupção com o ERP de cada cliente (ADR-0021) |
+| **Workers** | Cloud | Handlers de mensagens assíncronas |
+| **OutboxRelay** | Cloud | Drena o outbox durável para o RabbitMQ |
+| **Admin** | Cloud | Console de operação; lê tudo através do Gateway |
+| **StoreEdge** | Loja | Vende com o link caído: API local, emissão fiscal local, sincronização (ADR-0005) |
 
-See [ADR-001](ADRs/001-saga-pattern-for-transactions.md) for how these chain
-together through the create-sale saga's happy and compensating paths.
+`ContainerCompositionTests` quebra o build se um host deixar de corresponder a esta tabela.
 
-## Messaging: Wolverine
+## Módulos
 
-One library covers in-process command/query dispatch, the RabbitMQ transport,
-and the transactional outbox/inbox — see
-[ADR-006](ADRs/006-messaging-and-mediator-library-choice.md) for why (short
-version: the plan's original choices, MediatR and MassTransit, both moved to
-commercial licensing).
+Cada módulo é um assembly, com um irmão `.Persistence` quando tem tabelas próprias, e um
+schema no PostgreSQL.
 
-- **Dispatch**: handlers are plain classes Wolverine finds by naming convention
-  (`XHandler.Handle(X command)`) in the `RetailFlow.Application` assembly — no
-  interface to implement, no package reference to Wolverine from Application
-  itself.
-- **Outbox/inbox**: see [ADR-002](ADRs/002-outbox-pattern-for-reliability.md).
-  Writing an aggregate and publishing the event it raised happen in one Postgres
-  transaction; Wolverine relays to RabbitMQ afterward, durably, with retry.
-- **Validation**: `opts.UseFluentValidation()` wraps every handler automatically
-  — a `FluentValidation.AbstractValidator<T>` for a command/query is discovered
-  and run before the handler, no per-handler wiring needed. A validation failure
-  becomes a 400 with a field-level error breakdown (see
-  [`GlobalExceptionHandler`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Api/ErrorHandling/GlobalExceptionHandler.cs)).
-
-All of this is configured once, in
-[`RetailFlow.Infrastructure/DependencyInjection.cs`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Infrastructure/DependencyInjection.cs),
-via `AddRetailFlowInfrastructure(this IHostApplicationBuilder builder)` — called
-identically from both `RetailFlow.Api` and `RetailFlow.Worker`'s `Program.cs`, so
-the two hosts cannot drift out of sync on how they talk to Postgres/RabbitMQ/Redis.
-
-## CQRS & eventual consistency
-
-`RetailFlow.Reporting` is updated asynchronously from the same domain events the
-outbox delivers, not synchronously inside the write transaction — see
-[ADR-004](ADRs/004-cqrs-eventual-consistency.md) for the full reasoning. Target
-consistency window: 2-5 seconds between a write committing and the read model
-reflecting it. Two consequences worth knowing before writing a Reporting
-projection handler: it must be **idempotent** (the outbox is at-least-once
-delivery, not exactly-once — expect to see the same event twice sometimes), and
-it must not assume "read your own write" — a client that just completed a sale
-may not see it on the dashboard for a few seconds.
-
-## Resilience
-
-Three policies from the project plan, wired at the infrastructure level so
-individual handlers don't have to think about them:
-
-| Concern | Policy | Where |
+| Módulo | Schema | Responsabilidade |
 |---|---|---|
-| Database | 3 retries, exponential backoff (Npgsql `EnableRetryOnFailure`) | Both `RetailFlowDbContext` and `ReportingDbContext` registrations, in `RetailFlow.Infrastructure`/`RetailFlow.Reporting`'s `DependencyInjection.cs` |
-| Message handling | 5 retries, growing cooldown, then Wolverine's error queue | `opts.OnException<Exception>().RetryWithCooldown(...)` in `RetailFlow.Infrastructure/DependencyInjection.cs` |
-| Outbound HTTP to external systems | Retry (3x, exponential) → circuit breaker (50% failure ratio, 30s sampling/break) → 30s timeout | [`HttpClientResilienceExtensions.AddRetailFlowResilience()`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Infrastructure/Resilience/HttpClientResilienceExtensions.cs) — not yet called anywhere, since no outbound HTTP client (e.g. the Fiscal authority) exists yet |
+| Sales | `sales` | O agregado `Sale`, recepção idempotente, auditoria do dia |
+| Returns | `returns` | Cancelamento, devolução e troca como três fluxos (ADR-0017) |
+| Cashier | `cashier` | Sessão de caixa, conferência cega no fechamento (ADR-0018) |
+| Payments | `payments` | Pagamentos com referências TEF, estornos idempotentes (ADR-0035) |
+| StockLedger | `stock_ledger` | Movimentações de estoque append-only (ADR-0007) |
+| StoreCatalog | `store_catalog` | Réplica dos produtos e regras de preço do ERP |
+| Customers | `customers` | Réplica minimizada de clientes, LGPD (ADR-0027) |
+| Fiscal | `fiscal` | Núcleo fiscal compartilhado entre o Edge e a cloud |
+| ErpIntegration | `erp_integration` | Modelo canônico, capacidades, De-Para, divergências |
+| DeviceManagement | `device_management` | Registro, identidade do dispositivo, rollout da frota (ADR-0025, ADR-0026) |
 
-The HTTP pipeline's circuit-breaker behavior is proven against a real (fake-backed)
-`HttpClient`, not just configured, in
-[`RetailFlow.ChaosTests/HttpClientResilienceTests.cs`](https://github.com/maraMoreir/retail-flow/blob/dev/tests/RetailFlow.ChaosTests/HttpClientResilienceTests.cs).
+O código compartilhado é pequeno e estável:
 
-## Security
+- `RetailFlow.SharedKernel`: identidades (`TenantId`, `StoreId`, `DeviceId`), `BusinessDate`, `Result`.
+- `RetailFlow.Contracts`: os eventos de integração, a única coisa que os módulos compartilham em tempo de execução.
+- `RetailFlow.Coordination`: faixas de numeração, parâmetros, chaves de idempotência.
+- `RetailFlow.Platform` e `RetailFlow.Telemetry`: a ligação dos hosts (banco, Wolverine, Redis, health checks, OpenTelemetry).
 
-- **AuthN**: JWT bearer tokens issued by Keycloak (realm `retailflow`, client
-  `retailflow-api` — see [`docker/keycloak/realm-export.json`](https://github.com/maraMoreir/retail-flow/blob/dev/docker/keycloak/realm-export.json)).
-  `Keycloak:Authority` / `Keycloak:Audience` in configuration point the API's
-  `AddJwtBearer()` at it.
-- **AuthZ**: policy-based (`Manager`, `Customer`, `AdminOnly`), backed by realm
-  roles. Keycloak puts realm roles inside a nested `realm_access.roles` claim
-  rather than individual role claims, so
-  [`KeycloakRoleClaimsTransformation`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Api/Authentication/KeycloakRoleClaimsTransformation.cs)
-  unpacks that into standard `ClaimTypes.Role` claims once per authenticated
-  request — without it, `RequireRole()`/`[Authorize(Roles = ...)]` would silently
-  never match anything.
-- **Not yet built**: encryption-at-rest for PII, an audit trail, and a real
-  threat model / `docs/SECURITY.md` — tracked for a later pass, alongside
-  ADR-005.
+`ModuleDependencyTests` garante o grafo de dependências da ADR-0022: nenhum módulo acessa
+o interior de outro; eles conversam por contratos e eventos.
 
-## Observability
+## Eventos de integração
 
-- **Structured logging**: Serilog, console + Seq, with a two-stage bootstrap
-  (a minimal logger catches failures before configuration/DI exist; the real one
-  takes over once they do). Every log line is enriched with machine name, thread
-  ID, application/environment name, and — inside a request — a correlation ID.
-- **Correlation IDs**:
-  [`CorrelationIdMiddleware`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Api/Middleware/CorrelationIdMiddleware.cs)
-  reads an inbound `X-Correlation-Id` header (or mints one), echoes it back on the
-  response, and pushes it into both Serilog's `LogContext` and
-  [`AmbientCorrelationIdProvider`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Shared/Correlation/ICorrelationIdProvider.cs)
-  (an `AsyncLocal`, readable from anywhere — including deep in domain code that
-  has no access to `HttpContext`).
-- **Health checks**: three endpoints with different semantics —
-  `/health/live` (is the process up — zero dependency checks, always cheap),
-  `/health/ready` (can this instance actually serve traffic — Postgres, RabbitMQ,
-  Redis all reachable), `/health` (everything, for manual debugging). See
-  [`Program.cs`](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Api/Program.cs).
-- **Not yet built**: OpenTelemetry distributed tracing, Prometheus metrics,
-  Grafana dashboards — Phase 7 in the original plan.
+Records versionados em `RetailFlow.Contracts` (`...V1`), publicados pelo outbox numa
+exchange fanout do RabbitMQ; cada host liga a sua própria fila.
 
-## Data
+| Evento | Publicado por | Consumido para |
+|---|---|---|
+| `SaleCompletedV1` | Api | Movimento de estoque, composição fiscal, envio da venda ao ERP |
+| `ReturnCompletedV1` | Api | NF-e de devolução no Fiscal, quarentena de estoque |
+| `CatalogChangedV1`, `CatalogSnapshotCompletedV1` | ErpConnector | Réplica de catálogo |
+| `PriceSnapshotCompletedV1` | ErpConnector | Desativar preços que sumiram do ERP |
+| `CustomersChangedV1` | ErpConnector | Réplica de clientes |
 
-PostgreSQL only (no DynamoDB/SQL Server — see the project's confirmed decisions).
-Package versions are pinned once for the whole solution via
-[Central Package Management](https://learn.microsoft.com/nuget/consume-packages/central-package-management)
-(`Directory.Packages.props`); individual `.csproj` files reference packages
-without a version. `RetailFlowDbContext` (write side) and `ReportingDbContext`
-(read side, no `Domain` reference) are separate `DbContext`s against the same
-database — no EF entities exist yet, so there are no migrations yet either; that
-lands with the first aggregate.
+## Confiabilidade
 
-## Local development
+- **Outbox e inbox** (ADR-0003): um evento só sai junto com a transação que o gerou, e um
+  handler nunca age duas vezes sobre a mesma mensagem. Os dois são do Wolverine, no
+  PostgreSQL.
+- **Idempotência** (ADR-0004): toda escrita vinda da loja traz uma `Idempotency-Key`,
+  gravada na mesma transação do seu efeito.
+- **Saga de venda com compensação** (ADR-0016): decidida, ainda não construída. Hoje cada
+  consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente; só existem
+  os eventos de reserva de estoque.
+- **Identidade da transação** (ADR-0031): data de movimento e sequência por caixa, para que
+  uma venda seja a mesma venda onde quer que seja reprocessada.
+- **Chamadas externas**: retry, circuit breaker e timeout (Polly) em todo cliente HTTP para
+  sistemas externos.
 
-```bash
-just up          # Postgres, RabbitMQ, Redis, Seq, Keycloak (docker compose)
-just run-api      # or: dotnet run --project src/RetailFlow.Api
-just run-worker    # or: dotnet run --project src/RetailFlow.Worker
-just test         # or: dotnet test RetailFlow.slnx
+## O Store Edge
+
+Um processo em hardware dentro da loja, com seu próprio SQLite criptografado (SQLCipher).
+Suas fronteiras internas espelham os módulos da cloud, um prefixo de tabela cada
+(ADR-0029, `EdgeBoundaryTests`).
+
+- **Vende offline**: réplica local de catálogo e preço, sessão de caixa local, outbox local.
+- **Serve a tela do caixa** (`wwwroot/`): HTML, CSS e JavaScript sem dependências externas,
+  abertos no navegador do caixa; tudo o que a tela chama está na loja.
+- **Emite NFC-e localmente** com o certificado A1, caindo para a contingência offline
+  (`tpEmis=9`) quando a SEFAZ está fora e conciliando quando ela volta.
+- **Numera sem pedir**: faixas de numeração fiscal arrendadas por dispositivo, então dois
+  dispositivos nunca emitem o mesmo número.
+- **Sincroniza** quando o link está de pé: envia o outbox, puxa o catálogo por watermark.
+- **Identidade** (ADR-0026): uma chave P-256 nascida no dispositivo no registro; a cloud só
+  vê a metade pública e provas assinadas. `--reenroll` recupera um Edge que a cloud não
+  conhece mais, mantendo os dados.
+- **Degrada em níveis** (ADR-0037): cloud fora e SEFAZ fora são situações diferentes, com
+  comportamentos diferentes.
+- **Contrato** (ADR-0023): versionado pelo header `X-RetailFlow-Contract`; um Edge fora da
+  janela suportada recebe ordem de atualizar.
+
+## Integração com ERP
+
+O ErpConnector traduz cada ERP para um modelo canônico (ADR-0021, ADR-0028). Cada adapter
+declara suas **capacidades** (snapshot completo, delta ou push, por entidade) e um resolver
+escolhe a estratégia (ADR-0024); não existe `if` por ERP específico fora dele.
+
+| Adapter | Transporte | Observações |
+|---|---|---|
+| SAP S/4HANA | OData v2 | Validado contra um S/4HANA 2020 real; preços como snapshot (ver o README) |
+| Protheus | REST | O preço vem junto com o catálogo |
+| Sankhya | Arquivos | Preço por push, sem estoque |
+
+A integração é de **leitura** para catálogo, preço, estoque e clientes: o ERP continua
+sendo a fonte da verdade (ADR-0020). A única escrita no ERP é a publicação das vendas.
+
+O que o ERP recusa, ou o que não bate na conciliação diária, vira uma **divergência** com
+dono e prazo, exibida no Admin.
+
+## Segurança
+
+- **Pessoas e o Admin**: Keycloak (OIDC), validado no Gateway (ADR-0036). O Admin usa sua
+  própria conta de serviço; a política de admin nunca aceita token de dispositivo.
+- **Dispositivos**: tokens de acesso de 15 minutos obtidos por prova de posse com nonce; a
+  revogação vale no próximo check-in e na próxima sincronização.
+- **Dados pessoais** (ADR-0027): CPF nunca em logs ou URLs (`PersonalDataTests`); a réplica
+  da cloud guarda só um HMAC dele; retenção por categoria de dado.
+- **Segredos**: nunca no repositório. Em desenvolvimento, `dotnet user-secrets`.
+
+## Observabilidade
+
+Um único pipeline OpenTelemetry (OTLP) para logs, métricas e traces (ADR-0013), passando
+por um Collector com tail sampling. SLIs de negócio: fechamento de venda p50/p95/p99, taxa
+de contingência, backlog do outbox, idade do preço, última sincronização por loja. O Edge
+exporta através do Gateway com um buffer em disco limitado. O Seq recebe os logs em
+desenvolvimento.
+
+## Dados
+
+PostgreSQL 16, um schema por módulo, atrás do PgBouncer em transaction pooling (ADR-0011);
+recursos de nível de sessão (o agente do Wolverine, migrations) usam conexão direta.
+Tabelas grandes têm partições mensais por `business_date` (ADR-0010); o descarte de
+partições antigas ainda não é automatizado.
+As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
+
+## Testes
+
+| Suíte | Cobre |
+|---|---|
+| Unitários | Domínio, Edge, adapters; testes de contrato reproduzem respostas gravadas de ERP e SEFAZ (ADR-0030) |
+| Integração | PostgreSQL, RabbitMQ e Redis reais via Testcontainers, a Api através do PgBouncer |
+| Arquitetura | Grafo de módulos, um host por container, fronteiras do Edge, dados pessoais |
+| Caos | Sockets quebrados, banco travado, cloud fora vs. SEFAZ fora |
+| Performance | BenchmarkDotNet |
+
+## Desenvolvimento local
+
+```powershell
+docker compose up -d
 ```
 
-`docker-compose.yml` deliberately does **not** containerize the API/Worker
-themselves — `dotnet run` against the containerized dependencies is a much
-faster inner loop than rebuilding images on every change. `Dockerfile`s for both
-exist ([Api](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Api/Dockerfile),
-[Worker](https://github.com/maraMoreir/retail-flow/blob/dev/src/RetailFlow.Worker/Dockerfile)) for when that changes (Phase 9).
+Depois rode cada host com `dotnet run --project src/Hosts/RetailFlow.<Host>`.
 
-To get a bearer token for local testing (demo users seeded by the realm export:
-`admin.demo` / `customer.demo`, password `retailflow-dev` for both):
+| Host | Porta |
+|---|---|
+| Gateway | 5100 |
+| Api | 5148 |
+| Fiscal | 5150 |
+| ErpConnector | 5160 |
+| Admin | 5200 |
+| StoreEdge (API local e app do caixa em http://localhost:5300) | 5300 |
 
-```bash
-curl -X POST http://localhost:8080/realms/retailflow/protocol/openid-connect/token \
-  -d client_id=retailflow-api -d grant_type=password \
-  -d username=admin.demo -d password=retailflow-dev
+Enquanto os produtos do ERP não tiverem NCM, nenhum deles chega à loja. Para exercitar o
+caixa em desenvolvimento há um catálogo de demonstração (oito produtos `DEMO-*`, fora dos
+dados do ERP):
+
+```powershell
+Get-Content docker/dev/demo-catalog.sql | docker exec -i retailflow-postgres-1 psql -U retailflow -d retailflow
 ```
 
-Seq's UI is at `http://localhost:8081`, RabbitMQ's management UI at
-`http://localhost:15672` (guest/guest), Keycloak's admin console at
-`http://localhost:8080` (admin/admin).
+Em Development, sem certificado A1 configurado, o Edge assina com um certificado
+descartável e o cartão passa por um TEF simulado: toda NFC-e sai em contingência, que é o
+retrato honesto de uma loja sem o A1.
 
-## Status: what's real vs. planned
+O compose também sobe o `postgres-backup`, que guarda dumps do banco no host e restaura o
+mais recente num banco vazio (ver o README).
 
-Everything above this line describes code that exists, builds, and is tested —
-see [`RetailFlow.IntegrationTests`](https://github.com/maraMoreir/retail-flow/blob/dev/tests/RetailFlow.IntegrationTests) for the
-end-to-end infrastructure proof (it boots the real API host against real,
-disposable Postgres/RabbitMQ/Redis containers), and
-[`RetailFlow.ChaosTests`](https://github.com/maraMoreir/retail-flow/blob/dev/tests/RetailFlow.ChaosTests) for the resilience
-policies. What's explicitly **not** built yet:
+| Ferramenta | Endereço |
+|---|---|
+| Seq (logs) | http://localhost:8081 |
+| RabbitMQ management | http://localhost:15672 |
+| Keycloak | http://localhost:8080 |
 
-- Bounded-context aggregates and their behavior (no `Sale`, `Product`, etc. —
-  Phase 2 defined the *vocabulary* (events, shared value objects) they'll use;
-  Phase 3 builds the aggregates themselves, which is also when the domain events
-  above get an actual publisher and the Reporting/Saga mechanisms described here
-  get something real to react to).
-- The `CreateSaleSaga` class itself (design recorded in
-  [ADR-001](ADRs/001-saga-pattern-for-transactions.md); no code yet — there's no
-  `SaleCompletedEvent` publisher to trigger it).
-- Any `RetailFlow.Reporting` projection handler (design recorded in
-  [ADR-004](ADRs/004-cqrs-eventual-consistency.md); same reason).
-- OpenTelemetry/Prometheus/Grafana observability.
-- SonarQube, OWASP dependency scanning, Dependabot, issue/PR templates — skipped
-  for this pass since they need external accounts/tokens; the CI workflow that
-  exists (`.github/workflows/ci.yml`) is restore/build/test only.
-- `docs/SECURITY.md`, `docs/TESTING.md`, `docs/DEPLOYMENT.md`, `docs/API.md`,
-  runbooks — this file and the ADRs above are the documentation footprint for now.
+## O que ainda não foi construído
+
+Veja o [CRONOGRAMA.md](CRONOGRAMA.md), fases 8 a 15. Em resumo: o app do caixa, o restante
+do Admin, os testes de caos que faltam, a implantação e uma autorização real de NFC-e, que
+exige o certificado A1 do contribuinte, o CSC e a inscrição estadual.

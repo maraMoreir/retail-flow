@@ -1,0 +1,21 @@
+{
+  "d": {
+    "results": [
+      {
+        "__metadata": { "type": "API_PRODUCT_SRV.A_ProductType" },
+        "Product": "2000000004521",
+        "ProductType": "HAWA",
+        "BaseUnit": "KG",
+        "ProductStandardID": "",
+        "LastChangeDateTime": "/Date(1763172000000+0000)/",
+        "YY1_NCM_PRD": "02013000",
+        "YY1_ORIGEM_PRD": "0",
+        "YY1_CFOP_PRD": "5102",
+        "YY1_ICMS_CST_PRD": "TaxedWithBaseReduction",
+        "YY1_ICMS_ALIQ_PRD": "18.00",
+        "YY1_ICMS_RED_PRD": "61.11",
+        "to_Description": { "results": [ { "Product": "2000000004521", "Language": "PT", "ProductDescription": "CONTRA FILE KG" } ] }
+      }
+    ]
+  }
+}

@@ -1,7 +1,8 @@
 name: retailflow
 
-# Local development dependencies only. RetailFlow.Api and RetailFlow.Worker are
-# NOT containerized here on purpose - `dotnet run` against these gives a much
+# Local development dependencies only (the C4 infrastructure: Postgres, PgBouncer,
+# RabbitMQ, Redis, Object Storage, OTel Collector; plus Seq and Keycloak for dev).
+# The RetailFlow hosts are NOT containerized here on purpose - `dotnet run` against these gives a much
 # faster inner loop than rebuilding images on every change. Containerizing the
 # hosts themselves is a Phase 9 (deployment) concern; see src/RetailFlow.Api/Dockerfile
 # and src/RetailFlow.Worker/Dockerfile, written but unused by this file for now.
@@ -21,6 +22,29 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Development safety net: dumps the database to the host every 10 minutes, outside
+  # Docker's own disk, and restores the newest dump into an empty database on start.
+  # Docker Desktop once lost its disk and every volume with it - the device registry
+  # included (see docker/postgres-backup/backup.sh).
+  postgres-backup:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: retailflow
+      PGPASSWORD: retailflow
+      PGDATABASE: retailflow
+      BACKUP_INTERVAL_SECONDS: 600
+      BACKUP_KEEP: 24
+      BACKUP_DAYS: 14
+    volumes:
+      - ./docker/postgres-backup/backup.sh:/backup.sh:ro
+      - ./.backups/postgres:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
@@ -54,6 +78,8 @@ services:
     image: datalust/seq:latest
     environment:
       ACCEPT_EULA: "Y"
+      # dev only: recent Seq images refuse to start without an admin password
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "true"
     ports:
       - "5341:5341" # ingestion (matches Seq:ServerUrl in appsettings.json)
       - "8081:80"    # UI: http://localhost:8081 (kept off 80/8080 - Keycloak below uses 8080)
@@ -80,9 +106,52 @@ services:
       retries: 10
       start_period: 30s
 
+  # C4 "PgBouncer": transaction pooling, so one workload cannot exhaust the database
+  # for the others (ADR-0011). The hosts still connect to Postgres directly in dev:
+  # session-level features (advisory locks, LISTEN) used by the durable messaging do
+  # not survive transaction pooling, so that connection stays direct by design.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    environment:
+      DATABASE_URL: postgres://retailflow:retailflow@postgres:5432/retailflow
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      MAX_CLIENT_CONN: 500
+      DEFAULT_POOL_SIZE: 20
+    ports:
+      - "6432:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # C4 "Object Storage": fiscal XML kept for five years and ERP sync files.
+  # SeaweedFS with its S3 gateway (S3 API on :8333) - MinIO no longer publishes
+  # public images, and anything S3-compatible fits the drawing.
+  object-storage:
+    image: chrislusf/seaweedfs:3.85
+    command: server -s3 -dir=/data
+    ports:
+      - "8333:8333" # S3 API
+      - "9333:9333" # master UI
+    volumes:
+      - object_storage_data:/data
+
+  # C4 "OTel Collector": OTLP in, Seq out in dev (see docker/otel/collector.yaml).
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    volumes:
+      - ./docker/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    depends_on:
+      - seq
+
 volumes:
   postgres_data:
   rabbitmq_data:
   redis_data:
   seq_data:
   keycloak_data:
+  object_storage_data:

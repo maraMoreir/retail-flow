@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The Admin container (C4 level 2): Blazor Server. Operations UI for stores, devices,
+    ERP integration and the divergence queue. Talks to the cloud only through the API
+    Gateway, like any other client - it references no module.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Seq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Platform\RetailFlow.Telemetry\RetailFlow.Telemetry.csproj" />
+  </ItemGroup>
+
+</Project>

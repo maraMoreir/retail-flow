@@ -1,0 +1,185 @@
+@page "/"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+
+<PageTitle>Visão geral · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Visão geral</h1>
+        <p>O que precisa de atenção na rede agora, do mais urgente para o menos.</p>
+    </div>
+    <div class="acoes">
+        @if (_atualizadoEm is { } at)
+        {
+            <span class="suave">Atualizado às @at.ToLocalTime().ToString("HH:mm")</span>
+        }
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_erro is not null)
+{
+    <div class="erro" role="alert">
+        <div>
+            <strong>Não foi possível ler a rede.</strong>
+            <span>@_erro Confira se o Gateway (porta 5100) e a Api estão no ar e tente de novo.</span>
+        </div>
+    </div>
+}
+
+@if (_carregado)
+{
+    <section class="painel numeros" aria-label="Resumo da rede">
+        <div class="numero"><strong>@_ativos</strong><span>@(_ativos == 1 ? "dispositivo ativo" : "dispositivos ativos")</span></div>
+        <div class="numero"><strong>@_divergencias</strong><span>@(_divergencias == 1 ? "divergência aberta" : "divergências abertas")</span></div>
+        <div class="numero"><strong>@(_catalogo?.Active ?? 0)</strong><span>produtos ativos</span></div>
+        <div class="numero"><strong>@(_catalogo?.Priced ?? 0)</strong><span>com preço vigente</span></div>
+        <div class="numero"><strong>@(_catalogo?.WithTax ?? 0)</strong><span>com NCM, prontos para a loja</span></div>
+    </section>
+
+    <section class="painel" aria-labelledby="fila-titulo">
+        <div class="painel-topo">
+            <h2 id="fila-titulo">Fila de atenção</h2>
+            <span class="suave">@Rotulos.Plural(_pendencias.Count, "item", "itens")</span>
+        </div>
+        @if (_pendencias.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nada pede atenção agora.</strong>
+                <p>Os dispositivos estão em contato, o catálogo está completo e não há divergência aberta com o ERP.</p>
+            </div>
+        }
+        else
+        {
+            <ul class="fila">
+                @foreach (var p in _pendencias)
+                {
+                    <li>
+                        <span><Etiqueta Rotulo="p.Rotulo" /></span>
+                        <span class="o-que">
+                            <strong>@p.Titulo</strong>
+                            <span>@p.Detalhe</span>
+                        </span>
+                        <a href="@p.Link">@p.Acao</a>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+else if (_erro is null)
+{
+    <p class="carregando">Lendo dispositivos, catálogo e divergências…</p>
+}
+
+@code {
+    private sealed record Pendencia(Rotulo Rotulo, string Titulo, string Detalhe, string Link, string Acao)
+    {
+        public int Peso => Rotulo.Classe switch { "urgente" => 0, "atencao" => 1, _ => 2 };
+    }
+
+    private List<Pendencia> _pendencias = [];
+    private CatalogPage? _catalogo;
+    private int _ativos;
+    private int _divergencias;
+    private bool _carregado;
+    private string? _erro;
+    private DateTimeOffset? _atualizadoEm;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _erro = null;
+            var devices = Gateway.DevicesAsync();
+            var divergences = Gateway.DivergencesAsync();
+            var catalog = Gateway.CatalogAsync(pageSize: 1);
+            await Task.WhenAll(devices, divergences, catalog);
+
+            _catalogo = catalog.Result;
+            _ativos = devices.Result.Count(d => d.Status == "Active");
+            _divergencias = divergences.Result.Count;
+            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, Time.GetUtcNow());
+            _carregado = true;
+            _atualizadoEm = Time.GetUtcNow();
+        }
+        catch (HttpRequestException ex)
+        {
+            _erro = ex.Message;
+        }
+    }
+
+    private static List<Pendencia> Montar(IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, DateTimeOffset now)
+    {
+        var fila = new List<Pendencia>();
+        var ativos = devices.Where(d => d.Status == "Active").ToList();
+
+        if (ativos.Count == 0)
+        {
+            fila.Add(new(Rotulo.Atencao("Sem loja"), "Nenhum dispositivo ativo na rede",
+                "Sem um Store Edge registrado, nenhuma loja recebe catálogo nem envia vendas.", "dispositivos", "Registrar dispositivo"));
+        }
+
+        foreach (var d in ativos)
+        {
+            var nome = $"Dispositivo {Rotulos.Curto(d.Id)} da loja {Rotulos.Curto(d.Store)}";
+            if (d.Silent)
+            {
+                fila.Add(new(Rotulo.Urgente("Sem contato"), $"{nome} parou de responder",
+                    $"Último contato {Rotulos.Desde(d.LastSeen, now)}. As vendas da loja ficam na fila local até ele voltar.", "dispositivos", "Ver dispositivo"));
+            }
+
+            if (d.UpdateStatus is "Failed" or "RolledBack")
+            {
+                fila.Add(new(Rotulos.Atualizacao(d.UpdateStatus), $"A atualização do {nome.ToLowerInvariant()} não foi aplicada",
+                    "O Edge voltou à versão anterior e segue vendendo. Veja o motivo nos alertas do dispositivo.", "dispositivos", "Ver dispositivo"));
+            }
+
+            if (d.CertificateStage is { } stage && stage != "Valid")
+            {
+                var validade = d.CertificateNotAfter is { } until ? $"vence em {until.ToLocalTime():dd/MM/yyyy}" : "sem data de validade";
+                fila.Add(new(Rotulos.Certificado(stage), $"Certificado A1 da loja {Rotulos.Curto(d.Store)}",
+                    $"O certificado {validade}. Sem ele a loja não emite NFC-e.", "dispositivos", "Ver certificado"));
+            }
+
+            foreach (var alerta in d.Alerts)
+            {
+                fila.Add(new(Rotulo.Atencao("Alerta"), $"{nome} reportou um alerta", alerta, "dispositivos", "Ver dispositivo"));
+            }
+        }
+
+        var vencidas = divergences.Where(d => d.DueAt < now).ToList();
+        if (vencidas.Count > 0)
+        {
+            fila.Add(new(Rotulo.Urgente("Prazo vencido"), $"{Rotulos.Plural(vencidas.Count, "divergência", "divergências")} com o ERP fora do prazo",
+                $"Responsáveis: {string.Join(", ", vencidas.Select(v => v.Owner).Distinct())}.", "divergencias", "Resolver"));
+        }
+
+        var noPrazo = divergences.Count - vencidas.Count;
+        if (noPrazo > 0)
+        {
+            var proxima = divergences.Where(d => d.DueAt >= now).Min(d => d.DueAt);
+            fila.Add(new(Rotulo.Atencao("Aberta"), $"{Rotulos.Plural(noPrazo, "divergência", "divergências")} com o ERP aguardando resolução",
+                $"O próximo prazo vence em {proxima.ToLocalTime():dd/MM 'às' HH:mm}.", "divergencias", "Resolver"));
+        }
+
+        var semNcm = catalog.Active - catalog.WithTax;
+        if (semNcm > 0)
+        {
+            fila.Add(new(Rotulo.Atencao("Sem NCM"), $"{Rotulos.Plural(semNcm, "produto ativo não vai", "produtos ativos não vão")} para as lojas",
+                "Falta a classificação fiscal (NCM) no ERP; sem ela não dá para emitir a NFC-e. No SAP, cadastre na transação MM02.", "catalogo", "Ver produtos"));
+        }
+
+        var semPreco = catalog.Active - catalog.Priced;
+        if (semPreco > 0)
+        {
+            fila.Add(new(Rotulo.Atencao("Sem preço"), $"{Rotulos.Plural(semPreco, "produto ativo está", "produtos ativos estão")} sem preço vigente",
+                "O caixa não consegue vender um produto sem preço. No SAP, o preço de lista é cadastrado na VK11.", "catalogo", "Ver produtos"));
+        }
+
+        return [.. fila.OrderBy(p => p.Peso)];
+    }
+}
