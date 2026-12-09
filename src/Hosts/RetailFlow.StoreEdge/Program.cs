@@ -159,6 +159,7 @@ builder.Services.AddHttpClient(TelemetryClient, client => client.Timeout = TimeS
 builder.Services.AddSingleton<FleetAgent>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
+builder.Services.AddSingleton<CloudLink>();
 builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
 builder.Services.AddSingleton<FiscalTransmissionWorker>();

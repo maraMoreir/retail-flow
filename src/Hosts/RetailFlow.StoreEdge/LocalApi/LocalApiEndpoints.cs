@@ -81,6 +81,7 @@ internal static class LocalApiEndpoints
         api.MapPost("/cash-sessions/{sessionId:guid}/count", async (Guid sessionId, CashCountRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CountAsync(sessionId, body, ct)));
         api.MapPost("/cash-sessions/{sessionId:guid}/close", async (Guid sessionId, CashCloseRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.CloseAsync(sessionId, body, ct)));
         api.MapGet("/prices/{product}", Price);
+        api.MapGet("/status", StoreStatus.GetAsync);
         api.MapGet("/products", FindProducts);
         api.MapPost("/quote", Quote);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
