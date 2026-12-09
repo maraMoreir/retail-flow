@@ -126,6 +126,14 @@ internal sealed class DeviceRegistry(DeviceDataSource db, TimeProvider time)
             (store, tenant) = (reader.GetGuid(0), reader.GetGuid(1));
         }
 
+        // A store registered as pilot puts its new Edges in the pilot ring, whatever the Edge says.
+        await using (var registered = new NpgsqlCommand("select pilot from shared.stores where tenant_id = $1 and id = $2", connection, tx))
+        {
+            registered.Parameters.AddWithValue(tenant);
+            registered.Parameters.AddWithValue(store);
+            if (await registered.ExecuteScalarAsync(ct) is true) pilot = true;
+        }
+
         var id = Guid.CreateVersion7();
         await using (var insert = new NpgsqlCommand(
             "insert into device_management.devices (id, tenant_id, store_id, public_key, status, enrolled_at, ring, update_status) " +
