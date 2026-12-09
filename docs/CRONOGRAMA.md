@@ -158,11 +158,11 @@ está na loja.
 - [x] **Fechamento do dia**: tela com os dias conferidos (bateu ou as diferenças venda a venda, explicadas) e os dias passados de lojas ativas que ainda não fecharam; caixa esquecido aberto de um dia anterior é fechado sozinho pelo Store Edge depois de 20 h (`Edge:AutoCloseAfterHours`), sem contagem e marcado como automático, e a nuvem registra assim — o manifesto do dia deixa de ficar preso
 - [x] **Saúde da rede**: cada Store Edge manda no check-in (a cada 15 min) um resumo dos SLIs — nível de degradação, fila não confirmada e a mensagem mais antiga, p95 do fechamento de venda e notas em contingência na última hora (lidos do mesmo histograma que vai por OTLP), idade do preço — e o Admin mostra por loja contra os limites (sem contato > 35 min, fila > 15 min, p95 > 2 s, preço > 30 min), piores primeiro
 
-## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas
+## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas · **concluída**
 
-- [ ] Validar o XML da NFC-e e da NF-e contra o XSD oficial vigente, incluindo o grupo IBS/CBS (NT 2025.002), no CI
-- [ ] Pré-visualização da DANFE no Admin a partir do XML guardado
-- [ ] Inutilização e cancelamento acionáveis pelo Admin, com motivo e prazo da UF
+- [x] **XSD oficial no CI**: PL 010i v1.02 (NT 2025.002 v1.60, IBS/CBS; publicado em 07/12/2026) e o pacote do evento de cancelamento, versionados sem alteração em `tests/RetailFlow.UnitTests/Fiscal/Schemas`; validam a NFC-e (normal e contingência), a NF-e de devolução e o evento de cancelamento. A validação achou um erro real: o grupo `IBSCBSTot` estava incompleto (faltavam `gIBSUF`/`gIBSMun`, diferimento, devolução de tributo e créditos presumidos) e foi corrigido — ⏳ o esquema da inutilização não vem nos pacotes recentes e ainda não é validado
+- [x] **DANFE no Admin** (`/notas`): busca por chave ou número e situação, paginada; o DANFE sai do XML arquivado (NFC-e no formato de cupom, NF-e simplificada), com carimbo de homologação, contingência e cancelada, e QR code gerado no servidor (QRCoder, MIT)
+- [x] **Cancelamento e inutilização pelo Admin** (`/notas` e `/inutilizacao`): assinados na cloud com o A1 do cofre, enviados ao web service do modelo, arquivados com o protocolo antes de mudar o índice; justificativa de 15 a 255 caracteres, janela da UF (`FiscalDeadlines:NfceCancellationMinutes`, NF-e 24 h), números já usados recusados antes da SEFAZ; só papel `admin`, conferido no Gateway e no próprio Fiscal (ADR-0006) — ⏳ sem o A1 no cofre de dev, a tela recusa com a explicação; o envio real à SEFAZ espera o certificado da Fase 13
 
 ## Fase 12 — Resiliência que falta · 2 a 3 semanas
 
