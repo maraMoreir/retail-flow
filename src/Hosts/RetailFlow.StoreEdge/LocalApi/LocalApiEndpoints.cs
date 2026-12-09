@@ -65,7 +65,7 @@ internal static class LocalApiEndpoints
 {
     public const string SaleCompletedType = "sale.completed.v1";
     public const string SessionOpenedType = "cash_session.opened.v1";
-    public const string SessionClosedType = "cash_session.closed.v1";
+    public const string SessionClosedType = Cashier.ForgottenTills.ClosedType;
     public const string ReturnCompletedType = "return.completed.v1";
     public const string ExchangeCompletedType = "exchange.completed.v1";
 

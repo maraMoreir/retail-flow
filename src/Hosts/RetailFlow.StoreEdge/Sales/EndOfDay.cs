@@ -15,7 +15,8 @@ namespace RetailFlow.StoreEdge.Sales;
 /// aside, so one bad sale does not hold the queue - and nothing else would notice.
 ///
 /// A day is over when it is in the past and no register is still working on it (a till
-/// open past midnight keeps yesterday open). The manifest goes through the outbox, behind
+/// open past midnight keeps yesterday open, until <see cref="ForgottenTills"/> closes it).
+/// The manifest goes through the outbox, behind
 /// every message of the day; it is enqueued in the same transaction that marks the day as
 /// sent, so a crash sends it once or not yet, never twice and never not at all.
 /// </summary>
@@ -24,6 +25,7 @@ internal sealed partial class EndOfDay(
     EdgeCashSessions sessions,
     LocalOutbox outbox,
     LocalDatabase db,
+    ForgottenTills forgotten,
     IOptions<EdgeOptions> options,
     TimeProvider time,
     ILogger<EndOfDay> logger) : BackgroundService
@@ -53,6 +55,7 @@ internal sealed partial class EndOfDay(
     public async Task<int> RunOnceAsync(CancellationToken cancellationToken = default)
     {
         var today = DateOnly.FromDateTime(time.GetLocalNow().DateTime);
+        await forgotten.CloseAsync(today, cancellationToken); // a forgotten till must not hold its day open forever
         var working = await sessions.ActiveBusinessDatesAsync(cancellationToken);
         var sent = 0;
         foreach (var day in await sales.UnsentDaysAsync(today, cancellationToken))

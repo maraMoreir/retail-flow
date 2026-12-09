@@ -63,6 +63,22 @@ internal sealed class EdgeCashSessions(LocalDatabase database)
         return found;
     }
 
+    /// <summary>Every session still open or being counted, on any register.</summary>
+    public async Task<IReadOnlyList<Loaded>> ActiveAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document, version FROM cash_sessions WHERE status IN ('Open', 'Closing')";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<Loaded>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            found.Add(new Loaded(CashSession.Restore(EdgeJson.Read<CashSessionSnapshot>(reader.GetString(0))), reader.GetInt64(1)));
+        }
+
+        return found;
+    }
+
     /// <summary>A session in any state - the till retrying a close finds it closed, not missing.</summary>
     public async Task<Loaded?> GetAsync(CashSessionId id, CancellationToken cancellationToken = default)
     {

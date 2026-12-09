@@ -148,27 +148,5 @@ internal sealed class CashDrawer(EdgeCashSessions sessions, LocalOutbox outbox, 
     private static CashClosedResponse Closed(CashSession session) => new(
         session.Id.Value, session.Register.Value, session.BusinessDate.Value, session.ClosedAt!.Value, session.Justification, Lines(session.Counts));
 
-    /// <summary>
-    /// What the cloud replays on its copy of the session: the movements, the declaration
-    /// and the close. Not the expected figures - the cloud has its own, from the sales and
-    /// returns it received, and a difference between the two is what the day's audit is for.
-    /// </summary>
-    private static string CloudPayload(CashSession session) => JsonSerializer.Serialize(new
-    {
-        sessionId = session.Id.Value,
-        registerId = session.Register.Value,
-        businessDate = session.BusinessDate.Value,
-        movements = session.Movements.Select(m => new
-        {
-            kind = m.Kind == CashMovementKind.Withdrawal ? "withdrawal" : "supply",
-            amount = m.Amount.Amount,
-            reason = m.Reason,
-            authorizedBy = m.AuthorizedBy,
-            occurredAt = m.OccurredAt,
-        }),
-        declared = session.Counts.ToDictionary(c => TenderCodes.Of(c.Method), c => c.Declared),
-        countedAt = session.CountedAt,
-        closedAt = session.ClosedAt,
-        justification = session.Justification,
-    }, Json);
+    private static string CloudPayload(CashSession session) => ForgottenTills.ClosedPayload(session);
 }

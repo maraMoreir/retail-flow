@@ -51,6 +51,13 @@ internal sealed class EdgeOptions
     /// </summary>
     public decimal CashTolerance { get; init; } = 5m;
 
+    /// <summary>
+    /// A till from a past business day open this long is closed automatically, without a
+    /// count (ADR-0018). Long enough for a shift that runs past midnight; short enough that
+    /// the next morning's shift and the day's manifest are not held up.
+    /// </summary>
+    public int AutoCloseAfterHours { get; init; } = 20;
+
     /// <summary>How long a till waits on the cloud to identify a customer before falling back to the cache.</summary>
     public TimeSpan CustomerLookupTimeout { get; init; } = TimeSpan.FromSeconds(2);
 }
