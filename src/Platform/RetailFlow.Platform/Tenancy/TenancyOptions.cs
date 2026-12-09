@@ -4,6 +4,7 @@ using RetailFlow.SharedKernel.Identity;
 
 namespace RetailFlow.Platform.Tenancy;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "The configuration vocabulary: Tenancy:Mode is Single or Multi.")]
 public enum TenancyMode
 {
     /// <summary>One chain per deployment: the tenant is configuration, and a token naming another one is refused.</summary>

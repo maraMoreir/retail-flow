@@ -12,6 +12,7 @@ namespace RetailFlow.IntegrationTests.Tenancy;
 /// no tenant sees nothing and writes nothing; the setting dies with its transaction, so a
 /// pooled connection does not carry one tenant into the next caller.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "xUnit disposes it through IAsyncLifetime.DisposeAsync.")]
 public sealed class RowLevelSecurityTests : IAsyncLifetime
 {
     private const string AppRole = "retailflow_app";
