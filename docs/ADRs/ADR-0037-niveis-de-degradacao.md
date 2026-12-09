@@ -26,7 +26,8 @@ O operador precisa ver, na tela, em que nível está e o que não pode prometer 
 - Nível 2 está implementado (contingência com histerese e `FiscalTransmissionWorker`).
 - Nível 3: o `NumberRangeStore` já cede o topo da faixa do Edge para um terminal de
   emergência; o terminal em si não existe.
-- O nível como conceito explícito e visível na tela não existe.
+- Níveis 0, 1 e 2 são estado nomeado: `CloudLink` (no módulo `Sync`, o único que sabe se há rede) diz se a nuvem respondeu no último ciclo, o `ContingencyController` diz se a SEFAZ respondeu, e `GET /local/v1/status` compõe o nível, as condições ativas e a fila à espera da nuvem. Nada que vende lê esse estado.
+- O app do caixa mostra o nível no topo e, ao clicar, o que funciona e o que não prometer ao cliente. O nível 3 é conclusão do próprio caixa: o `/status` não respondeu.
 
 ## Por quê
 

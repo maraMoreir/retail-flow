@@ -147,7 +147,7 @@ está na loja.
 - [x] Cupom: pré-visualização da DANFE NFC-e e aviso claro quando a venda saiu em contingência — ⏳ impressão ESC/POS pela impressora da loja (hoje, a impressão do navegador) e o QR Code desenhado no cupom
 - [x] Sangria, suprimento e fechamento com conferência cega
 - [x] Devolução e troca no balcão (F7): a venda é achada pela chave da NFC-e ou pelo número do cupom; devolução parcial por item e motivo, gerente acima do limite, estorno no cartão/Pix pelo TEF e o resto em dinheiro; na troca o crédito paga a venda nova. A NF-e de devolução continua emitida pela nuvem — ⏳ estorno não confirmado pela operadora fica devido e a retaguarda conclui
-- [ ] Indicador permanente de "online / offline / contingência" (ADR-0037), sem bloquear a venda — parcial: a tela mostra se o servidor da loja responde e se a última NFC-e saiu em contingência; falta o estado do link com a nuvem
+- [x] Indicador permanente do nível da loja (ADR-0037), sem bloquear a venda: tudo no ar, nuvem inalcançável, SEFAZ fora ou servidor da loja fora; um clique mostra o que funciona, o que não prometer ao cliente e quantos registros esperam a nuvem
 
 **Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
 
