@@ -1,0 +1,45 @@
+using RetailFlow.StoreEdge.Fiscal;
+using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Sync;
+
+namespace RetailFlow.StoreEdge.LocalApi;
+
+internal sealed record CloudStatus(string State, DateTimeOffset? LastContact, DateTimeOffset? LastAttempt, string? Problem);
+
+internal sealed record OutboxStatus(long Pending, DateTimeOffset? OldestAt);
+
+/// <summary>
+/// The store's degradation level (ADR-0037) as the till shows it: 0 everything up, 1 the
+/// cloud out of reach, 2 SEFAZ out (NFC-e in contingency). Both at once answer 2 with both
+/// conditions named. Level 3 - this Edge down - is what the till concludes when this route
+/// does not answer at all.
+/// </summary>
+internal sealed record StoreStatusResponse(int Level, IReadOnlyList<string> Conditions, CloudStatus Cloud, bool SefazContingency, OutboxStatus Outbox);
+
+internal static class StoreStatus
+{
+    public const string CloudUnreachable = "cloud_unreachable";
+    public const string SefazContingency = "sefaz_contingency";
+
+    /// <summary>
+    /// Read-only and cheap: the till polls it. Nothing that sells reads this - a sale behaves
+    /// the same at every level, which is the point of the levels.
+    /// </summary>
+    public static async Task<IResult> GetAsync(CloudLink link, ContingencyController contingency, LocalOutbox outbox, CancellationToken ct)
+    {
+        var cloud = link.Current;
+        var inContingency = contingency.Current == EmissionType.OfflineContingency;
+
+        var conditions = new List<string>();
+        if (cloud.State == CloudLinkState.Offline) conditions.Add(CloudUnreachable);
+        if (inContingency) conditions.Add(SefazContingency);
+        var level = inContingency ? 2 : cloud.State == CloudLinkState.Offline ? 1 : 0;
+
+        return Results.Ok(new StoreStatusResponse(
+            level,
+            conditions,
+            new CloudStatus(cloud.State.ToString().ToLowerInvariant(), cloud.LastContact, cloud.LastAttempt, cloud.Problem),
+            inContingency,
+            new OutboxStatus(await outbox.PendingCountAsync(ct), await outbox.OldestPendingAtAsync(ct))));
+    }
+}

@@ -40,8 +40,11 @@ internal sealed partial class CloudSyncWorker(
     IHttpClientFactory httpClients,
     IOptions<EdgeOptions> options,
     TimeProvider time,
-    ILogger<CloudSyncWorker> logger) : BackgroundService
+    ILogger<CloudSyncWorker> logger,
+    CloudLink? link = null) : BackgroundService
 {
+    private readonly CloudLink _link = link ?? new CloudLink(time);
+
     public const string HttpClientName = "gateway";
     public const string SyncPath = "api/edge/v1/sync";
     public const string CatalogPath = "api/edge/v1/catalog";
@@ -62,7 +65,7 @@ internal sealed partial class CloudSyncWorker(
     {
         await Guard(() => PushOnceAsync(cancellationToken), "push");
         BusinessMetrics.OutboxBacklog(await outbox.PendingCountAsync(cancellationToken));
-        await Guard(() => PullCatalogAsync(cancellationToken), "catalog");
+        if (!await Guard(() => PullCatalogAsync(cancellationToken), "catalog")) _link.Failed("unreachable");
         await Guard(() => LeaseIfLowAsync(cancellationToken), "lease");
         await Guard(() => ArchiveOnceAsync(cancellationToken), "archive");
     }
@@ -160,7 +163,13 @@ internal sealed partial class CloudSyncWorker(
         var since = await catalog.WatermarkAsync(cancellationToken);
         var path = since is null ? CatalogPath : $"{CatalogPath}?since={Uri.EscapeDataString(since)}";
         using var response = await httpClients.CreateClient(HttpClientName).GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
-        if (!response.IsSuccessStatusCode) return false;
+        if (!response.IsSuccessStatusCode)
+        {
+            _link.Failed($"http_{(int)response.StatusCode}"); // the gateway answered, the cloud behind it did not
+            return false;
+        }
+
+        _link.Answered();
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified)
         {
             BusinessMetrics.CatalogApplied(time.GetUtcNow()); // nothing new: the replica is current as of now
@@ -195,15 +204,21 @@ internal sealed partial class CloudSyncWorker(
         return true;
     }
 
-    private async Task Guard(Func<Task> step, string name)
+    /// <summary>Runs one step; false when the cloud could not be reached at all.</summary>
+    private async Task<bool> Guard(Func<Task> step, string name)
     {
         try
         {
             await step();
         }
-        catch (Exception ex) when (LinkFailure.Is(ex) || ex is TaskCanceledException or System.Text.Json.JsonException)
+        catch (Exception ex) when (LinkFailure.Is(ex) || ex is TaskCanceledException)
         {
             LogStepOffline(logger, name);
+            return false;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            LogStepOffline(logger, name); // it answered, with something unreadable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -213,6 +228,8 @@ internal sealed partial class CloudSyncWorker(
             // retried every cycle and the error stays visible in the logs until it is fixed.
             LogStepFailed(logger, ex, name);
         }
+
+        return true;
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Sync step {Step} failed; the store keeps selling and the step is retried next cycle")]

@@ -85,6 +85,17 @@ internal sealed class LocalOutbox(LocalDatabase database)
         return pending;
     }
 
+    /// <summary>When the oldest message the cloud has not confirmed was written - how long the store has been on its own.</summary>
+    public async Task<DateTimeOffset?> OldestPendingAtAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT min(occurred_at) FROM outbox_messages WHERE confirmed_at IS NULL";
+        return await command.ExecuteScalarAsync(cancellationToken) is string at
+            ? DateTimeOffset.Parse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+            : null;
+    }
+
     public async Task<long> PendingCountAsync(CancellationToken cancellationToken = default)
     {
         await using var connection = await database.OpenAsync(cancellationToken);
