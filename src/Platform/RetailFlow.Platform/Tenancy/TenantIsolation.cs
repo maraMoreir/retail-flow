@@ -28,6 +28,12 @@ public static class TenantIsolation
 
         await using var connection = await owner.OpenConnectionAsync(cancellationToken);
 
+        // Every host runs this at startup, often at once: role and grant changes collide
+        // ("tuple concurrently updated"). One transaction, serialised by a transaction-level
+        // advisory lock - which, unlike a session lock, survives PgBouncer transaction pooling.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await Execute(connection, "select pg_advisory_xact_lock(hashtext('retailflow.tenant_isolation'))", cancellationToken);
+
         // The role: a login without superuser, BYPASSRLS or ownership - the policies bind it.
         await using (var exists = new NpgsqlCommand("select 1 from pg_roles where rolname = @r", connection))
         {
@@ -104,6 +110,8 @@ public static class TenantIsolation
                     with check (tenant_id = nullif(current_setting('{TenantDatabase.Setting}', true), '')::uuid);
                 """, cancellationToken);
         }
+
+        await transaction.CommitAsync(cancellationToken);
     }
 
     private static (string Schema, string Name) Split(string table)
