@@ -36,6 +36,38 @@ public sealed record CatalogFilter
 
 public sealed record EnrollmentToken(string Token, DateTimeOffset ExpiresAt);
 
+public sealed record StoreRow(
+    Guid Id, string Code, string Name, string Document, string StateCode, string TimeZone, string DayStart, bool Active, bool Pilot,
+    int Devices, DateTimeOffset? LastSeen);
+
+public sealed record StoreDirectory(IReadOnlyList<StoreRow> Stores, IReadOnlyList<Guid> Unregistered);
+
+/// <summary>The store form; everything a string so the screen can hold what the person typed.</summary>
+public sealed class StoreForm
+{
+    public Guid Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Document { get; set; } = string.Empty;
+    public string StateCode { get; set; } = "SP";
+    public string TimeZone { get; set; } = "America/Sao_Paulo";
+    public string DayStart { get; set; } = "06:00";
+    public bool Active { get; set; } = true;
+    public bool Pilot { get; set; }
+
+    public static StoreForm From(StoreRow s) => new()
+    {
+        Id = s.Id, Code = s.Code, Name = s.Name, Document = s.Document, StateCode = s.StateCode,
+        TimeZone = s.TimeZone, DayStart = s.DayStart, Active = s.Active, Pilot = s.Pilot,
+    };
+}
+
+/// <summary>A refusal the screen can explain: the API's problem title.</summary>
+public sealed class GatewayRefusalException(string code, string? detail) : Exception(detail ?? code)
+{
+    public string Code { get; } = code;
+}
+
 /// <summary>
 /// Everything the Admin reads or changes, through the API Gateway like any other client
 /// (C4: the Admin references no module and opens no database).
@@ -77,6 +109,27 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
 
         return await http.GetFromJsonAsync<CatalogPage>($"api/admin/v1/catalog/products?{string.Join('&', query)}", ct)
             ?? new CatalogPage(0, 0, 0, 0, 0, 1, pageSize, []);
+    }
+
+    public async Task<StoreDirectory> StoresAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<StoreDirectory>("api/admin/v1/stores", ct) ?? new StoreDirectory([], []);
+
+    public async Task SaveStoreAsync(StoreForm store, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        using var response = await http.PutAsJsonAsync($"api/admin/v1/stores/{store.Id}", new
+        {
+            store.Code, store.Name, store.Document, store.StateCode, store.TimeZone, store.DayStart, store.Active, store.Pilot,
+        }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
     }
 
     public async Task<IReadOnlyList<DivergenceRow>> DivergencesAsync(CancellationToken ct = default) =>
