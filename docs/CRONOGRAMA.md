@@ -155,7 +155,7 @@ está na loja.
 
 - [x] **Lojas**: cadastro (`shared.stores`: código, nome, CNPJ com dígito verificador, UF), fuso, início do dia comercial, loja piloto (os Edges da loja mudam de anel na hora, e um Edge registrado depois já entra no piloto); lojas que têm dispositivo e não têm cadastro aparecem para cadastrar — ⏳ o Edge ainda lê fuso e início do dia da própria configuração, até existir o canal de parâmetros do ADR-0032
 - [x] **Integração ERP**: capacidades declaradas pelo adaptador e o modo de cada cadastro, até onde cada um foi lido (marca d'água em palavras), resultado do último ciclo por entidade (itens ou o erro), vendas enviadas hoje, busca no De-Para por código do ERP ou id interno, e "rodar um ciclo agora" (um ciclo por vez: o timer e o botão não leem a mesma marca d'água em paralelo) — ⏳ o último ciclo fica em memória no conector; some se ele reiniciar
-- [ ] **Fechamento do dia**: auditoria venda a venda (`sales.day_audits`) e fechamento automático por tempo (o agregado já tem `AutoClose`)
+- [x] **Fechamento do dia**: tela com os dias conferidos (bateu ou as diferenças venda a venda, explicadas) e os dias passados de lojas ativas que ainda não fecharam; caixa esquecido aberto de um dia anterior é fechado sozinho pelo Store Edge depois de 20 h (`Edge:AutoCloseAfterHours`), sem contagem e marcado como automático, e a nuvem registra assim — o manifesto do dia deixa de ficar preso
 - [ ] **Saúde da rede**: os SLIs que a telemetria já mede (fechamento de venda p95, contingência, backlog da outbox, idade do preço) por loja
 
 ## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas
