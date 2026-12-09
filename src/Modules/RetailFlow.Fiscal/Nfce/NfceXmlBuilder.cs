@@ -197,12 +197,30 @@ public static class NfceXmlBuilder
                 E("vNF", Money(doc.Total)),
                 approximate > 0m ? E("vTotTrib", Money(approximate)) : null),
             hasIbsCbs
-                ? new XElement(Ns + "IBSCBSTot",
-                    E("vBCIBSCBS", Money(doc.Items.Sum(i => i.Taxes.Taxes.Where(t => t.Tax == TaxEngine.CbsTax).Sum(t => t.Base)))),
-                    new XElement(Ns + "gIBS", E("vIBS", Money(Sum(TaxEngine.IbsStateTax) + Sum(TaxEngine.IbsMunicipalTax)))),
-                    new XElement(Ns + "gCBS", E("vCBS", Money(Sum(TaxEngine.CbsTax)))))
+                ? IbsCbsTotals(
+                    doc.Items.Sum(i => i.Taxes.Taxes.Where(t => t.Tax == TaxEngine.CbsTax).Sum(t => t.Base)),
+                    Sum(TaxEngine.IbsStateTax), Sum(TaxEngine.IbsMunicipalTax), Sum(TaxEngine.CbsTax))
                 : null);
     }
+
+    /// <summary>
+    /// IBSCBSTot as the layout in force has it (PL 010i, TIBSCBSMonoTot): IBS split into its
+    /// state and municipal parts, each with deferral and tax refund, then the presumed
+    /// credits. Retail sales here have no deferral, refund or presumed credit, so those are
+    /// zero - present because the schema requires them, not because they were computed.
+    /// </summary>
+    internal static XElement IbsCbsTotals(decimal taxBase, decimal ibsState, decimal ibsMunicipal, decimal cbs) =>
+        new(Ns + "IBSCBSTot",
+            E("vBCIBSCBS", Money(taxBase)),
+            new XElement(Ns + "gIBS",
+                new XElement(Ns + "gIBSUF", E("vDif", Money(0m)), E("vDevTrib", Money(0m)), E("vIBSUF", Money(ibsState))),
+                new XElement(Ns + "gIBSMun", E("vDif", Money(0m)), E("vDevTrib", Money(0m)), E("vIBSMun", Money(ibsMunicipal))),
+                E("vIBS", Money(ibsState + ibsMunicipal)),
+                E("vCredPres", Money(0m)),
+                E("vCredPresCondSus", Money(0m))),
+            new XElement(Ns + "gCBS",
+                E("vDif", Money(0m)), E("vDevTrib", Money(0m)), E("vCBS", Money(cbs)),
+                E("vCredPres", Money(0m)), E("vCredPresCondSus", Money(0m))));
 
     private static XElement Pag(NfceDocument doc) => new(Ns + "pag",
         doc.Payments.Select(p => new XElement(Ns + "detPag",

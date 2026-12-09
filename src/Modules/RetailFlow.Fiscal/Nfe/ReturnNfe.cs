@@ -249,10 +249,9 @@ public static class ReturnNfeBuilder
                 E("vNF", Money(products - discounts)),
                 approximate > 0m ? E("vTotTrib", Money(approximate)) : null),
             hasIbsCbs
-                ? new XElement(Ns + "IBSCBSTot",
-                    E("vBCIBSCBS", Money(dets.Sum(d => d.Descendants(Ns + "gIBSCBS").Elements(Ns + "vBC").Sum(e => decimal.Parse(e.Value, CultureInfo.InvariantCulture))))),
-                    new XElement(Ns + "gIBS", E("vIBS", Money(All("vIBS")))),
-                    new XElement(Ns + "gCBS", E("vCBS", Money(All("vCBS")))))
+                ? NfceXmlBuilder.IbsCbsTotals(
+                    dets.Sum(d => d.Descendants(Ns + "gIBSCBS").Elements(Ns + "vBC").Sum(e => decimal.Parse(e.Value, CultureInfo.InvariantCulture))),
+                    All("vIBSUF"), All("vIBSMun"), All("vCBS"))
                 : null);
     }
 
