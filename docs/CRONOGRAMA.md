@@ -154,7 +154,7 @@ está na loja.
 ## Fase 10 — Admin completo · 3 a 4 semanas · **em andamento**
 
 - [x] **Lojas**: cadastro (`shared.stores`: código, nome, CNPJ com dígito verificador, UF), fuso, início do dia comercial, loja piloto (os Edges da loja mudam de anel na hora, e um Edge registrado depois já entra no piloto); lojas que têm dispositivo e não têm cadastro aparecem para cadastrar — ⏳ o Edge ainda lê fuso e início do dia da própria configuração, até existir o canal de parâmetros do ADR-0032
-- [ ] **Integração ERP**: capacidades de cada cliente, marca d'água e último ciclo por entidade, De-Para, rodar um ciclo agora
+- [x] **Integração ERP**: capacidades declaradas pelo adaptador e o modo de cada cadastro, até onde cada um foi lido (marca d'água em palavras), resultado do último ciclo por entidade (itens ou o erro), vendas enviadas hoje, busca no De-Para por código do ERP ou id interno, e "rodar um ciclo agora" (um ciclo por vez: o timer e o botão não leem a mesma marca d'água em paralelo) — ⏳ o último ciclo fica em memória no conector; some se ele reiniciar
 - [ ] **Fechamento do dia**: auditoria venda a venda (`sales.day_audits`) e fechamento automático por tempo (o agregado já tem `AutoClose`)
 - [ ] **Saúde da rede**: os SLIs que a telemetria já mede (fechamento de venda p95, contingência, backlog da outbox, idade do preço) por loja
 
