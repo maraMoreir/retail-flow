@@ -1,3 +1,4 @@
+using RetailFlow.SharedKernel.Identity;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -9,9 +10,10 @@ namespace RetailFlow.StoreCatalog.Persistence;
 public sealed record CatalogFeed(long Watermark, IReadOnlyList<ReplicaProduct> Products, IReadOnlyList<ReplicaPriceRule> Rules);
 
 /// <summary>The replica's own connection pool - a singleton, so its writer is too.</summary>
-public sealed class StoreCatalogDataSource(NpgsqlDataSource source)
+public sealed class StoreCatalogDataSource(RetailFlow.Platform.Tenancy.TenantDatabase database)
 {
-    public NpgsqlDataSource Source { get; } = source;
+    /// <summary>A tenant's transactions: <c>SET LOCAL app.tenant_id</c> first, so row-level security binds (ADR-0014).</summary>
+    public RetailFlow.Platform.Tenancy.TenantSource For(TenantId tenant) => database.For(tenant);
 }
 
 /// <summary>
@@ -33,8 +35,8 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(change);
         var now = time.GetUtcNow();
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(change.TenantId)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
 
         foreach (var p in change.Products)
         {
@@ -71,8 +73,8 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
     public async Task CompleteSnapshotAsync(CatalogSnapshotCompletedV1 snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(snapshot.TenantId)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
         await ExecAsync(connection, tx, """
             update store_catalog.price_rules set active = false, change_seq = nextval('store_catalog.change_seq')
             where tenant_id = $1 and active and product_code in (
@@ -95,15 +97,17 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
     public async Task CompletePriceSnapshotAsync(PriceSnapshotCompletedV1 snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(snapshot.TenantId)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
         await using var command = new NpgsqlCommand("""
             update store_catalog.price_rules set active = false, change_seq = nextval('store_catalog.change_seq')
             where tenant_id = $1 and source = $2 and active and not (id = any($3))
-            """, connection);
+            """, connection, tx);
         command.Parameters.Add(new NpgsqlParameter { Value = snapshot.TenantId });
         command.Parameters.Add(new NpgsqlParameter { Value = snapshot.Source });
         command.Parameters.Add(new NpgsqlParameter { Value = snapshot.RuleIds.ToArray() });
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await scoped.CommitAsync(cancellationToken);
     }
 
     private static async Task ExecAsync(NpgsqlConnection connection, NpgsqlTransaction tx, string sql, CancellationToken cancellationToken, params object?[] values)

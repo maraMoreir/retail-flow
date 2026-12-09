@@ -145,7 +145,7 @@ public static class DependencyInjection
     {
         services.AddDbContext<CustomersDbContext>(db => db.UseNpgsql(connectionString, npgsql => npgsql
             .MigrationsHistoryTable(MigrationsHistoryTable, CustomersDbContext.Schema)));
-        services.AddSingleton(new CustomersDataSource(Npgsql.NpgsqlDataSource.Create(connectionString)));
+        services.AddSingleton(sp => new CustomersDataSource(sp.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>()));
         services.AddSingleton(DocumentFingerprint.FromSecret(fingerprintKey));
         services.AddSingleton<CustomerStore>();
         return services;

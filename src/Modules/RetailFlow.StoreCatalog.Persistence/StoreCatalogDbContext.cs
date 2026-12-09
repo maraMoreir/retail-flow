@@ -134,7 +134,7 @@ public static class DependencyInjection
     {
         services.AddDbContext<StoreCatalogDbContext>(db => db.UseNpgsql(connectionString, npgsql => npgsql
             .MigrationsHistoryTable(MigrationsHistoryTable, StoreCatalogDbContext.Schema)));
-        services.AddSingleton(new StoreCatalogDataSource(Npgsql.NpgsqlDataSource.Create(connectionString)));
+        services.AddSingleton(sp => new StoreCatalogDataSource(sp.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>()));
         services.AddSingleton<CatalogReplica>();
         services.AddScoped<CatalogFeedReader>();
         return services;

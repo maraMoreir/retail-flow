@@ -1,3 +1,4 @@
+using RetailFlow.SharedKernel.Identity;
 using RetailFlow.Api.Devices;
 
 namespace RetailFlow.Api.Stores;
@@ -68,7 +69,7 @@ internal sealed class NetworkHealth(DeviceDataSource db)
 
     public async Task<IReadOnlyList<StoreHealthView>> ListAsync(Guid tenant, CancellationToken ct = default)
     {
-        await using var command = db.Source.CreateCommand("""
+        await using var command = db.For(TenantId.From(tenant)).CreateCommand("""
             select d.store_id, s.code, s.name, coalesce(s.pilot, false), d.id, d.current_version, d.last_seen,
                    h.reported_at, h.level, h.outbox_pending, h.oldest_pending_at, h.sales_last_hour, h.sale_close_p95_seconds,
                    h.contingency_last_hour, h.price_applied_at

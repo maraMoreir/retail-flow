@@ -1,3 +1,4 @@
+using RetailFlow.SharedKernel.Identity;
 using Npgsql;
 using RetailFlow.Api.Devices;
 using RetailFlow.DeviceManagement;
@@ -52,7 +53,7 @@ internal sealed class StoreDirectory(DeviceDataSource db)
     public async Task<StoreDirectoryView> ListAsync(Guid tenant, CancellationToken ct = default)
     {
         var stores = new List<StoreView>();
-        await using (var command = db.Source.CreateCommand("""
+        await using (var command = db.For(TenantId.From(tenant)).CreateCommand("""
             select s.id, s.code, s.name, s.document, s.state_code, s.time_zone, s.day_start, s.is_active, s.pilot,
                    count(d.id) filter (where d.status = 'Active'), max(d.last_seen)
             from shared.stores s
@@ -74,7 +75,7 @@ internal sealed class StoreDirectory(DeviceDataSource db)
         }
 
         var unregistered = new List<Guid>();
-        await using (var command = db.Source.CreateCommand("""
+        await using (var command = db.For(TenantId.From(tenant)).CreateCommand("""
             select distinct d.store_id from device_management.devices d
             where d.tenant_id = $1 and not exists (select 1 from shared.stores s where s.tenant_id = d.tenant_id and s.id = d.store_id)
             order by 1
@@ -91,8 +92,8 @@ internal sealed class StoreDirectory(DeviceDataSource db)
     /// <summary>Creates or updates the store, and moves its devices into or out of the pilot ring, in one transaction. False when the code is another store's.</summary>
     public async Task<bool> SaveAsync(Guid tenant, StoreRecord store, CancellationToken ct = default)
     {
-        await using var connection = await db.Source.OpenConnectionAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
+        await using var scoped = await db.For(TenantId.From(tenant)).BeginAsync(ct);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
 
         await using (var taken = new NpgsqlCommand("select 1 from shared.stores where tenant_id = $1 and code = $2 and id <> $3", connection, tx))
         {

@@ -22,6 +22,7 @@ using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
 using RetailFlow.DeviceManagement.Contracts;
 using RetailFlow.Platform;
+using RetailFlow.Platform.Tenancy;
 using Serilog;
 
 // Two-stage Serilog init: a minimal bootstrap logger captures anything that goes
@@ -56,7 +57,11 @@ try
 
     // The Api hosts sales, returns, cash, payments, the catalog and customer replicas and devices (C4).
     // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
-    var postgres = builder.Configuration.GetConnectionString("Postgres")!;
+    // The contexts connect as the application role when one is configured, so row-level
+    // security binds them, and scope every transaction to the request's tenant (ADR-0014).
+    var postgres = builder.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName) is { Length: > 0 } appConnection
+        ? appConnection
+        : builder.Configuration.GetConnectionString("Postgres")!;
     builder.Services
         .AddCashierPersistence(postgres)
         .AddSalesPersistence(postgres)
@@ -66,8 +71,16 @@ try
         .AddReturnsPersistence(postgres)
         .AddCustomersPersistence(postgres, builder.Configuration["Customers:FingerprintKey"]
             ?? throw new InvalidOperationException("Missing required configuration: Customers:FingerprintKey."));
-    builder.Services.AddSingleton<RequestContext>();
-    builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
+    builder.Services
+        .ScopeToTenant<RetailFlow.Cashier.Persistence.CashierDbContext>()
+        .ScopeToTenant<RetailFlow.Sales.Persistence.SalesDbContext>()
+        .ScopeToTenant<RetailFlow.Payments.Persistence.PaymentsDbContext>()
+        .ScopeToTenant<RetailFlow.StockLedger.Persistence.StockLedgerDbContext>()
+        .ScopeToTenant<RetailFlow.StoreCatalog.Persistence.StoreCatalogDbContext>()
+        .ScopeToTenant<RetailFlow.Returns.Persistence.ReturnsDbContext>()
+        .ScopeToTenant<RetailFlow.Customers.Persistence.CustomersDbContext>();
+    builder.Services.AddScoped<RequestContext>();
+    builder.Services.AddSingleton<DeviceDataSource>();
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.NetworkHealth>();
@@ -165,6 +178,14 @@ try
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.NetworkHealth>().EnsureSchemaAsync();
 
+    // Row-level security on every tenant table this host owns (ADR-0014). Partitions are
+    // reached through their parent, whose policy applies; they get one too, so a direct
+    // read of a partition is no way around it.
+    await RetailFlow.Platform.Tenancy.TenantIsolation.EnsureAsync(
+        app.Services.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
+        app.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName),
+        RetailFlow.Api.Tenancy.TenantTables.All);
+
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
@@ -178,6 +199,7 @@ try
     app.UseHttpsRedirection();
     app.UseAuthentication();
     app.UseAuthorization();
+    app.Use(TenantGate.Run); // the tenant from the token, or 403 - before any endpoint touches the database
 
     app.MapDeviceEndpoints(builder.Configuration);
     app.MapFleetEndpoints();
