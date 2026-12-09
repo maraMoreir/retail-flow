@@ -100,10 +100,16 @@ public sealed class ErpConnectorTests : IAsyncLifetime
         Assert.Equal((2L, 1L), (counts["Catalog"], counts["Customer"]));
 
         // By ERP code (any case, any part), by our id (pasted in any case), and narrowed to one entity; never another client's.
-        Assert.Equal([milk], (await _store.MappingsAsync(client, null, "leite", 50)).Select(m => m.InternalId));
-        Assert.Equal([milk], (await _store.MappingsAsync(client, null, milk.ToString().ToUpperInvariant(), 50)).Select(m => m.InternalId));
-        Assert.Equal(["C-0001"], (await _store.MappingsAsync(client, "Customer", null, 50)).Select(m => m.ErpCode));
-        Assert.Equal(3, (await _store.MappingsAsync(client, null, null, 50)).Count);
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, "leite", 0, 50)).Items.Select(m => m.InternalId));
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, milk.ToString().ToUpperInvariant(), 0, 50)).Items.Select(m => m.InternalId));
+        Assert.Equal(["C-0001"], (await _store.MappingsAsync(client, "Customer", null, 0, 50)).Items.Select(m => m.ErpCode));
+
+        // Paged: two per page gives 2 + 1, every page knows the total, and a page past the end is empty but still counts.
+        var first = await _store.MappingsAsync(client, null, null, 0, 2);
+        var second = await _store.MappingsAsync(client, null, null, 2, 2);
+        var beyond = await _store.MappingsAsync(client, null, null, 10, 2);
+        Assert.Equal((2, 3L, 1, 3L, 0, 3L), (first.Items.Count, first.Total, second.Items.Count, second.Total, beyond.Items.Count, beyond.Total));
+        Assert.Empty(first.Items.Select(m => m.ErpCode).Intersect(second.Items.Select(m => m.ErpCode)));
     }
 
     [Fact]

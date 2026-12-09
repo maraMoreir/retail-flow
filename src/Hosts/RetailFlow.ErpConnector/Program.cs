@@ -95,10 +95,14 @@ app.MapGet("/erp/v1/integration", async (Guid tenant, ErpClients clients, ErpSto
     });
 });
 
-app.MapGet("/erp/v1/integration/mappings", async (Guid tenant, string? entity, string? q, ErpStore store, CancellationToken ct) =>
-    (await store.MappingsAsync(TenantId.From(tenant), string.IsNullOrWhiteSpace(entity) ? null : entity,
-        string.IsNullOrWhiteSpace(q) ? null : q.Trim(), 50, ct))
-    .Select(m => new { m.Entity, m.ErpCode, m.InternalId, m.CreatedAt }));
+app.MapGet("/erp/v1/integration/mappings", async (Guid tenant, string? entity, string? q, int? page, int? pageSize, ErpStore store, CancellationToken ct) =>
+{
+    var size = Math.Clamp(pageSize ?? 20, 1, 100);
+    var number = Math.Max(1, page ?? 1);
+    var (items, total) = await store.MappingsAsync(TenantId.From(tenant), string.IsNullOrWhiteSpace(entity) ? null : entity,
+        string.IsNullOrWhiteSpace(q) ? null : q.Trim(), (number - 1) * size, size, ct);
+    return new { page = number, pageSize = size, total, items = items.Select(m => new { m.Entity, m.ErpCode, m.InternalId, m.CreatedAt }) };
+});
 
 app.MapPost("/erp/v1/integration/cycle", async (Guid tenant, ErpClients clients, SyncOrchestrator sync, CancellationToken ct) =>
 {

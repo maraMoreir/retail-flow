@@ -216,23 +216,39 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
         return counts;
     }
 
-    /// <summary>The De-Para, searched by ERP code or internal id; newest first, at most <paramref name="limit"/> rows.</summary>
-    public async Task<IReadOnlyList<(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt)>> MappingsAsync(
-        TenantId client, string? entity, string? search, int limit, CancellationToken cancellationToken = default)
+    /// <summary>One page of the De-Para, searched by ERP code or internal id, newest first, and how many match in all.</summary>
+    public async Task<(IReadOnlyList<(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt)> Items, long Total)> MappingsAsync(
+        TenantId client, string? entity, string? search, int skip, int take, CancellationToken cancellationToken = default)
     {
         await using var command = db.CreateCommand(
-            "select entity, erp_code, internal_id, created_at from erp_integration.mappings " +
+            "select entity, erp_code, internal_id, created_at, count(*) over () from erp_integration.mappings " +
             "where tenant_id = $1 and ($2::text is null or entity = $2) " +
             "and ($3::text is null or erp_code ilike '%' || $3 || '%' or internal_id::text like lower($3) || '%') " +
-            "order by created_at desc limit $4");
+            "order by created_at desc, erp_code offset $4 limit $5");
         command.Parameters.AddWithValue(client.Value);
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)entity ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
         command.Parameters.Add(new NpgsqlParameter { Value = (object?)search ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        command.Parameters.AddWithValue(limit);
+        command.Parameters.AddWithValue(skip);
+        command.Parameters.AddWithValue(take);
         var rows = new List<(string, string, Guid, DateTimeOffset)>();
-        await using var r = await command.ExecuteReaderAsync(cancellationToken);
-        while (await r.ReadAsync(cancellationToken)) rows.Add((r.GetString(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3)));
-        return rows;
+        long total = 0;
+        await using (var r = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await r.ReadAsync(cancellationToken))
+            {
+                rows.Add((r.GetString(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3)));
+                total = r.GetInt64(4);
+            }
+        }
+
+        // A page past the end has no rows to carry the total: count it on its own.
+        if (rows.Count == 0 && skip > 0)
+        {
+            var all = await MappingsAsync(client, entity, search, 0, 1, cancellationToken);
+            total = all.Total;
+        }
+
+        return (rows, total);
     }
 
     public async Task<IReadOnlyList<Guid>> PublishedOnAsync(TenantId client, DateOnly businessDate, CancellationToken cancellationToken = default)
