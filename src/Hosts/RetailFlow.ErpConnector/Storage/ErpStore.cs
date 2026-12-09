@@ -194,6 +194,47 @@ public sealed class ErpStore(NpgsqlDataSource db, TimeProvider time) : IWatermar
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    // --- what the Admin reads ------------------------------------------------------
+
+    public async Task<IReadOnlyList<(string Entity, string Watermark, DateTimeOffset UpdatedAt)>> WatermarksAsync(TenantId client, CancellationToken cancellationToken = default)
+    {
+        await using var command = db.CreateCommand("select entity, watermark, updated_at from erp_integration.watermarks where tenant_id = $1 order by entity");
+        command.Parameters.AddWithValue(client.Value);
+        var rows = new List<(string, string, DateTimeOffset)>();
+        await using var r = await command.ExecuteReaderAsync(cancellationToken);
+        while (await r.ReadAsync(cancellationToken)) rows.Add((r.GetString(0), r.GetString(1), r.GetFieldValue<DateTimeOffset>(2)));
+        return rows;
+    }
+
+    public async Task<IReadOnlyDictionary<string, long>> MappingCountsAsync(TenantId client, CancellationToken cancellationToken = default)
+    {
+        await using var command = db.CreateCommand("select entity, count(*) from erp_integration.mappings where tenant_id = $1 group by entity");
+        command.Parameters.AddWithValue(client.Value);
+        var counts = new Dictionary<string, long>(StringComparer.Ordinal);
+        await using var r = await command.ExecuteReaderAsync(cancellationToken);
+        while (await r.ReadAsync(cancellationToken)) counts[r.GetString(0)] = r.GetInt64(1);
+        return counts;
+    }
+
+    /// <summary>The De-Para, searched by ERP code or internal id; newest first, at most <paramref name="limit"/> rows.</summary>
+    public async Task<IReadOnlyList<(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt)>> MappingsAsync(
+        TenantId client, string? entity, string? search, int limit, CancellationToken cancellationToken = default)
+    {
+        await using var command = db.CreateCommand(
+            "select entity, erp_code, internal_id, created_at from erp_integration.mappings " +
+            "where tenant_id = $1 and ($2::text is null or entity = $2) " +
+            "and ($3::text is null or erp_code ilike '%' || $3 || '%' or internal_id::text like lower($3) || '%') " +
+            "order by created_at desc limit $4");
+        command.Parameters.AddWithValue(client.Value);
+        command.Parameters.Add(new NpgsqlParameter { Value = (object?)entity ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new NpgsqlParameter { Value = (object?)search ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.AddWithValue(limit);
+        var rows = new List<(string, string, Guid, DateTimeOffset)>();
+        await using var r = await command.ExecuteReaderAsync(cancellationToken);
+        while (await r.ReadAsync(cancellationToken)) rows.Add((r.GetString(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3)));
+        return rows;
+    }
+
     public async Task<IReadOnlyList<Guid>> PublishedOnAsync(TenantId client, DateOnly businessDate, CancellationToken cancellationToken = default)
     {
         await using var command = db.CreateCommand("select sale_id from erp_integration.published_sales where tenant_id = $1 and business_date = $2");

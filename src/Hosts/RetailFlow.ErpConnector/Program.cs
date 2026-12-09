@@ -64,6 +64,51 @@ app.MapPost("/erp/v1/divergences/{id:guid}/resolve", async (Guid id, Guid tenant
             ? Results.NoContent()
             : Results.NotFound());
 
+// The integration screen (through the gateway's admin-only /erp route): what each ERP
+// declares, the pipeline resolved from it, how far each entity has read, the De-Para and
+// the last cycle - plus "run a cycle now" for when someone just fixed something in the ERP.
+app.MapGet("/erp/v1/integration", async (Guid tenant, ErpClients clients, ErpStore store, SyncOrchestrator sync, TimeProvider time, CancellationToken ct) =>
+{
+    var client = clients.For(TenantId.From(tenant));
+    if (client is null) return Results.Ok(new { configured = false });
+
+    var caps = client.Adapter.Capabilities;
+    var watermarks = await store.WatermarksAsync(client.Tenant, ct);
+    var counts = await store.MappingCountsAsync(client.Tenant, ct);
+    var today = DateOnly.FromDateTime(time.GetLocalNow().Date);
+    return Results.Ok(new
+    {
+        configured = true,
+        adapter = client.Adapter.Name,
+        capabilities = new
+        {
+            catalog = caps.Catalog.ToString(), pricing = caps.Pricing.ToString(), caps.PricingBundledWithCatalog,
+            stock = caps.Stock.ToString(), customers = caps.Customers.ToString(), caps.PublishesSales,
+        },
+        steps = client.Pipeline.Steps.Select(s => new { entity = s.Entity.ToString(), mode = s.Mode.ToString() }),
+        watermarks = watermarks.Select(w => new { w.Entity, w.Watermark, w.UpdatedAt }),
+        mappings = counts,
+        lastRun = sync.LastRun(client.Tenant),
+        running = sync.Running,
+        publishedToday = (await store.PublishedOnAsync(client.Tenant, today, ct)).Count,
+        client.DivergenceOwner,
+    });
+});
+
+app.MapGet("/erp/v1/integration/mappings", async (Guid tenant, string? entity, string? q, ErpStore store, CancellationToken ct) =>
+    (await store.MappingsAsync(TenantId.From(tenant), string.IsNullOrWhiteSpace(entity) ? null : entity,
+        string.IsNullOrWhiteSpace(q) ? null : q.Trim(), 50, ct))
+    .Select(m => new { m.Entity, m.ErpCode, m.InternalId, m.CreatedAt }));
+
+app.MapPost("/erp/v1/integration/cycle", async (Guid tenant, ErpClients clients, SyncOrchestrator sync, CancellationToken ct) =>
+{
+    var client = clients.For(TenantId.From(tenant));
+    if (client is null) return Results.NotFound();
+    if (sync.Running) return Results.Problem(statusCode: 409, title: "erp.cycle_running");
+    await sync.RunClientAsync(client, ct);
+    return Results.Ok(sync.LastRun(client.Tenant));
+});
+
 app.Run();
 
 internal sealed record ResolveDivergence(string Resolution, string? ResolvedBy);

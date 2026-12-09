@@ -85,6 +85,28 @@ public sealed class ErpConnectorTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheIntegrationScreen_SeesWatermarksAndSearchesTheDePara()
+    {
+        var client = TenantId.From(Guid.CreateVersion7());
+        var other = TenantId.From(Guid.CreateVersion7());
+        await _store.SaveAsync(client, SyncEntity.Stock, "2026-11-15T00:00:00Z|2");
+        var milk = await _store.GetOrCreateAsync(client, SyncEntity.Catalog, "MAT-LEITE-01");
+        await _store.GetOrCreateAsync(client, SyncEntity.Catalog, "MAT-CAFE-01");
+        await _store.GetOrCreateAsync(client, SyncEntity.Customer, "C-0001");
+        await _store.GetOrCreateAsync(other, SyncEntity.Catalog, "MAT-LEITE-01");
+
+        Assert.Equal(("Stock", "2026-11-15T00:00:00Z|2"), (await _store.WatermarksAsync(client)) is [var w] ? (w.Entity, w.Watermark) : default);
+        var counts = await _store.MappingCountsAsync(client);
+        Assert.Equal((2L, 1L), (counts["Catalog"], counts["Customer"]));
+
+        // By ERP code (any case, any part), by our id (pasted in any case), and narrowed to one entity; never another client's.
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, "leite", 50)).Select(m => m.InternalId));
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, milk.ToString().ToUpperInvariant(), 50)).Select(m => m.InternalId));
+        Assert.Equal(["C-0001"], (await _store.MappingsAsync(client, "Customer", null, 50)).Select(m => m.ErpCode));
+        Assert.Equal(3, (await _store.MappingsAsync(client, null, null, 50)).Count);
+    }
+
+    [Fact]
     public async Task ASale_IsPublishedOnce_AndARefusalBecomesADivergence()
     {
         var calls = 0;
