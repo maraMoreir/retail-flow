@@ -386,3 +386,13 @@ dialog.largo { width: min(980px, 96vw); }
 .troca-ativa b { font-size: 1.2rem; }
 .troca-ativa small { color: var(--oferta-tinta); }
 .dev-plano { margin: 0; padding-left: 1.2em; }
+
+/* --- store level (ADR-0037) ---------------------------------------------------------- */
+
+button.chip { border: 0; cursor: pointer; font: inherit; }
+.chip.ok { background: var(--ok); color: var(--ok-tinta); }
+.chip.neutro { background: #E3E9E6; color: var(--tinta); }
+.nivel-corpo h3 { margin: var(--e3) 0 var(--e1); font-size: 0.95rem; }
+.nivel-corpo ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--e1); }
+.nivel-ok li::marker { content: "✓  "; color: var(--acao); }
+.nivel-perde li::marker { content: "✕  "; color: var(--alerta); }

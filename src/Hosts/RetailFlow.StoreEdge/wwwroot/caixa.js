@@ -26,6 +26,7 @@ const estado = {
     devolucao: null,      // { venda, returnId, chaves, approvedBy } - the sale being returned at the counter
     troca: null,          // { exchangeId, retorno, credito } - an exchange: the return waits for the new sale
     edgeNoAr: true,
+    situacao: null,       // the Edge's /status: the store's level (ADR-0037)
 };
 
 // --- ids ---------------------------------------------------------------------------
@@ -170,18 +171,102 @@ function desenharTopo() {
         ? `Caixa <strong>${escapar(s.registerId)}</strong> · Operador <strong>${escapar(s.operador)}</strong> · Dia ${s.businessDate.split('-').reverse().join('/')}`
         : 'Caixa fechado';
 
-    const chips = [];
-    chips.push(estado.edgeNoAr
-        ? '<span class="chip">Servidor da loja no ar</span>'
-        : '<span class="chip urgente">Servidor da loja sem resposta</span>');
-    if (estado.ultimaEmissao === 'contingency') chips.push('<span class="chip atencao">Última NFC-e em contingência</span>');
+    const n = nivelDaLoja();
+    const fila = estado.situacao?.outbox.pending ?? 0;
+    const chips = [`<button type="button" class="chip ${n.tom}" data-nivel title="O que funciona agora">${escapar(n.curto)}</button>`];
+    if (n.nivel > 0 && n.nivel < 3 && fila > 0) chips.push(`<span class="chip neutro">${fila} ${fila === 1 ? 'envio' : 'envios'} na fila</span>`);
+    if (n.nivel === 0 && estado.ultimaEmissao === 'contingency') chips.push('<span class="chip atencao">Última NFC-e em contingência</span>');
     $('situacao').innerHTML = chips.join('');
+}
+
+const hora = (iso) => (iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : null);
+const quando = (iso) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    return d.toDateString() === new Date().toDateString() ? `às ${hora(iso)}` : `em ${d.toLocaleDateString('pt-BR')} às ${hora(iso)}`;
+};
+
+/**
+ * The store's level (ADR-0037) in the operator's words: what still works, and what not to
+ * promise the customer. Level 3 is this screen's own conclusion: the Edge did not answer.
+ */
+function nivelDaLoja() {
+    const s = estado.situacao;
+    if (!estado.edgeNoAr) {
+        return {
+            nivel: 3, tom: 'urgente', curto: 'Servidor da loja fora', titulo: 'Nível 3 · o servidor da loja não responde',
+            funciona: [],
+            perde: ['Nada pode ser vendido por este caixa enquanto o servidor da loja não responder.'],
+            fazer: 'Confira o cabo de rede do caixa. Se outros caixas também pararam, chame o suporte e siga o procedimento manual de venda.',
+        };
+    }
+    if (!s) return { nivel: 0, tom: '', curto: 'Conferindo a loja…', titulo: 'Conferindo a situação da loja', funciona: [], perde: [], fazer: '' };
+
+    const semNuvem = s.conditions.includes('cloud_unreachable');
+    const contingencia = s.conditions.includes('sefaz_contingency');
+    const funciona = ['Venda, pagamento em dinheiro, cartão e Pix', 'Abertura, sangria, suprimento e fechamento do caixa', 'Devolução e troca de compras feitas nesta loja'];
+    const perde = [];
+    if (contingencia) {
+        funciona.push('NFC-e emitida em contingência: a nota vale e é transmitida sozinha quando a SEFAZ voltar');
+        perde.push('Consulta da nota pelo cliente no site da SEFAZ só depois da transmissão');
+    } else {
+        funciona.push('NFC-e autorizada na hora pela SEFAZ');
+    }
+    if (semNuvem) {
+        const desde = quando(s.cloud.lastContact);
+        perde.push(`Preço e promoções novas do ERP: os preços estão congelados ${desde ? `desde o último contato, ${desde}` : 'na última versão que chegou à loja'}`);
+        perde.push('Identificar cliente que ainda não comprou nesta loja (o CPF na nota continua valendo)');
+    }
+
+    const fila = s.outbox.pending;
+    const espera = fila > 0
+        ? `${fila} ${fila === 1 ? 'registro aguarda' : 'registros aguardam'} envio à nuvem${s.outbox.oldestAt ? ` desde ${hora(s.outbox.oldestAt)}` : ''}; ${semNuvem ? 'sobem sozinhos quando ela voltar' : 'subindo agora'}.`
+        : 'Nada pendente de envio à nuvem.';
+
+    if (contingencia) {
+        return { nivel: 2, tom: 'atencao', curto: semNuvem ? 'SEFAZ e nuvem fora · vendendo' : 'SEFAZ fora · NFC-e em contingência',
+            titulo: `Nível 2 · SEFAZ fora${semNuvem ? ' e nuvem inalcançável' : ''}`, funciona, perde, fazer: espera };
+    }
+    if (semNuvem) {
+        return { nivel: 1, tom: 'atencao', curto: 'Sem nuvem · venda normal', titulo: 'Nível 1 · nuvem inalcançável', funciona, perde, fazer: espera };
+    }
+    if (s.cloud.state === 'unknown') {
+        return { nivel: 0, tom: '', curto: 'Loja no ar · conferindo a nuvem', titulo: 'Conferindo a nuvem', funciona, perde, fazer: espera };
+    }
+    return { nivel: 0, tom: 'ok', curto: 'Tudo no ar', titulo: 'Nível 0 · tudo no ar', funciona, perde, fazer: espera };
+}
+
+function mostrarNivel() {
+    const n = nivelDaLoja();
+    $('nivel-titulo').textContent = n.titulo;
+    const lista = (itens) => itens.map((t) => `<li>${escapar(t)}</li>`).join('');
+    $('nivel-corpo').innerHTML =
+        (n.funciona.length ? `<h3>Funciona</h3><ul class="nivel-ok">${lista(n.funciona)}</ul>` : '') +
+        (n.perde.length ? `<h3>Não prometa ao cliente</h3><ul class="nivel-perde">${lista(n.perde)}</ul>` : '') +
+        (n.fazer ? `<p class="suave">${escapar(n.fazer)}</p>` : '');
+    $('nivel').showModal();
+    $('nivel-fechar').focus();
+}
+
+/** Polls the Edge's level; a route that does not answer is level 3. */
+async function atualizarSituacao() {
+    try {
+        const r = await fetch(`${API}/status`, { cache: 'no-store' });
+        if (!r.ok) throw new Error(String(r.status));
+        estado.situacao = await r.json();
+        estado.edgeNoAr = true;
+    } catch {
+        estado.edgeNoAr = false;
+    }
+    desenharTopo();
+    if ($('nivel').open) mostrarNivel();
 }
 
 function marcarEdge(noAr) {
     if (estado.edgeNoAr === noAr) return;
     estado.edgeNoAr = noAr;
     desenharTopo();
+    if (noAr) atualizarSituacao();
 }
 
 function relogio() {
@@ -1009,7 +1094,7 @@ document.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && document.activeElement === $('dev-cupom')) { e.preventDefault(); buscarVendaParaDevolver(); }
         return;
     }
-    if ($('pergunta').open || $('fechamento').open) return;
+    if ($('pergunta').open || $('fechamento').open || $('nivel').open) return;
 
     const tela = telaAtual();
     if (tela === 'recibo') {
@@ -1086,10 +1171,11 @@ $('devolucao').addEventListener('close', () => { if (telaAtual() === 'venda') $(
 $('nova-venda').addEventListener('click', novaVenda);
 $('imprimir').addEventListener('click', () => window.print());
 
-// The Edge answers its health route even with the cloud down; silence means the store's own network.
-setInterval(async () => {
-    try { marcarEdge((await fetch('/health/live', { cache: 'no-store' })).ok); } catch { marcarEdge(false); }
-}, 15000);
+// The Edge answers its status with the cloud down too; silence means the store's own network.
+setInterval(atualizarSituacao, 10000);
+atualizarSituacao();
+$('situacao').addEventListener('click', (e) => { if (e.target.closest('[data-nivel]')) mostrarNivel(); });
+$('nivel-fechar').addEventListener('click', () => $('nivel').close());
 
 relogio();
 setInterval(relogio, 30000);
