@@ -55,6 +55,12 @@ public sealed record ErpIntegrationView(
 
 public sealed record ErpMappingRow(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt);
 
+public sealed record DayFindingRow(string Kind, Guid SaleId, decimal? StoreTotal, decimal? CloudTotal);
+
+public sealed record DayAuditRow(
+    Guid StoreId, DateOnly BusinessDate, string Status, int StoreCount, decimal StoreTotal, int CloudCount, decimal CloudTotal,
+    IReadOnlyList<DayFindingRow> Findings, DateTimeOffset AuditedAt);
+
 public sealed record StoreDirectory(IReadOnlyList<StoreRow> Stores, IReadOnlyList<Guid> Unregistered);
 
 /// <summary>The store form; everything a string so the screen can hold what the person typed.</summary>
@@ -146,6 +152,10 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
 
         response.EnsureSuccessStatusCode();
     }
+
+    public async Task<IReadOnlyList<DayAuditRow>> DayAuditsAsync(DateOnly from, string? status, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<DayAuditRow>>(
+            $"api/admin/v1/day-audits?from={from:yyyy-MM-dd}&status={Uri.EscapeDataString(status ?? "")}", ct) ?? [];
 
     public async Task<ErpIntegrationView> IntegrationAsync(CancellationToken ct = default) =>
         await http.GetFromJsonAsync<ErpIntegrationView>($"erp/v1/integration?tenant={settings.TenantId}", ct)

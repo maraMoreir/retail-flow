@@ -1,0 +1,190 @@
+@page "/fechamento"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+
+<PageTitle>Fechamento do dia · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Fechamento do dia</h1>
+        <p>Quando o dia de uma loja termina e nenhum caixa trabalha mais nele, o Store Edge envia a lista do que vendeu. A nuvem confere venda a venda, ao centavo, com o que recebeu ao longo do dia. Aqui fica o resultado, e os dias que ainda não fecharam.</p>
+    </div>
+    <div class="acoes">
+        <label class="campo">Período
+            <select @bind="_dias" @bind:after="LoadAsync">
+                <option value="7">Últimos 7 dias</option>
+                <option value="30">Últimos 30 dias</option>
+                <option value="90">Últimos 90 dias</option>
+            </select>
+        </label>
+        <label class="opcao"><input type="checkbox" @bind="_soDivergentes" @bind:after="LoadAsync" /> Só divergentes</label>
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_pendentes.Count > 0)
+{
+    <section class="painel" aria-labelledby="pendentes-titulo">
+        <div class="painel-topo">
+            <h2 id="pendentes-titulo">Dias que ainda não fecharam</h2>
+            <span class="suave">@Rotulos.Plural(_pendentes.Count, "dia", "dias")</span>
+        </div>
+        <div class="painel-corpo pilha">
+            <p class="suave">Dias passados de lojas ativas sem resultado. Ou um caixa ficou aberto (o Store Edge fecha sozinho, sem contagem, um caixa esquecido aberto há mais de 20 horas), ou a loja está sem internet e o envio está na fila, ou a loja não vendeu nada nesse dia.</p>
+            <div class="tabela">
+                <table>
+                    <thead><tr><th>Dia</th><th>Loja</th><th>Último contato do Store Edge</th></tr></thead>
+                    <tbody>
+                        @foreach (var (dia, loja) in _pendentes.Take(50))
+                        {
+                            <tr>
+                                <td>@Dia(dia)</td>
+                                <td><strong>@loja.Code · @loja.Name</strong></td>
+                                <td>@(loja.LastSeen is { } visto ? Rotulos.Desde(visto, Time.GetUtcNow()) : "nunca")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_pendentes.Count > 50)
+            {
+                <p class="suave">Mostrando 50 de @_pendentes.Count.</p>
+            }
+        </div>
+    </section>
+}
+
+<section class="painel" aria-labelledby="dias-titulo">
+    <div class="painel-topo">
+        <h2 id="dias-titulo">Dias conferidos</h2>
+        @if (_audits is not null)
+        {
+            <span class="suave">@Rotulos.Plural(_audits.Count(a => a.Status == "matched"), "bateu", "bateram"), @Rotulos.Plural(_audits.Count(a => a.Status == "diverged"), "divergente", "divergentes")</span>
+        }
+    </div>
+
+    @if (_audits is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo os fechamentos…</p>
+        }
+    }
+    else if (_audits.Count == 0)
+    {
+        <div class="vazio">
+            <strong>@(_soDivergentes ? "Nenhum dia divergente no período." : "Nenhum dia conferido no período.")</strong>
+            <p>O resultado aparece quando o Store Edge envia o fechamento de um dia que já passou.</p>
+        </div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Dia</th><th>Loja</th><th>Resultado</th><th>Na loja</th><th>Na nuvem</th><th><span class="sr-only">Detalhes</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in _audits)
+                    {
+                        var aberto = _aberto == (a.StoreId, a.BusinessDate);
+                        <tr>
+                            <td>@Dia(a.BusinessDate)<span class="secundario">conferido @Rotulos.Desde(a.AuditedAt, Time.GetUtcNow())</span></td>
+                            <td>@NomeDaLoja(a.StoreId)</td>
+                            <td>
+                                <Etiqueta Rotulo="@(a.Status == "matched" ? Rotulo.Ok("Bateu") : Rotulo.Urgente(Rotulos.Plural(a.Findings.Count, "diferença", "diferenças")))" />
+                            </td>
+                            <td>@Rotulos.Plural(a.StoreCount, "venda", "vendas")<span class="secundario">@Reais(a.StoreTotal)</span></td>
+                            <td>@Rotulos.Plural(a.CloudCount, "venda", "vendas")<span class="secundario">@Reais(a.CloudTotal)</span></td>
+                            <td class="acoes-celula">
+                                @if (a.Findings.Count > 0)
+                                {
+                                    <button class="discreto" @onclick="() => _aberto = aberto ? null : (a.StoreId, a.BusinessDate)">@(aberto ? "Fechar" : "Ver diferenças")</button>
+                                }
+                            </td>
+                        </tr>
+                        @if (aberto)
+                        {
+                            <tr class="detalhe">
+                                <td colspan="6">
+                                    <ul class="lista-acoes">
+                                        @foreach (var f in a.Findings)
+                                        {
+                                            <li>
+                                                <Etiqueta Rotulo="@(Rotulo.Atencao(Achado(f.Kind)))" />
+                                                <code title="@f.SaleId">@Rotulos.Curto(f.SaleId)</code>
+                                                <span>@Explicacao(f)</span>
+                                            </li>
+                                        }
+                                    </ul>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private int _dias = 7;
+    private bool _soDivergentes;
+    private IReadOnlyList<DayAuditRow>? _audits;
+    private Dictionary<Guid, StoreRow> _lojas = [];
+    private List<(DateOnly Dia, StoreRow Loja)> _pendentes = [];
+    private (Guid, DateOnly)? _aberto;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            var hoje = DateOnly.FromDateTime(Time.GetLocalNow().DateTime);
+            var desde = hoje.AddDays(-_dias);
+            var directory = await Gateway.StoresAsync();
+            _lojas = directory.Stores.ToDictionary(s => s.Id);
+            var todos = await Gateway.DayAuditsAsync(desde, null);
+            _audits = _soDivergentes ? [.. todos.Where(a => a.Status == "diverged")] : todos;
+
+            // Past days of active stores that have an Edge, with no result yet.
+            var conferidos = todos.Select(a => (a.StoreId, a.BusinessDate)).ToHashSet();
+            _pendentes = [.. directory.Stores.Where(s => s.Active && s.Devices > 0)
+                .SelectMany(s => Enumerable.Range(1, _dias).Select(n => (Dia: hoje.AddDays(-n), Loja: s)))
+                .Where(p => !conferidos.Contains((p.Loja.Id, p.Dia)))
+                .OrderByDescending(p => p.Dia)];
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+
+    private string NomeDaLoja(Guid id) => _lojas.TryGetValue(id, out var s) ? $"{s.Code} · {s.Name}" : $"loja {Rotulos.Curto(id)} (sem cadastro)";
+
+    private static string Dia(DateOnly d) => d.ToString("ddd dd/MM", Rotulos.PtBr);
+
+    private static string Reais(decimal v) => v.ToString("C", Rotulos.PtBr);
+
+    private static string Achado(string kind) => kind switch
+    {
+        "missing_in_cloud" => "Faltou na nuvem",
+        "unknown_to_store" => "A loja não conhece",
+        _ => "Valor diferente",
+    };
+
+    private static string Explicacao(DayFindingRow f) => f.Kind switch
+    {
+        "missing_in_cloud" => $"a loja vendeu {Reais(f.StoreTotal ?? 0)} e a nuvem nunca registrou: em geral uma venda recusada que a loja separou para não travar a fila.",
+        "unknown_to_store" => $"a nuvem registrou {Reais(f.CloudTotal ?? 0)} nesta loja e dia, e a loja não listou essa venda.",
+        _ => $"a loja diz {Reais(f.StoreTotal ?? 0)}, a nuvem gravou {Reais(f.CloudTotal ?? 0)}.",
+    };
+}
