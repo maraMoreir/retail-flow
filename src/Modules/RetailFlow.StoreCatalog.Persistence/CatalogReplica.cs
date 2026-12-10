@@ -41,29 +41,31 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
         foreach (var p in change.Products)
         {
             await ExecAsync(connection, tx, """
-                insert into store_catalog.products (tenant_id, code, product_id, description, gtin, ncm, cest, unit, tax, source, active, updated_at, change_seq)
-                values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, true, $11, nextval('store_catalog.change_seq'))
+                insert into store_catalog.products (tenant_id, code, product_id, description, gtin, ncm, cest, unit, tax, source, active, updated_at, change_seq, source_at)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, true, $11, nextval('store_catalog.change_seq'), $12)
                 on conflict (tenant_id, code) do update set
                     product_id = excluded.product_id, description = excluded.description, gtin = excluded.gtin, ncm = excluded.ncm,
                     cest = excluded.cest, unit = excluded.unit, tax = excluded.tax, source = excluded.source, active = true,
-                    updated_at = excluded.updated_at, change_seq = excluded.change_seq
-                where (products.product_id, products.description, products.gtin, products.ncm, products.cest, products.unit, products.tax, products.active)
+                    updated_at = excluded.updated_at, change_seq = excluded.change_seq, source_at = coalesce(excluded.source_at, products.source_at)
+                where (products.source_at is null or excluded.source_at is null or excluded.source_at >= products.source_at)
+                  and (products.product_id, products.description, products.gtin, products.ncm, products.cest, products.unit, products.tax, products.active)
                       is distinct from (excluded.product_id, excluded.description, excluded.gtin, excluded.ncm, excluded.cest, excluded.unit, excluded.tax, true)
                 """, cancellationToken, change.TenantId, p.Code, p.ProductId, p.Description, p.Gtin, p.Ncm, p.Cest, p.Unit,
-                p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json), change.Source, now);
+                p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json), change.Source, now, change.ReadAt?.ToUniversalTime());
         }
 
         foreach (var r in change.Prices)
         {
             await ExecAsync(connection, tx, """
-                insert into store_catalog.price_rules (tenant_id, id, product_code, kind, price, valid_from, valid_to, source, active, change_seq)
-                values ($1, $2, $3, 'list', $4, $5, $6, $7, true, nextval('store_catalog.change_seq'))
+                insert into store_catalog.price_rules (tenant_id, id, product_code, kind, price, valid_from, valid_to, source, active, change_seq, source_at)
+                values ($1, $2, $3, 'list', $4, $5, $6, $7, true, nextval('store_catalog.change_seq'), $8)
                 on conflict (tenant_id, id) do update set
                     product_code = excluded.product_code, price = excluded.price, valid_from = excluded.valid_from,
-                    valid_to = excluded.valid_to, active = true, change_seq = excluded.change_seq
-                where (price_rules.product_code, price_rules.price, price_rules.valid_from, price_rules.valid_to, price_rules.active)
+                    valid_to = excluded.valid_to, active = true, change_seq = excluded.change_seq, source_at = coalesce(excluded.source_at, price_rules.source_at)
+                where (price_rules.source_at is null or excluded.source_at is null or excluded.source_at >= price_rules.source_at)
+                  and (price_rules.product_code, price_rules.price, price_rules.valid_from, price_rules.valid_to, price_rules.active)
                       is distinct from (excluded.product_code, excluded.price, excluded.valid_from, excluded.valid_to, true)
-                """, cancellationToken, change.TenantId, r.RuleId, r.Code, r.UnitPrice, r.ValidFrom.ToUniversalTime(), r.ValidTo?.ToUniversalTime(), change.Source);
+                """, cancellationToken, change.TenantId, r.RuleId, r.Code, r.UnitPrice, r.ValidFrom.ToUniversalTime(), r.ValidTo?.ToUniversalTime(), change.Source, change.ReadAt?.ToUniversalTime());
         }
 
         await tx.CommitAsync(cancellationToken);

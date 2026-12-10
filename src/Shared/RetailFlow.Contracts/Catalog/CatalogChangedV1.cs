@@ -4,13 +4,19 @@ namespace RetailFlow.Contracts.Catalog;
 /// The ERP changed products or prices. Published by the ERP Connector after translating
 /// the ERP's format into the canonical model and its codes through the De-Para; consumed
 /// by the catalog replica, which feeds the stores. No ERP format crosses this line.
+///
+/// <paramref name="ReadAt"/> is when the connector read this from the ERP. Delivery order
+/// is not promised (retries, parallel consumers), so the replica keeps, per product and per
+/// price, the newest reading - an older one arriving late changes nothing. Null in events
+/// from before the field existed: applied as they always were.
 /// </summary>
 public sealed record CatalogChangedV1(
     Guid EventId,
     Guid TenantId,
     string Source,
     IReadOnlyList<CatalogChangedV1.Product> Products,
-    IReadOnlyList<CatalogChangedV1.Price> Prices) : IIntegrationEvent
+    IReadOnlyList<CatalogChangedV1.Price> Prices,
+    DateTimeOffset? ReadAt = null) : IIntegrationEvent
 {
     /// <summary>Tax classification as the ERP's tax matrix defines it for the store's state.</summary>
     public sealed record Tax(
