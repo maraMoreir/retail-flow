@@ -1,5 +1,6 @@
 using RetailFlow.Telemetry;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using RetailFlow.Cashier;
 using RetailFlow.Coordination.EventualConsistency;
@@ -247,7 +248,8 @@ internal sealed class Checkout(
     LocalDatabase db,
     IOptions<EdgeOptions> options,
     TimeProvider time,
-    DiskSpace? disk = null)
+    DiskSpace? disk = null,
+    TefAdapter? tef = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -282,14 +284,22 @@ internal sealed class Checkout(
         var (prepared, failure) = await PrepareAsync(body, loaded.Session, exchangeId: null, ct);
         if (prepared is null) return failure!;
 
-        // Sale, cash figures and the message to the cloud: together or not at all.
-        await using var connection = await db.OpenAsync(ct);
-        await using var tx = connection.BeginTransaction();
-        await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
-        await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
-        await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
-        if (body.ConsumerCpf is { } cpf) await customers.ForgetAsync(CustomerDesk.Digits(cpf), tx, ct); // the card leaves with its sale (ADR-0027)
-        await tx.CommitAsync(ct);
+        // Sale, cash figures, its card captures and the message to the cloud: together or not at all.
+        try
+        {
+            await using var connection = await db.OpenAsync(ct);
+            await using var tx = connection.BeginTransaction();
+            await SettleTefAsync(prepared, tx, ct);
+            await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
+            await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
+            await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
+            if (body.ConsumerCpf is { } cpf) await customers.ForgetAsync(CustomerDesk.Digits(cpf), tx, ct); // the card leaves with its sale (ADR-0027)
+            await tx.CommitAsync(ct);
+        }
+        catch (TefCaptureUnavailableException ex)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status409Conflict, ex.Code, ex.Message);
+        }
 
         BusinessMetrics.SaleClosed(time.GetElapsedTime(started), prepared.Receipt.Emission);
         activity?.SetTag("fiscal.key", prepared.Receipt.AccessKey);
@@ -372,6 +382,20 @@ internal sealed class Checkout(
             if (kept.Amount > 0m) session.RecordPayment(group.Key, kept);
         }
 
+        // A card charge given back meanwhile, or already paying another sale, stops it here -
+        // before the NFC-e. The others are marked seen, out of the compensation's reach.
+        if (tef is not null)
+        {
+            try
+            {
+                await tef.HoldAsync(Captures(done), ct);
+            }
+            catch (TefCaptureUnavailableException ex)
+            {
+                return (null, LocalOutcome.Fail(StatusCodes.Status409Conflict, ex.Code, ex.Message));
+            }
+        }
+
         // The NFC-e: a document already issued for this sale (the till retried after a crash)
         // is reused, never issued again under a new number.
         var previous = (await fiscalDocuments.OfSaleAsync(done.Id.Value, ct))
@@ -401,6 +425,15 @@ internal sealed class Checkout(
         var response = JsonSerializer.Serialize(receiptResponse, Json);
         return (new PreparedSale(done, receiptResponse, response, CloudPayload(body, done, evt, sequence)), null);
     }
+
+    /// <summary>In the transaction that writes the sale: its card captures are taken (ADR-0016).</summary>
+    public Task SettleTefAsync(PreparedSale prepared, SqliteTransaction transaction, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        return tef is null ? Task.CompletedTask : tef.SettleAsync(Captures(prepared.Sale), transaction, ct);
+    }
+
+    private static List<TefReference> Captures(Sale sale) => [.. sale.Payments.Where(p => p.Tef is not null).Select(p => p.Tef!)];
 
     private static List<NfceItem> Items(SaleCompleted sale, EdgeCatalog catalog, FiscalSettings fiscal) =>
     [

@@ -114,6 +114,8 @@ function explicar(r) {
         'cashier.register_busy': 'Este caixa já está aberto.',
         'sales.duplicate_transaction': 'Esta venda já foi registrada.',
         'returns.sale_not_found': 'Venda não encontrada neste servidor. Confira a chave; compras de outra loja são devolvidas pela retaguarda.',
+        'payments.capture_reversed': 'Esta cobrança no cartão ficou tempo demais sem venda e já foi estornada ao cliente. Passe o cartão de novo.',
+        'payments.capture_used': 'Esta cobrança no cartão já pagou outra venda. Passe o cartão de novo.',
         'storage.full': 'O disco do servidor da loja está quase cheio: nenhuma venda ou cobrança nova até liberar espaço. Chame o suporte.',
         'returns.other_store': 'Este cupom é de outra loja (outro CNPJ). A devolução é feita na loja da compra ou pela retaguarda.',
         'returns.sale_not_completed': 'Esta venda não foi concluída; não há o que devolver.',

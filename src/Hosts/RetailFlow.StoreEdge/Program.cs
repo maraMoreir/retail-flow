@@ -99,6 +99,8 @@ else
 builder.Services.AddSingleton<NfceEmitter>();
 builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.TefFloorLimit));
 builder.Services.AddSingleton<TefAdapter>();
+builder.Services.AddSingleton(TefCompensationSettings.Default);
+builder.Services.AddHostedService<TefCompensationWorker>();
 // Tef:Simulated approves cards without a concentrator - development and demonstrations only.
 if (builder.Configuration.GetValue("Tef:Simulated", false))
 {
