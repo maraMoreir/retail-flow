@@ -96,7 +96,7 @@ inclusive as ruins.
 | [0010](docs/ADRs/ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL desde o schema inicial |
 | [0011](docs/ADRs/ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer em transaction pooling e isolamento de pools por workload |
 | [0013](docs/ADRs/ADR-0013-observabilidade-otlp.md) | Telemetria única via OTLP; Seq apenas em desenvolvimento |
-| [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 |
+| [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` desde o dia 0; etapa 1 do multi-tenant: tenant pelo token e isolamento por RLS no Postgres |
 | [0015](docs/ADRs/ADR-0015-import-copy-staging.md) | Import em massa via COPY binário e tabela de staging |
 | [0016](docs/ADRs/ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação explícita |
 | [0017](docs/ADRs/ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca são três fluxos distintos |
@@ -139,7 +139,7 @@ Tudo abaixo está em uso hoje; as versões estão fixadas em `Directory.Packages
 | | YARP 2.3 | API Gateway: roteamento, rate limit por loja, políticas de dispositivo vs. admin |
 | **Mensageria** | WolverineFx 6.29 (+ integrações EF Core, PostgreSQL, RabbitMQ, FluentValidation) | Mediator, outbox/inbox transacional, handlers de mensagens |
 | | RabbitMQ 4 (exchange fanout) | Eventos de integração entre hosts |
-| **Dados** | PostgreSQL 16, um schema por módulo | Banco da cloud |
+| **Dados** | PostgreSQL 16, um schema por módulo | Banco da cloud; Row-Level Security por tenant, com um papel de aplicação sem `BYPASSRLS` |
 | | EF Core 10 + Npgsql | Persistência e migrations |
 | | PgBouncer 1.24 (transaction pooling) | Isolamento de pools entre workloads (ADR-0011) |
 | | SQLite + SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher`) | Banco local criptografado do Store Edge |
@@ -152,7 +152,7 @@ Tudo abaixo está em uso hoje; as versões estão fixadas em `Directory.Packages
 | **Fiscal** | Leiaute NFC-e/NF-e 4.00, SOAP 1.2 para a SEFAZ, QR Code v2 | Emissão, contingência (`tpEmis=9`), cancelamento, inutilização |
 | | ESC/POS | Impressão do cupom (DANFE NFC-e) e gaveta de dinheiro |
 | **Integração com ERP** | SAP S/4HANA OData v2 | Produtos, preços, estoque, clientes |
-| | Protheus REST, arquivos Sankhya | Segundo e terceiro adapters |
+| | Protheus REST, arquivos Sankhya | Segundo e terceiro adapters: catálogo, preço, estoque (Protheus) e clientes |
 | **Resiliência** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts e circuit breakers nas chamadas externas |
 | | FluentValidation 12 | Validação de requisições e mensagens |
 | **Observabilidade** | OpenTelemetry (OTLP) + Collector 0.120 com tail sampling | Um único pipeline para logs, métricas e traces |
@@ -234,6 +234,41 @@ de laboratório. O CI nunca depende dele: os testes de contrato reproduzem respo
 do SAP (ADR-0030), já no formato real do payload.
 
 ---
+
+## Rodando localmente
+
+Pré-requisitos: .NET SDK 10.0.400 (ver `global.json`) e Docker Desktop.
+
+```powershell
+docker compose up -d
+dotnet build RetailFlow.slnx
+```
+
+Cada host sobe com `dotnet run --project src/Hosts/<Host>`, usando a porta do seu
+`launchSettings.json`:
+
+| Host | Porta | O que é |
+|---|---|---|
+| `RetailFlow.Gateway` | 5100 | Porta de entrada da cloud (YARP): rate limit por loja e por tenant |
+| `RetailFlow.Api` | 5148 | Vendas, devoluções, caixa, catálogo, clientes, frota |
+| `RetailFlow.Fiscal` | 5150 | NF-e de devolução, faixas de numeração, conciliação |
+| `RetailFlow.ErpConnector` | 5160 | Sincronização com o ERP (SAP, Protheus, Sankhya) |
+| `RetailFlow.Admin` | 5200 | Retaguarda (Blazor), login pelo Keycloak |
+| `RetailFlow.StoreEdge` | 5300 | O servidor da loja; o app do caixa abre em `http://localhost:5300` |
+
+Na primeira subida, a Api aplica as migrations e cria o papel `retailflow_app`, com que
+Api, Fiscal e ErpConnector acessam o banco sob RLS. Os usuários de desenvolvimento estão
+no realm do Keycloak em `docker/keycloak/realm-export.json`.
+
+## Multi-tenant
+
+Cada linha de negócio na cloud carrega `tenant_id`, e o tenant vem do claim `tenant` do
+token, nunca de um parâmetro. O Postgres impõe o isolamento: cada transação declara o
+tenant com `SET LOCAL app.tenant_id` (compatível com o PgBouncer em modo transação), e a
+política de RLS nega tudo quando ele falta. O Gateway carimba o tenant nas chamadas ao
+ErpConnector e limita requisições por tenant. Em modo `Single`, um token sem o claim vale
+como o tenant configurado; em `Multi`, o claim é obrigatório. Detalhes e o que fica para a
+etapa 2 em [ADR-0014](docs/ADRs/ADR-0014-tenantid-dormente.md).
 
 ## Quando o ambiente local perde os dados
 
@@ -340,15 +375,23 @@ Código nunca entra direto na `main`: passa antes por um pull request de `dev` p
 
 Fase a fase, do esqueleto a um PDV completo: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
-As fases 1 a 7 estão em `dev`: venda, resolução no balcão (preço, promoção, imposto),
-fiscal, o Store Edge offline, o ERP Connector (SAP validado contra um S/4HANA 2020 real),
-gestão da frota e o restante do varejo, incluindo LGPD e a suíte de caos.
+Em `dev`, concluídas: as fases 1 a 7 (venda, resolução no balcão, fiscal, o Store Edge
+offline, o ERP Connector com SAP validado contra um S/4HANA 2020 real, frota e o restante
+do varejo, incluindo LGPD), o design system e o Admin renovado (8), o Admin completo (10),
+o fiscal sem credenciais (11), a resiliência que faltava (12) e a etapa 1 do multi-tenant.
 
-Em seguida, nesta ordem: design system e o Admin redesenhado (em andamento), o app do
-caixa, o restante do Admin, validação fiscal contra o XSD oficial, os testes de caos que
-ainda faltam (ADR-0030), SAP em condições de cliente e implantação. A autorização real de
-NFC-e vem por último: ela exige o certificado A1 do contribuinte, o CSC e uma inscrição
-estadual habilitada para NFC-e, que nenhum código substitui.
+A fase 12 fechou a tabela de falhas do ADR-0030: evento de catálogo fora de ordem não
+desfaz um preço mais novo; venda cujo processo morreu depois da NFC-e é retomada pelo
+reenvio do caixa sem cobrar nem numerar duas vezes; disco acabando avisa antes e recusa
+venda nova sem deixar nada pela metade; relógio da loja desajustado aparece no status.
+Também entraram a recusa explícita de cupom de outra loja, o expurgo de devoluções e
+sessões de caixa antigas no Edge e clientes no Protheus e no Sankhya.
+
+Em andamento: o app do caixa (9), que já vende, recebe, devolve e fecha caixa; faltam
+impressão ESC/POS e bloqueio por inatividade. Depois: SAP em condições de cliente (13) e
+implantação (14). A autorização real de NFC-e vem por último: ela exige o certificado A1
+do contribuinte, o CSC e uma inscrição estadual habilitada para NFC-e, que nenhum código
+substitui.
 
 ## Licença
 
