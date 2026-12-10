@@ -13,10 +13,12 @@ namespace RetailFlow.ErpConnector.Adapters;
 /// publishes for them: paged JSON with <c>hasNext</c>.
 ///
 /// Price arrives inside the catalog payload - so there is no IPriceProvider, and the
-/// price travels as the catalog entry's bundled price. Stock only by full load.
+/// price travels as the catalog entry's bundled price. Stock only by full load. Customers
+/// (SA1) by delta: people only (A1_PESSOA = F) with a CPF, and only the fields the store
+/// needs - asked for by name, so the rest of the record does not cross the wire (ADR-0027).
 /// Watermark: "since|page".
 /// </summary>
-internal sealed class ProtheusAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IStockProvider, ISalesPublisher
+internal sealed class ProtheusAdapter(HttpClient http) : IErpAdapter, ICatalogProvider, IStockProvider, ICustomerProvider, ISalesPublisher
 {
     public const int PageSize = 200;
 
@@ -27,6 +29,7 @@ internal sealed class ProtheusAdapter(HttpClient http) : IErpAdapter, ICatalogPr
         Catalog = SyncMode.Delta,
         PricingBundledWithCatalog = true,
         Stock = SyncMode.FullSnapshot,
+        Customers = SyncMode.Delta,
         PublishesSales = true,
     };
 
@@ -68,6 +71,26 @@ internal sealed class ProtheusAdapter(HttpClient http) : IErpAdapter, ICatalogPr
             .ToList();
         var more = root.GetProperty("hasNext").GetBoolean();
         return new Page<StockEntry>(items, $"|{page + 1}", !more);
+    }
+
+    public async Task<Page<CustomerEntry>> GetCustomersAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var (since, page) = Position(watermark);
+        var url = $"api/retailflow/v1/customers?page={page}&pageSize={PageSize}&fields=A1_COD,A1_LOJA,A1_NOME,A1_CGC,A1_PESSOA" +
+                  (since is null ? string.Empty : $"&since={Uri.EscapeDataString(since)}");
+        using var doc = await GetAsync(url, cancellationToken);
+        var root = doc.RootElement;
+
+        var items = root.GetProperty("items").EnumerateArray()
+            .Where(c => Optional(c, "A1_PESSOA") == "F")
+            .Select(c => (Code: $"{Optional(c, "A1_COD")}-{Optional(c, "A1_LOJA") ?? "01"}", Name: Optional(c, "A1_NOME"), Cpf: CustomerDocuments.Cpf(Optional(c, "A1_CGC"))))
+            .Where(c => c.Cpf is not null && c.Name is not null)
+            .Select(c => new CustomerEntry(c.Code, c.Cpf!, c.Name!))
+            .ToList();
+
+        var more = root.GetProperty("hasNext").GetBoolean();
+        var latest = root.TryGetProperty("lastChange", out var lc) ? lc.GetString() : since;
+        return new Page<CustomerEntry>(items, more ? $"{since}|{page + 1}" : $"{latest}|1", !more);
     }
 
     public async Task<SalePublication> PublishSaleAsync(CanonicalSale sale, CancellationToken cancellationToken = default)

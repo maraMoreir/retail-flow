@@ -201,6 +201,21 @@ public class ErpContractTests
         Assert.StartsWith("2026-11-14T22:10:00", page.Watermark, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Protheus_Customers_ArePeopleWithAValidCpf_AskedForByField()
+    {
+        HttpRequestMessage? asked = null;
+        var protheus = new ProtheusAdapter(Http(new Replay(r => { asked = r; return Json(Recorded("protheus-customers.json")); })));
+
+        var page = await protheus.GetCustomersAsync(null);
+
+        // A company (J), a CPF with wrong check digits and a nameless record never leave the connector.
+        Assert.Equal([("C00010-01", "52998224725", "ANA PEREIRA")], page.Items.Select(c => (c.ErpCode, c.Document, c.Name)));
+        Assert.Contains("fields=A1_COD,A1_LOJA,A1_NOME,A1_CGC,A1_PESSOA", asked!.RequestUri!.Query, StringComparison.Ordinal);
+        Assert.StartsWith("2026-11-20T09:30:00", page.Watermark, StringComparison.Ordinal);
+        Assert.Equal(RetailFlow.ErpIntegration.Capabilities.SyncMode.Delta, protheus.Capabilities.Customers);
+    }
+
     // --- Sankhya ---------------------------------------------------------------------
 
     [Fact]
@@ -223,6 +238,28 @@ public class ErpContractTests
             Assert.Equal(18m, catalog.Items[0].Tax!.IcmsRate);
             Assert.True(again.Accepted);
             Assert.Single(Directory.GetFiles(outbound, "venda_*.csv"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sankhya_Customers_ComeFromTheNewestFile_PeopleWithAValidCpfOnly()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rf-sankhya-{Guid.NewGuid():N}");
+        var inbound = Directory.CreateDirectory(Path.Combine(root, "in")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Erp", "Recorded", "sankhya-clientes_20261120.csv"), Path.Combine(inbound, "clientes_20261120.csv"));
+        try
+        {
+            var sankhya = new SankhyaAdapter(new FolderFileDrop(inbound, Path.Combine(root, "out")));
+
+            var page = await sankhya.GetCustomersAsync(null);
+
+            Assert.Equal([("2001", "11144477735", "MARIA SOUZA")], page.Items.Select(c => (c.ErpCode, c.Document, c.Name)));
+            Assert.True(page.IsLast);
+            Assert.Equal(RetailFlow.ErpIntegration.Capabilities.SyncMode.FullSnapshot, sankhya.Capabilities.Customers);
         }
         finally
         {

@@ -1,0 +1,10 @@
+{
+  "items": [
+    { "A1_COD": "C00010", "A1_LOJA": "01", "A1_NOME": "ANA PEREIRA                             ", "A1_CGC": "52998224725   ", "A1_PESSOA": "F" },
+    { "A1_COD": "C00011", "A1_LOJA": "01", "A1_NOME": "MERCADO BOM PRECO LTDA", "A1_CGC": "11222333000181", "A1_PESSOA": "J" },
+    { "A1_COD": "C00012", "A1_LOJA": "02", "A1_NOME": "JOSE SILVA", "A1_CGC": "12345678900", "A1_PESSOA": "F" },
+    { "A1_COD": "C00013", "A1_LOJA": "01", "A1_NOME": "", "A1_CGC": "11144477735", "A1_PESSOA": "F" }
+  ],
+  "hasNext": false,
+  "lastChange": "2026-11-20T09:30:00-03:00"
+}
