@@ -121,6 +121,20 @@ public sealed class ReturnCounterTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AReceiptOfAnotherStore_IsRefusedAsSuch_NotAsUnknown()
+    {
+        // Same key, another issuer: digits 7-20 are the CNPJ.
+        var otherIssuer = _accessKey[..6] + "98765432000198" + _accessKey[20..];
+        var refused = Assert.IsType<ProblemHttpResult>(await _counter.LookupAsync(otherIssuer, CancellationToken.None));
+        Assert.Equal((StatusCodes.Status409Conflict, "returns.other_store"), (refused.StatusCode, refused.ProblemDetails.Title));
+        Assert.Contains("98765432000198", refused.ProblemDetails.Detail, StringComparison.Ordinal);
+
+        // This store's own CNPJ, a key this Edge never saw (older than its database): still "not found".
+        var ownButUnknown = _accessKey[..^4] + "0000";
+        Assert.Equal(StatusCodes.Status404NotFound, StatusOf(await _counter.LookupAsync(ownButUnknown, CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task TheSale_ShowsWhatCanComeBack_AndCashNetOfChange()
     {
         var sale = await LookupAsync("CX01/1");

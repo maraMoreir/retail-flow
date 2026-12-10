@@ -114,6 +114,7 @@ function explicar(r) {
         'cashier.register_busy': 'Este caixa já está aberto.',
         'sales.duplicate_transaction': 'Esta venda já foi registrada.',
         'returns.sale_not_found': 'Venda não encontrada neste servidor. Confira a chave; compras de outra loja são devolvidas pela retaguarda.',
+        'returns.other_store': 'Este cupom é de outra loja (outro CNPJ). A devolução é feita na loja da compra ou pela retaguarda.',
         'returns.sale_not_completed': 'Esta venda não foi concluída; não há o que devolver.',
         'returns.window_closed': 'Passou o prazo de arrependimento. Defeito e garantia ainda podem ser devolvidos.',
         'returns.more_than_sold': 'Quantidade maior do que ainda pode voltar deste item.',
