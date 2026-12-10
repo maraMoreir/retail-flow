@@ -178,6 +178,8 @@ builder.Services.AddSingleton<IEdgeRetention>(sp => sp.GetRequiredService<Outbox
 builder.Services.AddSingleton<IEdgeRetention, FiscalRetention>();
 builder.Services.AddSingleton<IEdgeRetention, SalesRetention>();
 builder.Services.AddSingleton<IEdgeRetention, CustomerRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Returns.ReturnsRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Cashier.CashSessionRetention>();
 builder.Services.AddSingleton<RetentionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionWorker>());
 builder.Services.AddHostedService<TelemetryBuffer>();

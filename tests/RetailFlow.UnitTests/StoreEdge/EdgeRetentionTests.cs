@@ -2,7 +2,11 @@ using System.Globalization;
 using Microsoft.Extensions.Logging.Abstractions;
 using RetailFlow.Coordination.EventualConsistency;
 using RetailFlow.SharedKernel.Identity;
+using RetailFlow.Cashier;
+using RetailFlow.SharedKernel.ValueObjects;
+using RetailFlow.StoreEdge.Cashier;
 using RetailFlow.StoreEdge.Customers;
+using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Sales;
@@ -36,7 +40,8 @@ public sealed class EdgeRetentionTests : IAsyncLifetime
     }
 
     private RetentionWorker Worker(params IEdgeRetention[] extra) => new(
-        [_outbox, new FiscalRetention(_db, _settings), new SalesRetention(_db, _settings), new CustomerRetention(new EdgeCustomers(_db), _settings), .. extra],
+        [_outbox, new FiscalRetention(_db, _settings), new SalesRetention(_db, _settings), new CustomerRetention(new EdgeCustomers(_db), _settings),
+         new ReturnsRetention(_db, _settings), new CashSessionRetention(_db, _settings), .. extra],
         _outbox, TimeProvider.System, NullLogger<RetentionWorker>.Instance);
 
     [Fact]
@@ -105,6 +110,70 @@ public sealed class EdgeRetentionTests : IAsyncLifetime
         Assert.Equal(1, (await Worker().RunOnceAsync())["customer_cache"].Purged);
         Assert.Null(await cards.GetAsync("52998224725"));
         Assert.NotNull(await cards.GetAsync("12345678909"));
+    }
+
+    [Fact]
+    public async Task AReturn_LeavesOncePastTheWindowAndInTheCloud_ANewOneIsOnlyStamped()
+    {
+        var old = Guid.CreateVersion7().ToString();
+        var exchange = Guid.CreateVersion7().ToString();
+        var fresh = Guid.CreateVersion7().ToString();
+        await ReturnAsync(old);
+        await ReturnAsync(fresh);
+        await ExecAsync("INSERT INTO returns_exchanges (id, response) VALUES ($a, '{}')", exchange);
+        // Seen by a pass long ago - a return without a stamp is the one this pass meets for the first time.
+        await ExecAsync("INSERT INTO returns_recorded (id, recorded_at) VALUES ($a, $b), ($c, $b)", old, Stamp(Now.AddDays(-100)), exchange);
+
+        var result = (await Worker().RunOnceAsync())["returns"];
+
+        Assert.Equal(2, result.Purged);
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM returns_returns"));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM returns_items"));      // only the fresh return's line
+        Assert.Equal(0, await CountAsync("SELECT count(*) FROM returns_exchanges"));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM returns_recorded"));   // the fresh one, stamped now
+    }
+
+    [Fact]
+    public async Task AReturnNotYetInTheCloud_Stays_HoweverOld()
+    {
+        var old = Guid.CreateVersion7().ToString();
+        await ReturnAsync(old);
+        await ExecAsync("INSERT INTO returns_recorded (id, recorded_at) VALUES ($a, $b)", old, Stamp(Now.AddDays(-100)));
+        await new LocalOutbox(_db).EnqueueAsync(Message(Now.AddDays(-120))); // the link has been down since before it
+
+        Assert.Equal(0, (await Worker().RunOnceAsync())["returns"].Purged);
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM returns_returns"));
+    }
+
+    [Fact]
+    public async Task ACashSession_LeavesClosedAndOld_NeverOpen()
+    {
+        var sessions = new EdgeCashSessions(_db);
+        await sessions.AddAsync(Session("001", closedAt: Now.AddDays(-100)));
+        await sessions.AddAsync(Session("002", closedAt: Now.AddDays(-5)));
+        await sessions.AddAsync(Session("003", closedAt: null)); // forgotten open for months: an alert elsewhere, never a purge
+
+        var result = (await Worker().RunOnceAsync())["cash_sessions"];
+
+        Assert.Equal(1, result.Purged);
+        Assert.Equal(2, await CountAsync("SELECT count(*) FROM cash_sessions"));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM cash_sessions WHERE status = 'Open'"));
+    }
+
+    private static CashSession Session(string register, DateTimeOffset? closedAt)
+    {
+        var openedAt = (closedAt ?? Now).AddDays(-200);
+        var session = CashSession.Open(CashSessionId.New(), TenantId.From(Guid.CreateVersion7()), StoreId.From(Guid.CreateVersion7()),
+            RegisterId.From(register), Guid.CreateVersion7(), BusinessDate.From(DateOnly.FromDateTime(openedAt.UtcDateTime)), new Money(100, Currency.BRL), openedAt);
+        if (closedAt is { } at) Assert.True(session.AutoClose(at).IsSuccess);
+        return session;
+    }
+
+    private async Task ReturnAsync(string id)
+    {
+        var sale = Guid.CreateVersion7().ToString();
+        await ExecAsync("INSERT INTO returns_returns (id, sale_id, response) VALUES ($a, $b, '{}')", id, sale);
+        await ExecAsync("INSERT INTO returns_items (return_id, sale_id, sale_line, quantity) VALUES ($a, $b, 1, '1')", id, sale);
     }
 
     [Fact]
