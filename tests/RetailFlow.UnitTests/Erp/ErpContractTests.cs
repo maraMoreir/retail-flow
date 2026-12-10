@@ -312,6 +312,29 @@ public class ErpContractTests
         Assert.NotNull(results.Single(r => r.Step.Entity == SyncEntity.Stock).Error); // stock failed, the rest went through
     }
 
+    /// <summary>
+    /// The SAP price snapshot timed out (HttpClient's 30 s) and took the whole connector down:
+    /// a timeout surfaces as a cancellation. It is the step's failure, not a shutdown.
+    /// </summary>
+    [Fact]
+    public async Task AnErpThatTimesOut_FailsThatStep_AndTheOthersStillRun()
+    {
+        var replay = new Replay(r => r.RequestUri!.AbsolutePath.Contains("Pricing", StringComparison.OrdinalIgnoreCase)
+            ? throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.", new TimeoutException())
+            : r.RequestUri.AbsolutePath.Contains("A_Product", StringComparison.Ordinal)
+                ? Json(Recorded("sap-products-page2.json"))
+                : Json("{\"d\":{\"results\":[]}}"));
+        var sap = new SapAdapter(Http(replay));
+        var catalog = new Collect<CatalogEntry>();
+
+        var results = await new PipelineRunner(new Watermarks()).RunAsync(Client, sap, CapabilityResolver.Resolve(sap),
+            new ReplicaSinks(catalog, new Collect<PriceEntry>(), new Collect<StockEntry>(), new Collect<CustomerEntry>()));
+
+        Assert.IsType<TaskCanceledException>(results.Single(r => r.Step.Entity == SyncEntity.Price).Error);
+        Assert.Single(catalog.Items);
+        Assert.Contains(results, r => r.Step.Entity == SyncEntity.Customer); // the steps after it still ran
+    }
+
     private static CanonicalSale Sale() => new(Guid.CreateVersion7(), "STORE-42", new DateOnly(2026, 11, 14), "003", 1457, 12.90m,
         [new CanonicalSale.Line(1, "7891000100103", 1, 12.90m, 0m, 12.90m)], [new CanonicalSale.Tender("cash", 20m)]);
 
