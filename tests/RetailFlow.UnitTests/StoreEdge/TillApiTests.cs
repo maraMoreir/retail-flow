@@ -9,6 +9,7 @@ using RetailFlow.Coordination.Partitioning;
 using RetailFlow.Fiscal.Nfce;
 using RetailFlow.Fiscal.Sefaz;
 using RetailFlow.Fiscal.Taxation;
+using RetailFlow.Payments;
 using RetailFlow.SharedKernel.Identity;
 using RetailFlow.SharedKernel.ValueObjects;
 using RetailFlow.StoreEdge;
@@ -206,18 +207,94 @@ public sealed class TillApiTests : IAsyncLifetime
             concentrator.AuthorizeAsync(new TefRequest(IdempotencyKey.From(Guid.NewGuid()), new Money(10.99m, Currency.BRL), "credit")));
     }
 
+    /// <summary>
+    /// ADR-0030, "processo morto no meio da transação" (ADR-0016 at the store): the card was
+    /// charged and the NFC-e issued - the point of no return - and the process died before
+    /// the sale was written. Death is the write transaction never committing. The till
+    /// resumes by sending the same sale and the same TEF key again: the customer is charged
+    /// once, the NFC-e keeps its number, and the sale and its message exist once.
+    /// </summary>
+    [Fact]
+    public async Task ASaleWhoseProcessDiedAfterTheNfce_IsResumedByTheRetry_ChargedAndNumberedOnce()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX09", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var concentrator = new CountingConcentrator();
+        var key = IdempotencyKey.From(Guid.CreateVersion7());
+        var charged = await new TefAdapter(concentrator, _db, TimeProvider.System).AuthorizeAsync(new TefRequest(key, new Money(18.90m, Currency.BRL), "credit"));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX09", [new CartLineRequest(Coffee, 1)],
+            [new TenderRequest("credit", 18.90m, charged.AcquirerNsu, charged.ConcentratorTransactionId, charged.AuthorizationCode)]);
+
+        await ExecAsync("CREATE TRIGGER die BEFORE INSERT ON outbox_messages BEGIN SELECT RAISE(ABORT, 'process died'); END");
+        await Assert.ThrowsAnyAsync<Microsoft.Data.Sqlite.SqliteException>(() => _checkout.RunAsync(sale));
+        // SEFAZ is down here, so the NFC-e went to contingency: the normal attempt superseded, the contingency one live.
+        var issued = await CountAsync($"SELECT count(*) FROM fiscal_documents WHERE sale_id = '{sale.SaleId}'");
+        var live = await ScalarAsync($"SELECT access_key FROM fiscal_documents WHERE sale_id = '{sale.SaleId}' AND status = 'PendingTransmission'");
+        Assert.Equal(0, await CountAsync($"SELECT count(*) FROM sales_sales WHERE id = '{sale.SaleId}'")); // nothing half-written
+        await ExecAsync("DROP TRIGGER die");
+
+        // The restarted till: same TEF key, same sale.
+        var again = await new TefAdapter(concentrator, _db, TimeProvider.System).AuthorizeAsync(new TefRequest(key, new Money(18.90m, Currency.BRL), "credit"));
+        var resumed = await _checkout.RunAsync(sale);
+
+        Assert.Equal(StatusCodes.Status201Created, resumed.Status);
+        Assert.Equal((charged.AcquirerNsu, 1), (again.AcquirerNsu, concentrator.Calls));
+        Assert.Equal(issued, await CountAsync($"SELECT count(*) FROM fiscal_documents WHERE sale_id = '{sale.SaleId}'")); // no new number
+        using (var receipt = System.Text.Json.JsonDocument.Parse(resumed.Json!))
+        {
+            Assert.Equal(live, receipt.RootElement.GetProperty("accessKey").GetString()); // the customer's NFC-e is the one issued before the crash
+        }
+
+        Assert.Equal(1, await CountAsync($"SELECT count(*) FROM sales_sales WHERE id = '{sale.SaleId}'"));
+        Assert.Equal(1, await CountAsync($"SELECT count(*) FROM outbox_messages WHERE aggregate_id = '{sale.SaleId}'"));
+    }
+
+    private sealed class CountingConcentrator : ITefConcentrator
+    {
+        public int Calls { get; private set; }
+
+        public Task<TefReference> AuthorizeAsync(TefRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new TefReference("NSU" + Calls, "TX" + Calls, "AUTH" + Calls));
+        }
+    }
+
+    private async Task ExecAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<string?> ScalarAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return await command.ExecuteScalarAsync() as string;
+    }
+
+    private async Task<long> CountAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     /// <summary>SEFAZ out of reach: the NFC-e goes to contingency, which these tests do not look at.</summary>
     private sealed class UnreachableSefaz : ISefazClient
     {
-        public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> ConsultAsync(AccessKey key, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> ConsultAsync(AccessKey key, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
     }
 
     /// <summary>A cloud that answers only the catalog feed; every other call finds the link down.</summary>
