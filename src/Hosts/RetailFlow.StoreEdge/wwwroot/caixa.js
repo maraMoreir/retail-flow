@@ -114,6 +114,7 @@ function explicar(r) {
         'cashier.register_busy': 'Este caixa já está aberto.',
         'sales.duplicate_transaction': 'Esta venda já foi registrada.',
         'returns.sale_not_found': 'Venda não encontrada neste servidor. Confira a chave; compras de outra loja são devolvidas pela retaguarda.',
+        'storage.full': 'O disco do servidor da loja está quase cheio: nenhuma venda ou cobrança nova até liberar espaço. Chame o suporte.',
         'returns.other_store': 'Este cupom é de outra loja (outro CNPJ). A devolução é feita na loja da compra ou pela retaguarda.',
         'returns.sale_not_completed': 'Esta venda não foi concluída; não há o que devolver.',
         'returns.window_closed': 'Passou o prazo de arrependimento. Defeito e garantia ainda podem ser devolvidos.',
@@ -205,6 +206,8 @@ function nivelDaLoja() {
 
     const semNuvem = s.conditions.includes('cloud_unreachable');
     const contingencia = s.conditions.includes('sefaz_contingency');
+    const discoBaixo = s.conditions.includes('disk_low');
+    const discoCheio = s.conditions.includes('disk_full');
     const funciona = ['Venda, pagamento em dinheiro, cartão e Pix', 'Abertura, sangria, suprimento e fechamento do caixa', 'Devolução e troca de compras feitas nesta loja'];
     const perde = [];
     if (contingencia) {
@@ -224,6 +227,14 @@ function nivelDaLoja() {
         ? `${fila} ${fila === 1 ? 'registro aguarda' : 'registros aguardam'} envio à nuvem${s.outbox.oldestAt ? ` desde ${hora(s.outbox.oldestAt)}` : ''}; ${semNuvem ? 'sobem sozinhos quando ela voltar' : 'subindo agora'}.`
         : 'Nada pendente de envio à nuvem.';
 
+    if (discoCheio) {
+        return { nivel: 3, tom: 'urgente', curto: 'Disco da loja cheio · venda parada', titulo: 'Disco do servidor da loja quase cheio',
+            funciona: ['Consultas, fechamento do caixa e envio do que já foi vendido'],
+            perde: ['Venda e cobrança novas: recusadas antes de começar, para nenhuma ficar pela metade'],
+            fazer: 'Chame o suporte para liberar espaço no servidor da loja. Nenhuma venda registrada se perdeu.' };
+    }
+    if (discoBaixo) perde.push('Aviso: o disco do servidor da loja está acabando. A venda segue normal; chame o suporte antes que pare.');
+
     if (contingencia) {
         return { nivel: 2, tom: 'atencao', curto: semNuvem ? 'SEFAZ e nuvem fora · vendendo' : 'SEFAZ fora · NFC-e em contingência',
             titulo: `Nível 2 · SEFAZ fora${semNuvem ? ' e nuvem inalcançável' : ''}`, funciona, perde, fazer: espera };
@@ -233,6 +244,9 @@ function nivelDaLoja() {
     }
     if (s.cloud.state === 'unknown') {
         return { nivel: 0, tom: '', curto: 'Loja no ar · conferindo a nuvem', titulo: 'Conferindo a nuvem', funciona, perde, fazer: espera };
+    }
+    if (discoBaixo) {
+        return { nivel: 0, tom: 'atencao', curto: 'Disco da loja acabando', titulo: 'Nível 0 · disco do servidor acabando', funciona, perde, fazer: espera };
     }
     return { nivel: 0, tom: 'ok', curto: 'Tudo no ar', titulo: 'Nível 0 · tudo no ar', funciona, perde, fazer: espera };
 }

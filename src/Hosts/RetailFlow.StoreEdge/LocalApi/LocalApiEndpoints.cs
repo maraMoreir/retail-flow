@@ -164,8 +164,10 @@ internal static class LocalApiEndpoints
         return Results.Ok(new QuoteResponse(lines, lines.Sum(l => l.Gross), lines.Sum(l => l.Discount), lines.Sum(l => l.Net), unpriced));
     }
 
-    private static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, CancellationToken ct)
+    internal static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, DiskSpace disk, CancellationToken ct)
     {
+        // Never charge a card for a sale the store could not write.
+        if (disk.Refuses) return DiskSpace.Refusal();
         try
         {
             var reference = await tef.AuthorizeAsync(new TefRequest(IdempotencyKey.From(body.Key), new Money(body.Amount, Currency.BRL), body.Method), ct);
@@ -244,7 +246,8 @@ internal sealed class Checkout(
     LocalOutbox outbox,
     LocalDatabase db,
     IOptions<EdgeOptions> options,
-    TimeProvider time)
+    TimeProvider time,
+    DiskSpace? disk = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -262,6 +265,12 @@ internal sealed class Checkout(
         if (await sales.ResponseOfAsync(body.SaleId, ct) is { } recorded)
         {
             return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
+        }
+
+        // A recorded sale still answers above; a new one is refused before its NFC-e takes a number.
+        if (disk?.Refuses == true)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status507InsufficientStorage, DiskSpace.Full, "The store server's disk is almost full: no new sale until space is freed.");
         }
 
         var register = RegisterId.From(body.RegisterId);

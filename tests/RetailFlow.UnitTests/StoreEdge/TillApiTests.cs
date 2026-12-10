@@ -248,6 +248,29 @@ public sealed class TillApiTests : IAsyncLifetime
         Assert.Equal(1, await CountAsync($"SELECT count(*) FROM outbox_messages WHERE aggregate_id = '{sale.SaleId}'"));
     }
 
+    [Fact]
+    public async Task ANewSale_IsRefusedUpFront_WhenTheDiskIsFull_ButARecordedOneStillAnswers()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX10", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var recorded = new CheckoutRequest(Guid.CreateVersion7(), "CX10", [new CartLineRequest(Coffee, 1)], [new TenderRequest("cash", 20m)]);
+        Assert.Equal(StatusCodes.Status201Created, (await _checkout.RunAsync(recorded)).Status);
+        var emitter = new NfceEmitter(_fiscal, _numbers, new TestCertificate(), new UnreachableSefaz(), new ContingencyController(), _documents, TimeProvider.System);
+        var full = new Checkout(new EdgeSales(_db), new EdgeCustomers(_db), _sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System,
+            new RetailFlow.StoreEdge.Storage.DiskSpace(new NoRoom(), new RetailFlow.StoreEdge.Storage.DiskSettings()));
+        var documents = await CountAsync("SELECT count(*) FROM fiscal_documents");
+
+        var refused = await full.RunAsync(recorded with { SaleId = Guid.CreateVersion7() });
+
+        Assert.Equal((507, "storage.full"), (refused.Status, refused.Title));
+        Assert.Equal(documents, await CountAsync("SELECT count(*) FROM fiscal_documents")); // no NFC-e number taken
+        Assert.Equal(StatusCodes.Status200OK, (await full.RunAsync(recorded)).Status);        // the till's retry of a recorded sale
+    }
+
+    private sealed class NoRoom : RetailFlow.StoreEdge.Storage.IFreeSpace
+    {
+        public long? FreeBytes() => 10_000_000;
+    }
+
     private sealed class CountingConcentrator : ITefConcentrator
     {
         public int Calls { get; private set; }

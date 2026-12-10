@@ -110,6 +110,8 @@ else
 }
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<CashDrawer>();
+builder.Services.AddSingleton(sp => new DiskSpace(
+    new VolumeFreeSpace(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.DatabasePath), new DiskSettings()));
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
 builder.Services.AddSingleton<ReturnLocks>();
