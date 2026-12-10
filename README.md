@@ -76,6 +76,32 @@ Visão geral por escrito: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
+## Telas
+
+Capturadas do ambiente de desenvolvimento local, com o catálogo de demonstração e sem SEFAZ
+configurada (por isso a nota sai em contingência).
+
+### App do caixa
+
+Servido pelo próprio Store Edge e aberto no navegador do caixa; funciona sem internet.
+
+| | |
+|---|---|
+| <img src="docs/telas/caixa-abrir.jpg" alt="Abertura do caixa" width="400"><br>**Abertura do caixa** com fundo de troco | <img src="docs/telas/caixa-venda.jpg" alt="Venda em andamento" width="400"><br>**Venda**: leitor, quantidade (`3*`) e peso (`1,25kg*`) |
+| <img src="docs/telas/caixa-pagamento.jpg" alt="Pagamento" width="400"><br>**Pagamento**: dinheiro, crédito, débito, Pix e CPF na nota | <img src="docs/telas/caixa-cupom.jpg" alt="Cupom" width="400"><br>**Cupom** (DANFE NFC-e) e troco; aviso de contingência |
+| <img src="docs/telas/caixa-nivel-da-loja.jpg" alt="Nível da loja" width="400"><br>**Nível da loja**: o que funciona agora, sem bloquear a venda | |
+
+### Admin (retaguarda)
+
+| | |
+|---|---|
+| <img src="docs/telas/admin-visao-geral.jpg" alt="Visão geral" width="400"><br>**Visão geral**: a fila do que precisa de atenção | <img src="docs/telas/admin-lojas.jpg" alt="Lojas" width="400"><br>**Lojas**: CNPJ, UF, fuso, virada do dia e piloto |
+| <img src="docs/telas/admin-saude.jpg" alt="Saúde da rede" width="400"><br>**Saúde da rede**: o que cada Store Edge reportou | <img src="docs/telas/admin-fechamento.jpg" alt="Fechamento do dia" width="400"><br>**Fechamento do dia**: conferência venda a venda |
+| <img src="docs/telas/admin-notas.jpg" alt="Notas fiscais" width="400"><br>**Notas fiscais**: NFC-e e NF-e, DANFE e cancelamento | <img src="docs/telas/admin-catalogo.jpg" alt="Catálogo" width="400"><br>**Catálogo**: o que o ERP manda e por que não vende |
+| <img src="docs/telas/admin-integracao.jpg" alt="Integração ERP" width="400"><br>**Integração ERP**: cadastro a cadastro, último ciclo | <img src="docs/telas/admin-divergencias.jpg" alt="Divergências" width="400"><br>**Divergências**: o que o ERP recusou, com prazo e dono |
+
+---
+
 ## Decisões
 
 As decisões ficam em [docs/ADRs](docs/ADRs/README.md): um arquivo por escolha relevante e
