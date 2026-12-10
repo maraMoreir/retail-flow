@@ -233,6 +233,10 @@ function nivelDaLoja() {
             perde: ['Venda e cobrança novas: recusadas antes de começar, para nenhuma ficar pela metade'],
             fazer: 'Chame o suporte para liberar espaço no servidor da loja. Nenhuma venda registrada se perdeu.' };
     }
+    if (s.conditions.includes('clock_skew')) {
+        const min = Math.round(Math.abs(s.cloud.clockOffsetSeconds ?? 0) / 60);
+        perde.push(`Aviso: o relógio do servidor da loja está ${min} min ${(s.cloud.clockOffsetSeconds ?? 0) > 0 ? 'atrasado' : 'adiantado'}. Preço com vigência e NFC-e dependem dele: chame o suporte para acertar a hora.`);
+    }
     if (discoBaixo) perde.push('Aviso: o disco do servidor da loja está acabando. A venda segue normal; chame o suporte antes que pare.');
 
     if (contingencia) {
@@ -244,6 +248,9 @@ function nivelDaLoja() {
     }
     if (s.cloud.state === 'unknown') {
         return { nivel: 0, tom: '', curto: 'Loja no ar · conferindo a nuvem', titulo: 'Conferindo a nuvem', funciona, perde, fazer: espera };
+    }
+    if (s.conditions.includes('clock_skew')) {
+        return { nivel: 0, tom: 'atencao', curto: 'Relógio da loja errado', titulo: 'Nível 0 · relógio do servidor desajustado', funciona, perde, fazer: espera };
     }
     if (discoBaixo) {
         return { nivel: 0, tom: 'atencao', curto: 'Disco da loja acabando', titulo: 'Nível 0 · disco do servidor acabando', funciona, perde, fazer: espera };

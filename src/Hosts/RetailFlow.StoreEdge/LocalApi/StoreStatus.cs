@@ -5,7 +5,7 @@ using RetailFlow.StoreEdge.Sync;
 
 namespace RetailFlow.StoreEdge.LocalApi;
 
-internal sealed record CloudStatus(string State, DateTimeOffset? LastContact, DateTimeOffset? LastAttempt, string? Problem);
+internal sealed record CloudStatus(string State, DateTimeOffset? LastContact, DateTimeOffset? LastAttempt, string? Problem, double? ClockOffsetSeconds = null);
 
 internal sealed record OutboxStatus(long Pending, DateTimeOffset? OldestAt);
 
@@ -24,6 +24,7 @@ internal static class StoreStatus
 {
     public const string CloudUnreachable = "cloud_unreachable";
     public const string SefazContingency = "sefaz_contingency";
+    public const string ClockSkew = "clock_skew";
     public const string DiskLow = "disk_low";
     public const string DiskFull = "disk_full";
 
@@ -42,6 +43,7 @@ internal static class StoreStatus
         var conditions = new List<string>();
         if (cloud.State == CloudLinkState.Offline) conditions.Add(CloudUnreachable);
         if (inContingency) conditions.Add(SefazContingency);
+        if (cloud.ClockSkewed) conditions.Add(ClockSkew);
         var (diskState, free) = disk.Check();
         if (diskState == DiskState.Low) conditions.Add(DiskLow);
         if (diskState == DiskState.Critical) conditions.Add(DiskFull);
@@ -50,7 +52,7 @@ internal static class StoreStatus
         return Results.Ok(new StoreStatusResponse(
             level,
             conditions,
-            new CloudStatus(cloud.State.ToString().ToLowerInvariant(), cloud.LastContact, cloud.LastAttempt, cloud.Problem),
+            new CloudStatus(cloud.State.ToString().ToLowerInvariant(), cloud.LastContact, cloud.LastAttempt, cloud.Problem, cloud.ClockOffset?.TotalSeconds),
             inContingency,
             new OutboxStatus(await outbox.PendingCountAsync(ct), await outbox.OldestPendingAtAsync(ct)),
             new DiskStatus(diskState.ToString().ToLowerInvariant(), free)));

@@ -169,7 +169,7 @@ internal sealed partial class CloudSyncWorker(
             return false;
         }
 
-        _link.Answered();
+        _link.Answered(response.Headers.Date);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified)
         {
             BusinessMetrics.CatalogApplied(time.GetUtcNow()); // nothing new: the replica is current as of now

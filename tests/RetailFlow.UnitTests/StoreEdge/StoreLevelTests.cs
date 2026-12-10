@@ -89,6 +89,36 @@ public sealed class StoreLevelTests : IAsyncLifetime
         Assert.Empty((await StatusAsync()).Conditions);
     }
 
+    /// <summary>
+    /// ADR-0030, "relógio desajustado": the store's clock decides which price is valid and
+    /// stamps the NFC-e. The cloud's Date header shows how far off it is; past the tolerance
+    /// the till names it, instead of prices and fiscal deadlines going wrong in silence.
+    /// </summary>
+    [Fact]
+    public async Task AStoreClockMinutesOff_IsNamed_WithinToleranceItIsNot()
+    {
+        await SyncAgainstAsync(_ => Dated(_time.GetUtcNow().AddSeconds(40)));
+        var close = await StatusAsync();
+        Assert.Empty(close.Conditions);
+        Assert.Equal(40, close.Cloud.ClockOffsetSeconds!.Value, 1);
+
+        await SyncAgainstAsync(_ => Dated(_time.GetUtcNow().AddMinutes(-7))); // the store is seven minutes fast
+        var skewed = await StatusAsync();
+        Assert.Equal([StoreStatus.ClockSkew], skewed.Conditions);
+        Assert.Equal(-420, skewed.Cloud.ClockOffsetSeconds!.Value, 1);
+        Assert.Equal(0, skewed.Level); // still selling: named, not stopped
+
+        await SyncAgainstAsync(NothingNew); // an answer without a Date keeps the last measure
+        Assert.Equal([StoreStatus.ClockSkew], (await StatusAsync()).Conditions);
+    }
+
+    private static HttpResponseMessage Dated(DateTimeOffset at)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.NoContent);
+        response.Headers.Date = at;
+        return response;
+    }
+
     private sealed class SettableFreeSpace : IFreeSpace
     {
         public long? Bytes { get; set; }
