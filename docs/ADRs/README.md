@@ -64,7 +64,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0002](ADR-0002-quatro-deployables.md) | Poucos deployables; extrair sob pressão (sete na cloud + Edge) | Implementada |
 | [0005](ADR-0005-store-edge-operacao-offline.md) | Store Edge: a loja vende offline | Implementada |
 | [0006](ADR-0006-fiscal-contexto-isolado.md) | Fiscal dividido: NFC-e no Edge, NF-e na cloud | Implementada |
-| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Não implementada: só existem os eventos de reserva |
+| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Parcial: retomada pelo reenvio e estorno automático de cobrança TEF sem venda na loja; reserva por TTL ainda não |
 | [0017](ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca como fluxos distintos | Implementada |
 | [0018](ADR-0018-sessao-de-caixa.md) | Sessão de caixa obrigatória, conferência cega | Implementada |
 | [0021](ADR-0021-erp-connector-anticorrupcao.md) | ERP Connector: anticorrupção com modelo canônico | Implementada |

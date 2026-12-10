@@ -1,6 +1,6 @@
 # ADR-0016 — Saga de venda com reserva por TTL e compensação explícita
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-10
 
 ## Contexto
 
@@ -105,3 +105,31 @@ resto tenha falhado catastroficamente.
   que a operação entenda que dali em diante o caminho é devolução, não cancelamento.
 - Testar todos os caminhos de falha é caro. É o principal alvo dos
   `tests/RetailFlow.ChaosTests`.
+
+## Revisão 2026-12-10 — compensação do passo 3 na loja
+
+A venda acontece no Store Edge, não na cloud, então a primeira compensação implementada é
+a do passo 3, lá. Não há `sales.saga_state`: o estado de cada cobrança fica em
+`tef_captures`, no SQLite da loja, que é onde o efeito externo nasce.
+
+- **Toda captura TEF online nasce aberta** (`open`), na mesma transação que a guarda.
+- **A venda (ou troca) que usa a captura a fecha** (`settled`) na transação que grava a
+  venda. Venda e captura fechada são confirmadas juntas, ou nenhuma das duas.
+- **Retomada.** Um processo que morre depois da NFC-e e antes de gravar a venda é retomado
+  pelo reenvio do caixa com a mesma venda e a mesma chave TEF. A cobrança acontece uma vez
+  e a nota mantém o número.
+- **Job de recuperação** (`TefCompensationWorker`). Estorna a captura que ficou aberta por
+  30 minutos desde a última vez que uma venda a apresentou. O estorno usa uma chave fixa
+  por captura, então repetir é idempotente. Estorno que o adquirente não confirma fica
+  `reversing` (devido ao cliente) e é tentado de novo a cada minuto. O job espera uma
+  janela inteira depois de subir, para não se adiantar a um caixa que reenvia após o
+  reinício do Edge.
+- **Venda que chega depois do estorno** é recusada com `payments.capture_reversed`
+  antes da NFC-e: nunca uma venda paga com dinheiro já devolvido.
+- Capturas anteriores a esta tabela e capturas aceitas offline sob o floor limit nunca
+  entram no estorno.
+
+Falta, do que este ADR decide: reserva de estoque por TTL (passo 2), a fila de exceções no
+Admin para estorno recusado (hoje é log de aviso, que a telemetria da frota recebe) e a
+compensação do passo 5. Cobertura: `TefCompensationTests` e
+`TillApiTests.ASaleWhoseProcessDiedAfterTheNfce_*`.
