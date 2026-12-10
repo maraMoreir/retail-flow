@@ -166,10 +166,10 @@ está na loja.
 
 ## Fase 12 — Resiliência que falta · 2 a 3 semanas
 
-- [ ] Os quatro testes de caos pendentes do ADR-0030: mensagem fora de ordem, processo morto no meio da saga, disco cheio, relógio desajustado
-- [ ] Recusa explícita de devolução de outra loja
-- [ ] Expurgo de devoluções e sessões de caixa antigas
-- [ ] Clientes nos adaptadores Protheus e Sankhya
+- [x] Os quatro testes de caos pendentes do ADR-0030: mensagem fora de ordem, processo morto no meio da saga, disco cheio, relógio desajustado
+- [x] Recusa explícita de devolução de outra loja
+- [x] Expurgo de devoluções e sessões de caixa antigas
+- [x] Clientes nos adaptadores Protheus e Sankhya
 
 ## Fase 13 — SAP em condição de cliente · depende do time SAP
 

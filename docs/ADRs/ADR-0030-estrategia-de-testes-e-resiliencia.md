@@ -96,10 +96,10 @@ frequentemente confundido ([ADR-0029](ADR-0029-fronteiras-internas-do-store-edge
 | Banco travado (`SQLITE_BUSY`) | Retry sem corromper | `LocalDatabaseChaosTests`: espera curta passa; longa falha inteira, sem meia escrita |
 | Falha de health check pós-migração | Rollback com snapshot ([ADR-0025](ADR-0025-atualizacao-frota-edge.md)) | `EdgeFleetTests` |
 | Cloud fora ≠ SEFAZ fora | Contingência só pela SEFAZ | `StoreOfflineAcceptanceTests`, nos dois sentidos |
-| Mensagem fora de ordem | Consumidor comutativo ou versão do agregado | Sem teste |
-| Processo morto no meio da transação | Saga retomada ([ADR-0016](ADR-0016-saga-venda-compensacao.md)) | Sem teste (só a transação local desfeita) |
-| Disco quase cheio na loja | Degrada de forma previsível, avisa antes | Sem teste |
-| Relógio desajustado | Vigência de preço e prazo fiscal não quebram em silêncio | Sem teste |
+| Mensagem fora de ordem | Consumidor comutativo ou versão do agregado | `CatalogFeedTests.AnOlderReadingArrivingLate_DoesNotOverwriteTheNewer`: a réplica guarda a leitura mais nova do ERP (`ReadAt`) por produto e preço |
+| Processo morto no meio da transação | Saga retomada ([ADR-0016](ADR-0016-saga-venda-compensacao.md)) | `TillApiTests.ASaleWhoseProcessDiedAfterTheNfce_*`: cartão cobrado e NFC-e emitida, a escrita não confirma; o reenvio do caixa cobra uma vez, mantém o número da nota e grava a venda uma vez. Não coberto: cobrança que o caixa nunca reenvia (estorno automático) |
+| Disco quase cheio na loja | Degrada de forma previsível, avisa antes | `StoreLevelTests.ADiskRunningOut_*` e `TillApiTests.ANewSale_IsRefusedUpFront_*`: `disk_low` avisa com a venda normal; na linha de recusa, TEF e venda nova recebem 507 antes de começar |
+| Relógio desajustado | Vigência de preço e prazo fiscal não quebram em silêncio | `StoreLevelTests.AStoreClockMinutesOff_*`: o `Date` das respostas da nuvem mede o relógio; acima de 2 min o status nomeia `clock_skew` |
 
 A suíte de chaos roda **em todo commit**: com proxy local em vez de container, leva ~20s.
 
