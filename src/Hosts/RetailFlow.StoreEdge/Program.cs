@@ -8,6 +8,7 @@ using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Peripherals;
 using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
@@ -97,6 +98,16 @@ else
     builder.Services.AddSingleton<ICertificateSource, OsStoreCertificate>();
 }
 builder.Services.AddSingleton<NfceEmitter>();
+
+var printer = builder.Configuration.GetSection(PrinterSettings.SectionName).Get<PrinterSettings>() ?? new PrinterSettings();
+if (!string.IsNullOrWhiteSpace(printer.Address))
+{
+    builder.Services.AddSingleton(printer);
+    builder.Services.AddSingleton<IReceiptPrinter, NetworkReceiptPrinter>();
+}
+
+builder.Services.AddSingleton(sp => new ReceiptDesk(
+    sp.GetRequiredService<EdgeSales>(), sp.GetRequiredService<EdgeFiscalDocuments>(), sp.GetService<IReceiptPrinter>()));
 builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.TefFloorLimit));
 builder.Services.AddSingleton<TefAdapter>();
 builder.Services.AddSingleton(TefCompensationSettings.Default);

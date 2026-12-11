@@ -697,6 +697,7 @@ async function finalizar() {
 
 function mostrarRecibo(venda, corpo) {
     estado.ultimaEmissao = venda.emission;
+    estado.ultimaVenda = venda.saleId;
     const linhas = estado.cotacao.lines;
     const chave = venda.accessKey.replace(/(\d{4})(?=\d)/g, '$1 ');
     const contingencia = venda.emission === 'contingency';
@@ -718,6 +719,7 @@ function mostrarRecibo(venda, corpo) {
         `${pagos}\n` +
         (venda.change > 0 ? `TROCO${moeda.format(venda.change).padStart(28)}\n` : '') +
         `<hr>Consulte pela chave de acesso em\n${escapar(venda.consultationUrl)}\n<span class="forte">${chave}</span>\n` +
+        `<img class="qrcode" alt="QR Code da NFC-e" src="${API}/sales/${encodeURIComponent(venda.saleId)}/qrcode.svg">` +
         (corpo.consumerCpf ? `CONSUMIDOR CPF ${corpo.consumerCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4')}\n` : 'CONSUMIDOR NÃO IDENTIFICADO\n') +
         (venda.protocol ? `Protocolo de autorização ${escapar(venda.protocol)}\n` : '') +
         `<hr><span class="centro">Venda ${escapar(venda.transactionKey)}</span>` +
@@ -729,6 +731,23 @@ function mostrarRecibo(venda, corpo) {
         ? `<span>Troco</span><strong>${moeda.format(venda.change)}</strong>`
         : `<span>Total pago</span><strong>${moeda.format(venda.total)}</strong>`;
     mostrar('recibo');
+    // The store's printer prints on its own and opens the drawer when cash came in;
+    // without one, the operator prints from the browser (F5).
+    imprimirCupom({ automatico: true, gaveta: corpo.payments.some((t) => t.method === 'cash') });
+}
+
+async function imprimirCupom({ automatico = false, gaveta = false } = {}) {
+    if (!estado.ultimaVenda) return;
+    const r = await api('POST', `/sales/${encodeURIComponent(estado.ultimaVenda)}/print?drawer=${gaveta}`);
+    if (r.ok) {
+        if (!automatico) aviso('Cupom enviado para a impressora.');
+        return;
+    }
+    if (r.problem?.title === 'printer.not_configured') {
+        if (!automatico) window.print();
+        return;
+    }
+    aviso(`A impressora não respondeu: confira papel, tampa e cabo. ${automatico ? 'Pode reimprimir com F5.' : ''}`, 'erro');
 }
 
 // --- returns and exchanges -------------------------------------------------------
@@ -915,6 +934,23 @@ function mostrarComprovanteDevolucao(devolucao, previa) {
         : `<span>Total devolvido</span><strong>${moeda.format(devolucao.total)}</strong>`;
     estado.devolucao = null;
     mostrar('recibo');
+    // The store's printer prints on its own and opens the drawer when cash came in;
+    // without one, the operator prints from the browser (F5).
+    imprimirCupom({ automatico: true, gaveta: corpo.payments.some((t) => t.method === 'cash') });
+}
+
+async function imprimirCupom({ automatico = false, gaveta = false } = {}) {
+    if (!estado.ultimaVenda) return;
+    const r = await api('POST', `/sales/${encodeURIComponent(estado.ultimaVenda)}/print?drawer=${gaveta}`);
+    if (r.ok) {
+        if (!automatico) aviso('Cupom enviado para a impressora.');
+        return;
+    }
+    if (r.problem?.title === 'printer.not_configured') {
+        if (!automatico) window.print();
+        return;
+    }
+    aviso(`A impressora não respondeu: confira papel, tampa e cabo. ${automatico ? 'Pode reimprimir com F5.' : ''}`, 'erro');
 }
 
 // --- drawer: movements and closing -------------------------------------------------
@@ -1124,7 +1160,7 @@ document.addEventListener('keydown', (e) => {
     const tela = telaAtual();
     if (tela === 'recibo') {
         if (e.key === 'Enter') { e.preventDefault(); novaVenda(); }
-        if (e.key === 'F5') window.print();
+        if (e.key === 'F5') { e.preventDefault(); imprimirCupom(); }
         return;
     }
     if (tela !== 'venda') return;
@@ -1194,7 +1230,7 @@ $('dev-cancelar').addEventListener('click', () => $('devolucao').close());
 $('devolucao').addEventListener('close', () => { if (telaAtual() === 'venda') $('entrada').focus(); });
 
 $('nova-venda').addEventListener('click', novaVenda);
-$('imprimir').addEventListener('click', () => window.print());
+$('imprimir').addEventListener('click', () => imprimirCupom());
 
 // The Edge answers its status with the cloud down too; silence means the store's own network.
 setInterval(atualizarSituacao, 10000);

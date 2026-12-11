@@ -282,6 +282,7 @@ td .desconto { display: block; color: var(--acao-escura); font-size: 0.8125rem; 
     overflow: auto;
 }
 .cupom .centro { text-align: center; display: block; }
+.cupom .qrcode { display: block; width: 150px; height: 150px; margin: var(--e2) auto; image-rendering: pixelated; }
 .cupom hr { border: 0; border-top: 1px dashed #999; margin: var(--e2) 0; }
 .cupom .forte { font-weight: 700; }
 .cupom .contingencia { display: block; text-align: center; font-weight: 700; border: 2px solid #000; padding: 4px; margin: var(--e2) 0; }

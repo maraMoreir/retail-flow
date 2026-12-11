@@ -19,6 +19,7 @@ using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Customers;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Peripherals;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Tef;
@@ -92,6 +93,8 @@ internal static class LocalApiEndpoints
         api.MapPost("/quote", Quote);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
+        api.MapPost("/sales/{saleId:guid}/print", (Guid saleId, bool? drawer, ReceiptDesk desk, CancellationToken ct) => desk.PrintAsync(saleId, drawer == true, ct));
+        api.MapGet("/sales/{saleId:guid}/qrcode.svg", (Guid saleId, ReceiptDesk desk, CancellationToken ct) => desk.QrCodeAsync(saleId, ct));
         api.MapGet("/sales/lookup", (string? q, ReturnCounter counter, CancellationToken ct) => counter.LookupAsync(q, ct));
         api.MapPost("/returns/preview", (ReturnRequest body, ReturnCounter counter, CancellationToken ct) => counter.PreviewAsync(body, ct));
         api.MapPost("/tef/refund", (TefRefundBody body, ReturnCounter counter, CancellationToken ct) => counter.RefundAsync(body, ct));

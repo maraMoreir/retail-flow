@@ -286,6 +286,53 @@ public sealed class TillApiTests : IAsyncLifetime
         Assert.Single(cloud.RootElement.GetProperty("lines").EnumerateArray());
     }
 
+    /// <summary>Fase 9: the receipt reprinted on the store's printer says what the signed NFC-e says.</summary>
+    [Fact]
+    public async Task TheReceipt_IsPrintedFromTheSignedNfce_WithTheQrCode_AndTheDrawerOnlyWhenAsked()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX12", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX12", [new CartLineRequest(Coffee, 2)], [new TenderRequest("cash", 50m)], ConsumerCpf: "52998224725");
+        Assert.Equal(StatusCodes.Status201Created, (await _checkout.RunAsync(sale)).Status);
+        var printer = new CapturingPrinter();
+        var desk = new RetailFlow.StoreEdge.Peripherals.ReceiptDesk(new EdgeSales(_db), _documents, printer);
+
+        var receipt = (await desk.ReceiptAsync(sale.SaleId))!;
+        Assert.IsType<NoContent>(await desk.PrintAsync(sale.SaleId, openDrawer: true, CancellationToken.None));
+        Assert.IsType<NoContent>(await desk.PrintAsync(sale.SaleId, openDrawer: false, CancellationToken.None));
+
+        Assert.Equal(("CAFE TORRADO 500G", 2m, 37.80m, "52998224725", true), (receipt.Lines.Single().Description, receipt.Lines.Single().Quantity, receipt.Total, receipt.ConsumerCpf, receipt.Contingency));
+        Assert.Equal([("Dinheiro", 50m)], receipt.Payments);
+        Assert.Equal(12.20m, receipt.Change);
+        Assert.Equal(RetailFlow.StoreEdge.Peripherals.EscPosDanfe.OpenDrawer, printer.Jobs[0][..5]);
+        Assert.NotEqual(RetailFlow.StoreEdge.Peripherals.EscPosDanfe.OpenDrawer, printer.Jobs[1][..5]);
+        Assert.Contains(receipt.QrCode, Encoding.Latin1.GetString(printer.Jobs[1]), StringComparison.Ordinal);
+
+        var qr = Assert.IsType<ContentHttpResult>(await desk.QrCodeAsync(sale.SaleId, CancellationToken.None));
+        Assert.Equal("image/svg+xml", qr.ContentType);
+        Assert.StartsWith("<svg", qr.ResponseContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithoutAPrinter_TheTillIsToldToPrintFromTheBrowser()
+    {
+        var desk = new RetailFlow.StoreEdge.Peripherals.ReceiptDesk(new EdgeSales(_db), _documents);
+
+        var result = Assert.IsType<ProblemHttpResult>(await desk.PrintAsync(Guid.CreateVersion7(), openDrawer: false, CancellationToken.None));
+
+        Assert.Equal(("printer.not_configured", StatusCodes.Status409Conflict), (result.ProblemDetails.Title, result.StatusCode));
+    }
+
+    private sealed class CapturingPrinter : RetailFlow.StoreEdge.Peripherals.IReceiptPrinter
+    {
+        public List<byte[]> Jobs { get; } = [];
+
+        public Task PrintAsync(ReadOnlyMemory<byte> escPos, CancellationToken cancellationToken = default)
+        {
+            Jobs.Add(escPos.ToArray());
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class NoRoom : RetailFlow.StoreEdge.Storage.IFreeSpace
     {
         public long? FreeBytes() => 10_000_000;
