@@ -173,9 +173,11 @@ try
 
     var app = builder.Build();
 
-    // Dev and tests only. In a real environment migrations are a deploy step, run once,
-    // never raced by every replica on startup.
-    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    // In a real environment migrations are a deploy step, run once before the new version
+    // starts and never raced by every replica: `--migrate` applies them and exits (ADR-0039).
+    // Development and the tests migrate on startup instead.
+    var migrateOnly = args.Contains("--migrate");
+    if (migrateOnly || app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     {
         await app.MigrateModuleSchemasAsync();
     }
@@ -192,6 +194,12 @@ try
         app.Services.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
         app.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName),
         RetailFlow.Api.Tenancy.TenantTables.All);
+
+    if (migrateOnly)
+    {
+        Log.Information("Database migrated; exiting (--migrate)");
+        return;
+    }
 
     if (app.Environment.IsDevelopment())
     {
