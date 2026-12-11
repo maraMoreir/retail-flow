@@ -97,12 +97,13 @@ else if (_erro is null)
             var devices = Gateway.DevicesAsync();
             var divergences = Gateway.DivergencesAsync();
             var catalog = Gateway.CatalogAsync(pageSize: 1);
-            await Task.WhenAll(devices, divergences, catalog);
+            var refunds = Gateway.OwedRefundsAsync();
+            await Task.WhenAll(devices, divergences, catalog, refunds);
 
             _catalogo = catalog.Result;
             _ativos = devices.Result.Count(d => d.Status == "Active");
             _divergencias = divergences.Result.Count;
-            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, Time.GetUtcNow());
+            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, refunds.Result, Time.GetUtcNow());
             _carregado = true;
             _atualizadoEm = Time.GetUtcNow();
         }
@@ -112,7 +113,8 @@ else if (_erro is null)
         }
     }
 
-    private static List<Pendencia> Montar(IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, DateTimeOffset now)
+    private static List<Pendencia> Montar(
+        IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, IReadOnlyList<OwedRefundRow> refunds, DateTimeOffset now)
     {
         var fila = new List<Pendencia>();
         var ativos = devices.Where(d => d.Status == "Active").ToList();
@@ -149,6 +151,13 @@ else if (_erro is null)
             {
                 fila.Add(new(Rotulo.Atencao("Alerta"), $"{nome} reportou um alerta", alerta, "dispositivos", "Ver dispositivo"));
             }
+        }
+
+        // Money a customer is still owed comes before any ERP paperwork.
+        if (refunds.Count > 0)
+        {
+            fila.Add(new(Rotulo.Urgente("Estorno devido"), $"{Rotulos.Plural(refunds.Count, "cliente espera", "clientes esperam")} um estorno que a operadora não confirmou",
+                $"{refunds.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)} a devolver; o mais antigo é de {refunds.Min(r => r.RecordedAt).ToLocalTime():dd/MM}.", "estornos", "Concluir"));
         }
 
         var vencidas = divergences.Where(d => d.DueAt < now).ToList();

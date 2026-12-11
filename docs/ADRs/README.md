@@ -22,7 +22,7 @@ discussão) a partir de histórico de chat.
 |---|-------|--------|
 | [006](006-messaging-and-mediator-library-choice.md) | Escolha da biblioteca de mensageria e mediator (Wolverine) | Aceita, implementada |
 | 003 | Avaliação de Event Sourcing | Não escrita: a [ADR-0008](ADR-0008-rabbitmq-sem-kafka.md) descarta Event Sourcing no núcleo |
-| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md) e [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md) |
+| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md), [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md) e [ADR-0038](ADR-0038-operadores-do-caixa-offline.md) |
 
 ---
 
@@ -64,7 +64,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0002](ADR-0002-quatro-deployables.md) | Poucos deployables; extrair sob pressão (sete na cloud + Edge) | Implementada |
 | [0005](ADR-0005-store-edge-operacao-offline.md) | Store Edge: a loja vende offline | Implementada |
 | [0006](ADR-0006-fiscal-contexto-isolado.md) | Fiscal dividido: NFC-e no Edge, NF-e na cloud | Implementada |
-| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Não implementada: só existem os eventos de reserva |
+| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Parcial: retomada pelo reenvio e estorno automático de cobrança TEF sem venda na loja; reserva por TTL ainda não |
 | [0017](ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca como fluxos distintos | Implementada |
 | [0018](ADR-0018-sessao-de-caixa.md) | Sessão de caixa obrigatória, conferência cega | Implementada |
 | [0021](ADR-0021-erp-connector-anticorrupcao.md) | ERP Connector: anticorrupção com modelo canônico | Implementada |
@@ -95,7 +95,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 |---|---|---|
 | [0007](ADR-0007-estoque-ledger-append-only.md) | Estoque como ledger append-only | Implementada |
 | [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Parcial: partições mensais por `business_date`; retenção de partições não automatizada |
-| [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 | Implementada |
+| [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 — revisado: etapa 1 do multi-tenant (tenant do token, RLS, quota por tenant) | Implementada |
 | [0015](ADR-0015-import-copy-staging.md) | COPY binário e staging no sync ERP→PDV | Não implementada |
 | [0031](ADR-0031-identidade-da-transacao.md) | Identidade da transação: data de movimento + sequência por caixa | Implementada |
 | [0032](ADR-0032-hierarquia-de-parametro.md) | Hierarquia de parâmetro com escopo e vigência | Parcial |
@@ -116,6 +116,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0019](ADR-0019-ciclo-de-vida-certificado-a1.md) | Ciclo de vida do certificado A1 nas lojas | Implementada |
 | [0026](ADR-0026-identidade-do-edge.md) | Identidade e autenticação do Edge | Implementada |
 | [0036](ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway | Implementada |
+| [0038](ADR-0038-operadores-do-caixa-offline.md) | Operadores do caixa: Keycloak como origem, PIN conferido na loja sem internet | Implementada |
 | [0027](ADR-0027-dados-pessoais-e-retencao.md) | Dados pessoais, retenção e ciclo de vida do SQLite | Implementada |
 
 O estado reflete o código. "Parcial" e "Não implementada" aparecem de propósito: a ADR

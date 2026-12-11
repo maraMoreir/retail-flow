@@ -1,7 +1,6 @@
 # ADR-0018 — Sessão de caixa obrigatória, com conferência cega no fechamento
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-10
 ## Contexto
 
 Gestão de caixa é o que transforma "o sistema registrou vendas" em "o dinheiro bate". Sem
@@ -99,3 +98,10 @@ operador é um sinal; diferença apagada não é sinal nenhum.
 - Mais estado no Edge para sincronizar e reconciliar.
 - Troca de turno no meio de uma venda em aberto precisa de regra explícita — decidimos que
   a venda pertence à sessão em que foi **iniciada**.
+
+## Revisão 2026-12-10 — quem abre e quem autoriza é gente de verdade
+
+Com o [ADR-0038](ADR-0038-operadores-do-caixa-offline.md), a sessão é aberta em nome de um
+operador do Keycloak que digitou o próprio PIN, e sangria e suprimento exigem o PIN de um
+gerente (papel `manager`). A conferência é feita pelo Store Edge, sem internet; o
+`authorized_by` deixa de ser um uuid derivado da matrícula e passa a ser o id da pessoa.

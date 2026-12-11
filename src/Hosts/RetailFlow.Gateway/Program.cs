@@ -53,9 +53,14 @@ builder.Services.AddAuthorizationBuilder()
 // Rate limit per store, not per IP: a store is one NAT address with many tills, and one
 // misbehaving store (a sync loop after a long outage) must not starve the others.
 var limits = builder.Configuration.GetSection(StoreRateLimitOptions.SectionName).Get<StoreRateLimitOptions>() ?? new();
+var tenancy = builder.Configuration.GetSection(GatewayTenancy.SectionName).Get<GatewayTenancy>() ?? new();
+var tenantLimits = builder.Configuration.GetSection(TenantLimitOptions.SectionName).Get<TenantLimitOptions>() ?? new();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // Per tenant first (ADR-0014): a chain's rate and daily quota, whatever the route.
+    options.GlobalLimiter = tenantLimits.Limiter();
     options.AddPolicy(GatewayPolicies.PerStore, context => RateLimitPartition.GetTokenBucketLimiter(
         StorePartition.KeyOf(context),
         _ => new TokenBucketRateLimiterOptions
@@ -74,6 +79,7 @@ var app = builder.Build();
 app.UseSerilogRequestLogging();
 app.UseAuthentication();
 app.UseAuthorization();
+app.Use(tenancy.Stamp); // the tenant from the token, as a header the services trust; 403 without one
 app.UseRateLimiter();
 
 app.MapGet("/health/live", () => Results.Ok());

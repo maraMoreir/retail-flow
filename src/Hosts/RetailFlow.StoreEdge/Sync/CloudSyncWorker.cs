@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Microsoft.Extensions.Options;
 using RetailFlow.Coordination.Partitioning;
 using RetailFlow.Fiscal.Nfce;
+using RetailFlow.StoreEdge.Cashier;
 using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Outbox;
@@ -28,7 +29,8 @@ internal sealed record LeasedRange(Guid DeviceId, int Model, int Series, long St
 /// reason (kept, flagged, never silently dropped);</item>
 /// <item>pull the catalog and price delta since the last watermark;</item>
 /// <item>lease more NFC-e numbers before the local range runs out;</item>
-/// <item>hand every authorised NFC-e to the cloud's five-year archive.</item>
+/// <item>hand every authorised NFC-e to the cloud's five-year archive;</item>
+/// <item>every few minutes, the roster of who may work the tills (ADR-0038).</item>
 /// </list>
 /// </summary>
 internal sealed partial class CloudSyncWorker(
@@ -41,9 +43,14 @@ internal sealed partial class CloudSyncWorker(
     IOptions<EdgeOptions> options,
     TimeProvider time,
     ILogger<CloudSyncWorker> logger,
-    CloudLink? link = null) : BackgroundService
+    CloudLink? link = null,
+    OperatorRoster? operators = null) : BackgroundService
 {
     private readonly CloudLink _link = link ?? new CloudLink(time);
+    private DateTimeOffset _rosterDue = DateTimeOffset.MinValue;
+
+    public const string OperatorsPath = "api/edge/v1/operators";
+    public static readonly TimeSpan RosterEvery = TimeSpan.FromMinutes(5);
 
     public const string HttpClientName = "gateway";
     public const string SyncPath = "api/edge/v1/sync";
@@ -68,6 +75,22 @@ internal sealed partial class CloudSyncWorker(
         if (!await Guard(() => PullCatalogAsync(cancellationToken), "catalog")) _link.Failed("unreachable");
         await Guard(() => LeaseIfLowAsync(cancellationToken), "lease");
         await Guard(() => ArchiveOnceAsync(cancellationToken), "archive");
+        if (operators is not null && time.GetUtcNow() >= _rosterDue) await Guard(() => PullOperatorsAsync(cancellationToken), "operators");
+    }
+
+    /// <summary>The roster, replaced whole. A failed pull keeps the last one: the store goes on checking PINs.</summary>
+    public async Task<bool> PullOperatorsAsync(CancellationToken cancellationToken = default)
+    {
+        if (operators is null) return false;
+        _rosterDue = time.GetUtcNow().AddMinutes(1); // a failed pull is retried in a minute, not every cycle
+        using var response = await httpClients.CreateClient(HttpClientName).GetAsync(new Uri(OperatorsPath, UriKind.Relative), cancellationToken);
+        if (!response.IsSuccessStatusCode) return false;
+
+        var roster = await response.Content.ReadFromJsonAsync<List<RosterEntry>>(Storage.EdgeJson.Options, cancellationToken);
+        if (roster is null) return false;
+        await operators.ReplaceAsync(roster, cancellationToken);
+        _rosterDue = time.GetUtcNow().Add(RosterEvery);
+        return true;
     }
 
     /// <summary>One push. Returns how many messages got a verdict.</summary>
@@ -169,7 +192,7 @@ internal sealed partial class CloudSyncWorker(
             return false;
         }
 
-        _link.Answered();
+        _link.Answered(response.Headers.Date);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified)
         {
             BusinessMetrics.CatalogApplied(time.GetUtcNow()); // nothing new: the replica is current as of now

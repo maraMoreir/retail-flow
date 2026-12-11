@@ -1,7 +1,6 @@
 # ADR-0017 — Cancelamento, devolução e troca são três fluxos distintos
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-10
 ## Contexto
 
 O ledger de estoque e a saga de venda preveem `return`, e o fluxo fiscal da devolução
@@ -97,3 +96,12 @@ inexistente — e o erro só aparece no balcão, com o cliente na frente.
   ainda não tinha. Amplia [ADR-0007](ADR-0007-estoque-ledger-append-only.md).
 - Devolução emitida em contingência herda toda a complexidade fiscal do
   [ADR-0006](ADR-0006-fiscal-contexto-isolado.md).
+
+## Revisão 2026-12-10 — o estorno que ficou devido
+
+O "aguardando estorno" ganhou dono. Um estorno de cartão ou Pix que a operadora não
+confirmou no balcão fica como `refund_failed` em `payments.transactions` e aparece no Admin,
+na tela *Estornos devidos* e no topo da fila da Visão geral. Quando a retaguarda devolve o
+dinheiro por outro caminho (portal da adquirente, Pix ao cliente), registra **quem fez e
+como** (`resolved_by`, `resolution`) e, se houver, o NSU do estorno. Só então a transação
+passa a `refunded`. Concluir duas vezes é recusado, e venda não é estorno.

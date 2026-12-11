@@ -50,6 +50,7 @@ public sealed class StoreCatalogDbContext(DbContextOptions<StoreCatalogDbContext
             b.Property(p => p.Active).HasColumnName("active");
             b.Property(p => p.UpdatedAt).HasColumnName("updated_at");
             b.Property(p => p.ChangeSeq).HasColumnName("change_seq");
+            b.Property(p => p.SourceAt).HasColumnName("source_at");
             b.HasIndex(p => new { p.TenantId, p.ChangeSeq }).HasDatabaseName("products_feed_ix");
             b.HasIndex(p => new { p.TenantId, p.ProductId }).IsUnique().HasDatabaseName("products_id_uk");
         });
@@ -68,6 +69,7 @@ public sealed class StoreCatalogDbContext(DbContextOptions<StoreCatalogDbContext
             b.Property(r => r.Source).HasColumnName("source");
             b.Property(r => r.Active).HasColumnName("active");
             b.Property(r => r.ChangeSeq).HasColumnName("change_seq");
+            b.Property(r => r.SourceAt).HasColumnName("source_at");
             b.HasIndex(r => new { r.TenantId, r.ChangeSeq }).HasDatabaseName("price_rules_feed_ix");
         });
     }
@@ -101,6 +103,9 @@ public sealed class ReplicaProduct
     public DateTimeOffset UpdatedAt { get; set; }
 
     public long ChangeSeq { get; set; }
+
+    /// <summary>When the connector read this version from the ERP: an older reading arriving late is ignored.</summary>
+    public DateTimeOffset? SourceAt { get; set; }
 }
 
 public sealed class ReplicaPriceRule
@@ -124,6 +129,9 @@ public sealed class ReplicaPriceRule
     public bool Active { get; set; } = true;
 
     public long ChangeSeq { get; set; }
+
+    /// <summary>When the connector read this version from the ERP: an older reading arriving late is ignored.</summary>
+    public DateTimeOffset? SourceAt { get; set; }
 }
 
 public static class DependencyInjection
@@ -134,7 +142,7 @@ public static class DependencyInjection
     {
         services.AddDbContext<StoreCatalogDbContext>(db => db.UseNpgsql(connectionString, npgsql => npgsql
             .MigrationsHistoryTable(MigrationsHistoryTable, StoreCatalogDbContext.Schema)));
-        services.AddSingleton(new StoreCatalogDataSource(Npgsql.NpgsqlDataSource.Create(connectionString)));
+        services.AddSingleton(sp => new StoreCatalogDataSource(sp.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>()));
         services.AddSingleton<CatalogReplica>();
         services.AddScoped<CatalogFeedReader>();
         return services;

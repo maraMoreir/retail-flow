@@ -15,7 +15,8 @@ internal sealed record TokenRequest(Guid DeviceId, long At, string Nonce, string
 
 internal sealed record CertificateReport(string Thumbprint, DateTimeOffset NotAfter);
 
-internal sealed record CheckInRequest(string Version, int Contract, string UpdateStatus, CertificateReport? Certificate);
+internal sealed record CheckInRequest(
+    string Version, int Contract, string UpdateStatus, CertificateReport? Certificate, RetailFlow.Api.Stores.EdgeHealthReport? Health = null);
 
 internal sealed record CheckInResponse(Release? Target, string? CertificateStage);
 
@@ -81,7 +82,8 @@ internal static class FleetEndpoints
         }).AllowAnonymous();
 
         // --- the Edge reports in (device token, contract-checked under /edge) ------------
-        app.MapPost("/edge/v1/check-in", async (CheckInRequest body, HttpContext http, DeviceRegistry registry, TimeProvider time, CancellationToken ct) =>
+        app.MapPost("/edge/v1/check-in", async (
+            CheckInRequest body, HttpContext http, DeviceRegistry registry, RetailFlow.Api.Stores.NetworkHealth network, TimeProvider time, CancellationToken ct) =>
         {
             if (!Guid.TryParse(http.User.FindFirstValue("sub"), out var id) || await registry.GetAsync(id, ct) is not { } d)
             {
@@ -95,6 +97,8 @@ internal static class FleetEndpoints
             await registry.SaveAsync(d.Device, ct);
             if (checkedIn.Value.CloneSuspected) await registry.AlertAsync(id, "clone_suspected", $"second origin {origin} within {DeviceManagement.Device.CloneWindow.TotalMinutes:0} min", ct);
             if (checkedIn.Value.WasSilent) await registry.AlertAsync(id, "was_silent", "back after a long silence", ct);
+
+            if (body.Health is { } health) await network.ReportAsync(id, health, time.GetUtcNow(), ct);
 
             string? stage = null;
             if (body.Certificate is { } c)

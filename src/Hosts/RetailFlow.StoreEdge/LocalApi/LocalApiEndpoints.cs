@@ -1,5 +1,6 @@
 using RetailFlow.Telemetry;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using RetailFlow.Cashier;
 using RetailFlow.Coordination.EventualConsistency;
@@ -18,20 +19,31 @@ using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Customers;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Peripherals;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Tef;
 
 namespace RetailFlow.StoreEdge.LocalApi;
 
-internal sealed record OpenSessionRequest(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, decimal OpeningFloat);
+/// <summary>Opening a till. <see cref="Pin"/> is checked against the roster (ADR-0038) and never leaves the store.</summary>
+internal sealed record OpenSessionRequest(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, decimal OpeningFloat, string? Pin = null);
+
+internal sealed record VerifyOperatorRequest(string Matricula, string Pin, string? Role = null);
+
+internal sealed record VerifiedOperatorResponse(Guid OperatorId, string Matricula, string Name, IReadOnlyList<string> Roles);
 
 internal sealed record CartLineRequest(string Product, decimal Quantity);
 
 internal sealed record TenderRequest(string Method, decimal Amount, string? AcquirerNsu = null, string? TefTransactionId = null, string? AuthorizationCode = null);
 
 /// <summary>The cart as the till holds it (ADR-0029: the cart lives at the till, not at the Edge).</summary>
-internal sealed record CheckoutRequest(Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null);
+/// <summary>An item the operator took off the cart before paying, and why: kept with the sale for its audit trail.</summary>
+internal sealed record VoidedLineRequest(string Product, decimal Quantity, string Reason);
+
+internal sealed record CheckoutRequest(
+    Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null,
+    IReadOnlyList<VoidedLineRequest>? Voids = null);
 
 internal sealed record CashSessionOpenResponse(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, string Status);
 
@@ -65,7 +77,7 @@ internal static class LocalApiEndpoints
 {
     public const string SaleCompletedType = "sale.completed.v1";
     public const string SessionOpenedType = "cash_session.opened.v1";
-    public const string SessionClosedType = "cash_session.closed.v1";
+    public const string SessionClosedType = Cashier.ForgottenTills.ClosedType;
     public const string ReturnCompletedType = "return.completed.v1";
     public const string ExchangeCompletedType = "exchange.completed.v1";
 
@@ -74,6 +86,7 @@ internal static class LocalApiEndpoints
         app.MapGet("/health/live", () => Results.Ok());
 
         var api = app.MapGroup("/local/v1");
+        api.MapPost("/operators/verify", VerifyOperatorAsync);
         api.MapPost("/cash-sessions", async (OpenSessionRequest body, CashDesk desk, CancellationToken ct) => ToResult(await desk.OpenAsync(body, ct)));
         api.MapGet("/registers/{registerId}/session", ActiveSessionAsync);
         api.MapPost("/cash-sessions/{sessionId:guid}/movements", async (Guid sessionId, CashMovementRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.MoveAsync(sessionId, body, ct)));
@@ -86,6 +99,8 @@ internal static class LocalApiEndpoints
         api.MapPost("/quote", Quote);
         api.MapPost("/tef/authorize", AuthorizeTefAsync);
         api.MapPost("/sales", async (CheckoutRequest body, Checkout checkout, CancellationToken ct) => ToResult(await checkout.RunAsync(body, ct)));
+        api.MapPost("/sales/{saleId:guid}/print", (Guid saleId, bool? drawer, ReceiptDesk desk, CancellationToken ct) => desk.PrintAsync(saleId, drawer == true, ct));
+        api.MapGet("/sales/{saleId:guid}/qrcode.svg", (Guid saleId, ReceiptDesk desk, CancellationToken ct) => desk.QrCodeAsync(saleId, ct));
         api.MapGet("/sales/lookup", (string? q, ReturnCounter counter, CancellationToken ct) => counter.LookupAsync(q, ct));
         api.MapPost("/returns/preview", (ReturnRequest body, ReturnCounter counter, CancellationToken ct) => counter.PreviewAsync(body, ct));
         api.MapPost("/tef/refund", (TefRefundBody body, ReturnCounter counter, CancellationToken ct) => counter.RefundAsync(body, ct));
@@ -93,6 +108,25 @@ internal static class LocalApiEndpoints
         api.MapPost("/exchanges", async (ExchangeRequest body, ExchangeDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         api.MapPost("/customers/lookup", async (CustomerLookupRequest body, CustomerDesk desk, CancellationToken ct) => ToResult(await desk.LookupAsync(body, ct)));
         return app;
+    }
+
+    /// <summary>
+    /// Matrícula and PIN against the store's roster (ADR-0038), for the till's sign-in, the
+    /// manager's authorization and unlocking the screen. 409 operators.no_roster: this store
+    /// never got a roster, the till goes on by matrícula alone.
+    /// </summary>
+    internal static async Task<IResult> VerifyOperatorAsync(VerifyOperatorRequest body, OperatorRoster roster, CancellationToken ct)
+    {
+        var verdict = await roster.VerifyAsync(body.Matricula, body.Pin, body.Role, ct);
+        if (verdict.Check == OperatorCheck.NoRoster)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "operators.no_roster",
+                detail: "This store has not received its operators yet; the till signs in by matrícula.");
+        }
+
+        if (OperatorRefusal.Of(verdict) is { } refused) return ToResult(refused);
+        var o = verdict.Operator!;
+        return Results.Ok(new VerifiedOperatorResponse(o.Id, o.Matricula, o.Name, o.Roles));
     }
 
     private static IResult ToResult(LocalOutcome outcome) => outcome.Json is { } json
@@ -164,8 +198,10 @@ internal static class LocalApiEndpoints
         return Results.Ok(new QuoteResponse(lines, lines.Sum(l => l.Gross), lines.Sum(l => l.Discount), lines.Sum(l => l.Net), unpriced));
     }
 
-    private static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, CancellationToken ct)
+    internal static async Task<IResult> AuthorizeTefAsync(TefAuthorizeRequest body, TefAdapter tef, DiskSpace disk, CancellationToken ct)
     {
+        // Never charge a card for a sale the store could not write.
+        if (disk.Refuses) return DiskSpace.Refusal();
         try
         {
             var reference = await tef.AuthorizeAsync(new TefRequest(IdempotencyKey.From(body.Key), new Money(body.Amount, Currency.BRL), body.Method), ct);
@@ -200,12 +236,17 @@ internal sealed record LocalOutcome(int Status, string? Json, string? Title = nu
 }
 
 /// <summary>Opens a register's cash session and tells the cloud, in one SQLite transaction.</summary>
-internal sealed class CashDesk(EdgeCashSessions sessions, LocalOutbox outbox, LocalDatabase db, IOptions<EdgeOptions> options, TimeProvider time)
+internal sealed class CashDesk(
+    EdgeCashSessions sessions, LocalOutbox outbox, LocalDatabase db, IOptions<EdgeOptions> options, TimeProvider time, OperatorRoster? operators = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<LocalOutcome> OpenAsync(OpenSessionRequest body, CancellationToken ct = default)
     {
+        // The till opens in the name of someone on the roster, with their PIN (ADR-0038).
+        if (operators is not null && OperatorRefusal.Of(await operators.VerifyAsync(body.OperatorId, body.Pin, ct: ct)) is { } refused) return refused;
+        body = body with { Pin = null };
+
         var edge = options.Value;
         var session = CashSession.Open(CashSessionId.From(body.SessionId), edge.Tenant, edge.Store, RegisterId.From(body.RegisterId),
             body.OperatorId, BusinessDate.From(body.BusinessDate), new Money(body.OpeningFloat, Currency.BRL), time.GetUtcNow());
@@ -244,7 +285,9 @@ internal sealed class Checkout(
     LocalOutbox outbox,
     LocalDatabase db,
     IOptions<EdgeOptions> options,
-    TimeProvider time)
+    TimeProvider time,
+    DiskSpace? disk = null,
+    TefAdapter? tef = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -264,6 +307,12 @@ internal sealed class Checkout(
             return LocalOutcome.Ok(recorded, StatusCodes.Status200OK);
         }
 
+        // A recorded sale still answers above; a new one is refused before its NFC-e takes a number.
+        if (disk?.Refuses == true)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status507InsufficientStorage, DiskSpace.Full, "The store server's disk is almost full: no new sale until space is freed.");
+        }
+
         var register = RegisterId.From(body.RegisterId);
         if (await sessions.GetActiveAsync(register, null, ct) is not { } loaded)
         {
@@ -273,14 +322,22 @@ internal sealed class Checkout(
         var (prepared, failure) = await PrepareAsync(body, loaded.Session, exchangeId: null, ct);
         if (prepared is null) return failure!;
 
-        // Sale, cash figures and the message to the cloud: together or not at all.
-        await using var connection = await db.OpenAsync(ct);
-        await using var tx = connection.BeginTransaction();
-        await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
-        await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
-        await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
-        if (body.ConsumerCpf is { } cpf) await customers.ForgetAsync(CustomerDesk.Digits(cpf), tx, ct); // the card leaves with its sale (ADR-0027)
-        await tx.CommitAsync(ct);
+        // Sale, cash figures, its card captures and the message to the cloud: together or not at all.
+        try
+        {
+            await using var connection = await db.OpenAsync(ct);
+            await using var tx = connection.BeginTransaction();
+            await SettleTefAsync(prepared, tx, ct);
+            await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
+            await sales.AddAsync(prepared.Sale, prepared.Response, tx, ct);
+            await outbox.EnqueueAsync(Message(options.Value, prepared.Sale.Id.Value, LocalApiEndpoints.SaleCompletedType, prepared.CloudPayload, time), tx, ct);
+            if (body.ConsumerCpf is { } cpf) await customers.ForgetAsync(CustomerDesk.Digits(cpf), tx, ct); // the card leaves with its sale (ADR-0027)
+            await tx.CommitAsync(ct);
+        }
+        catch (TefCaptureUnavailableException ex)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status409Conflict, ex.Code, ex.Message);
+        }
 
         BusinessMetrics.SaleClosed(time.GetElapsedTime(started), prepared.Receipt.Emission);
         activity?.SetTag("fiscal.key", prepared.Receipt.AccessKey);
@@ -339,6 +396,23 @@ internal sealed class Checkout(
             if (added.IsFailure) return (null, Fail(added.Error));
         }
 
+        // Items taken off the cart: recorded as cancelled lines with their reason, priced as
+        // the shelf priced them (zero if it no longer does) - they move no money.
+        foreach (var voided in body.Voids ?? [])
+        {
+            if (voided.Quantity <= 0m || string.IsNullOrWhiteSpace(voided.Reason) || string.IsNullOrWhiteSpace(voided.Product))
+            {
+                return (null, LocalOutcome.Fail(StatusCodes.Status400BadRequest, "sales.invalid_void", "A cancelled item needs its product, a quantity and a reason."));
+            }
+
+            var shelf = catalog.Price([new CartLine(1, new ProductCode(voided.Product), Quantity.Of(voided.Quantity))], edge.Store, now, Currency.BRL);
+            var unit = shelf.IsComplete ? shelf.Lines.Single().UnitPrice : UnitPrice.Of(0m, Currency.BRL);
+            var line = sale.Value.AddLine(new ProductCode(voided.Product), Quantity.Of(voided.Quantity), unit);
+            if (line.IsFailure) return (null, Fail(line.Error));
+            var cancelled = sale.Value.CancelLine(line.Value.Number, voided.Reason);
+            if (cancelled.IsFailure) return (null, Fail(cancelled.Error));
+        }
+
         foreach (var tender in body.Payments)
         {
             if (!TenderCodes.TryParse(tender.Method, out var method))
@@ -361,6 +435,20 @@ internal sealed class Checkout(
             var kept = group.Aggregate(Money.Zero(done.Currency), (a, p) => a + p.Amount);
             if (group.Key == PaymentMethod.Cash) kept -= done.Change;
             if (kept.Amount > 0m) session.RecordPayment(group.Key, kept);
+        }
+
+        // A card charge given back meanwhile, or already paying another sale, stops it here -
+        // before the NFC-e. The others are marked seen, out of the compensation's reach.
+        if (tef is not null)
+        {
+            try
+            {
+                await tef.HoldAsync(Captures(done), ct);
+            }
+            catch (TefCaptureUnavailableException ex)
+            {
+                return (null, LocalOutcome.Fail(StatusCodes.Status409Conflict, ex.Code, ex.Message));
+            }
         }
 
         // The NFC-e: a document already issued for this sale (the till retried after a crash)
@@ -392,6 +480,15 @@ internal sealed class Checkout(
         var response = JsonSerializer.Serialize(receiptResponse, Json);
         return (new PreparedSale(done, receiptResponse, response, CloudPayload(body, done, evt, sequence)), null);
     }
+
+    /// <summary>In the transaction that writes the sale: its card captures are taken (ADR-0016).</summary>
+    public Task SettleTefAsync(PreparedSale prepared, SqliteTransaction transaction, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(prepared);
+        return tef is null ? Task.CompletedTask : tef.SettleAsync(Captures(prepared.Sale), transaction, ct);
+    }
+
+    private static List<TefReference> Captures(Sale sale) => [.. sale.Payments.Where(p => p.Tef is not null).Select(p => p.Tef!)];
 
     private static List<NfceItem> Items(SaleCompleted sale, EdgeCatalog catalog, FiscalSettings fiscal) =>
     [
@@ -442,6 +539,13 @@ internal sealed class Checkout(
             acquirerNsu = p.Tef?.AcquirerNsu,
             tefTransactionId = p.Tef?.ConcentratorTransactionId,
             authorizationCode = p.Tef?.AuthorizationCode,
+        }),
+        voids = sale.Lines.Where(l => l.Cancelled).Select(l => new
+        {
+            product = l.Product.Value,
+            quantity = l.Quantity.Value,
+            unitPrice = l.UnitPrice.Value,
+            reason = l.CancellationReason,
         }),
         discount = 0m,
         total = evt.Net,

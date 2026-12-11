@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using JasperFx.Core;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -70,14 +71,20 @@ public static class DependencyInjection
         var redis = configuration.GetSection(RedisOptions.SectionName).Get<RedisOptions>()
             ?? throw new InvalidOperationException($"Missing required configuration section: {RedisOptions.SectionName}.");
 
+        services.AddRetailFlowTenancy(configuration); // ADR-0014: the tenant of each call and its connections
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton(TimeProvider.System);
 
         // The shared schema (idempotency keys). No EF retry strategy here or on any
         // context that joins a SharedTransaction: retrying is the client's job, around
         // the whole unit, with the same Idempotency-Key.
-        services.AddDbContext<SharedDbContext>(db => db.UseNpgsql(postgresConnectionString, npgsql => npgsql
+        // On the application role when one is configured, scoped to the request's tenant (ADR-0014).
+        var appConnectionString = configuration.GetConnectionString(TenantDatabase.AppConnectionName) is { Length: > 0 } app
+            ? app
+            : postgresConnectionString;
+        services.AddDbContext<SharedDbContext>(db => db.UseNpgsql(appConnectionString, npgsql => npgsql
             .MigrationsHistoryTable(MigrationsHistoryTable, SharedDbContext.Schema)));
+        services.ScopeToTenant<SharedDbContext>();
         services.AddScoped<IIdempotencyStore, PostgresIdempotencyStore>();
         services.AddSingleton<ICorrelationIdProvider, AmbientCorrelationIdProvider>();
 

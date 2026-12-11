@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Data.Sqlite;
 using RetailFlow.Coordination.Idempotency;
 using RetailFlow.Payments;
 using RetailFlow.SharedKernel.ValueObjects;
@@ -21,6 +22,25 @@ internal sealed class TefSchema : IEdgeSchema
             offline            INTEGER NOT NULL DEFAULT 0,
             UNIQUE (acquirer_nsu, concentrator_id)
         );
+
+        -- ADR-0016, step 3: a capture no sale took yet. Closed by the sale's own transaction,
+        -- or reversed by TefCompensationWorker once abandoned. Captures from before this table,
+        -- and those accepted offline under the floor limit, are never here - never reversed.
+        CREATE TABLE IF NOT EXISTS tef_captures (
+            concentrator_id    TEXT PRIMARY KEY,
+            capture_key        TEXT NOT NULL UNIQUE,
+            acquirer_nsu       TEXT NOT NULL,
+            authorization_code TEXT,
+            method             TEXT NOT NULL,
+            amount             TEXT NOT NULL,
+            authorized_at      TEXT NOT NULL,
+            seen_at            TEXT NOT NULL,
+            status             TEXT NOT NULL DEFAULT 'open',
+            reversal_key       TEXT,
+            reversed_at        TEXT,
+            problem            TEXT
+        );
+        CREATE INDEX IF NOT EXISTS tef_captures_open_ix ON tef_captures (status) WHERE status IN ('open', 'reversing');
         """;
 }
 
@@ -34,6 +54,15 @@ internal sealed class TefUnavailableException(string message) : Exception(messag
 
 /// <summary>Declined, or above the floor limit while offline: the till must ask for another tender.</summary>
 internal sealed class TefDeclinedException(string message) : Exception(message);
+
+/// <summary>A sale brought a capture that was already reversed, or already paid another sale.</summary>
+internal sealed class TefCaptureUnavailableException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
+/// <summary>One compensation pass: captures reversed now, and those still owed to the customer.</summary>
+internal sealed record TefReversalPass(int Reversed, int Owed);
 
 /// <summary>
 /// The acquirer's floor limit: the most a card may be accepted for while the concentrator
@@ -88,12 +117,19 @@ internal sealed class TefAdapter(ITefConcentrator concentrator, LocalDatabase da
         }
 
         await using var connection = await database.OpenAsync(cancellationToken);
+        await using var tx = connection.BeginTransaction();
         await using var command = connection.CreateCommand();
+        command.Transaction = tx;
         command.CommandText = """
             INSERT INTO tef_transactions (idempotency_key, acquirer_nsu, concentrator_id, authorization_code, amount, authorized_at, offline)
             VALUES ($key, $nsu, $concentrator, $auth, $amount, $at, $offline)
-            ON CONFLICT (idempotency_key) DO NOTHING
+            ON CONFLICT (idempotency_key) DO NOTHING;
+            INSERT INTO tef_captures (concentrator_id, capture_key, acquirer_nsu, authorization_code, method, amount, authorized_at, seen_at)
+            SELECT $concentrator, $key, $nsu, $auth, $method, $amount, $stamp, $stamp WHERE $offline = 0
+            ON CONFLICT DO NOTHING;
             """;
+        command.Parameters.AddWithValue("$method", request.Method);
+        command.Parameters.AddWithValue("$stamp", Stamp(time.GetUtcNow()));
         command.Parameters.AddWithValue("$offline", offline ? 1 : 0);
         command.Parameters.AddWithValue("$key", request.Key.ToString());
         command.Parameters.AddWithValue("$nsu", reference.AcquirerNsu);
@@ -102,9 +138,145 @@ internal sealed class TefAdapter(ITefConcentrator concentrator, LocalDatabase da
         command.Parameters.AddWithValue("$amount", request.Amount.Amount.ToString(CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$at", time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture));
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
 
         return reference;
     }
+
+    /// <summary>
+    /// Before a sale issues its NFC-e: refuses a capture that was reversed or already paid
+    /// another sale, and marks the others as seen now - so the compensation, which only
+    /// reverses what nobody touched for a while, leaves a sale in progress alone.
+    /// </summary>
+    public async Task HoldAsync(IEnumerable<TefReference> captures, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(captures);
+        await using var connection = await database.OpenAsync(cancellationToken);
+        foreach (var capture in captures)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE tef_captures SET seen_at = $now WHERE concentrator_id = $id AND status = 'open';
+                SELECT status FROM tef_captures WHERE concentrator_id = $id;
+                """;
+            command.Parameters.AddWithValue("$id", capture.ConcentratorTransactionId);
+            command.Parameters.AddWithValue("$now", Stamp(time.GetUtcNow()));
+            Refuse(await command.ExecuteScalarAsync(cancellationToken) as string);
+        }
+    }
+
+    /// <summary>
+    /// In the sale's own transaction: the captures are taken. One reversed in the meantime
+    /// throws, and the sale is not written - never a sale paid by money already given back.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Part of the adapter that owns tef_captures; it writes through the sale's transaction, not its own connection.")]
+    public async Task SettleAsync(IEnumerable<TefReference> captures, SqliteTransaction transaction, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(captures);
+        ArgumentNullException.ThrowIfNull(transaction);
+        foreach (var capture in captures)
+        {
+            await using var command = transaction.Connection!.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT status FROM tef_captures WHERE concentrator_id = $id;
+                """;
+            command.Parameters.AddWithValue("$id", capture.ConcentratorTransactionId);
+            var status = await command.ExecuteScalarAsync(cancellationToken) as string;
+            Refuse(status);
+            if (status is null) continue; // from before this table, or accepted offline
+
+            command.CommandText = "UPDATE tef_captures SET status = 'settled' WHERE concentrator_id = $id AND status = 'open'";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// ADR-0016's compensation for step 3: a capture no sale took within
+    /// <paramref name="abandonedAfter"/> of its last sighting goes back to the customer. A
+    /// refund the acquirer does not confirm stays owed and is tried again on the next pass,
+    /// under the same key - so the customer is never refunded twice.
+    /// </summary>
+    public async Task<TefReversalPass> ReverseAbandonedAsync(TimeSpan abandonedAfter, CancellationToken cancellationToken = default)
+    {
+        var claimed = new List<(string Id, string Key, string Nsu, string? Auth, string Method, decimal Amount)>();
+        await using (var connection = await database.OpenAsync(cancellationToken))
+        await using (var tx = connection.BeginTransaction())
+        {
+            await using (var claim = connection.CreateCommand())
+            {
+                claim.Transaction = tx;
+                claim.CommandText = """
+                    UPDATE tef_captures SET status = 'reversing'
+                    WHERE status = 'open' AND max(authorized_at, seen_at) < $cutoff;
+                    UPDATE tef_captures SET reversal_key = $key || concentrator_id WHERE status = 'reversing' AND reversal_key IS NULL;
+                    """;
+                claim.Parameters.AddWithValue("$cutoff", Stamp(time.GetUtcNow() - abandonedAfter));
+                claim.Parameters.AddWithValue("$key", "reversal:");
+                await claim.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var read = connection.CreateCommand())
+            {
+                read.Transaction = tx;
+                read.CommandText = "SELECT concentrator_id, reversal_key, acquirer_nsu, authorization_code, method, amount FROM tef_captures WHERE status = 'reversing'";
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    claimed.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
+                        reader.GetString(4), decimal.Parse(reader.GetString(5), CultureInfo.InvariantCulture)));
+                }
+            }
+
+            await tx.CommitAsync(cancellationToken);
+        }
+
+        var reversed = 0;
+        foreach (var c in claimed)
+        {
+            string? problem = null;
+            try
+            {
+                await RefundAsync(new TefRefundRequest(IdempotencyKey.From(ReversalGuid(c.Key)), new Money(c.Amount, Currency.BRL), c.Method,
+                    new TefReference(c.Nsu, c.Id, c.Auth)), cancellationToken);
+                reversed++;
+            }
+            catch (Exception ex) when (ex is TefUnavailableException or TefDeclinedException or HttpRequestException)
+            {
+                problem = ex.Message;
+            }
+
+            await using var connection = await database.OpenAsync(cancellationToken);
+            await using var mark = connection.CreateCommand();
+            mark.CommandText = problem is null
+                ? "UPDATE tef_captures SET status = 'reversed', reversed_at = $now, problem = NULL WHERE concentrator_id = $id"
+                : "UPDATE tef_captures SET problem = $problem WHERE concentrator_id = $id";
+            mark.Parameters.AddWithValue("$id", c.Id);
+            mark.Parameters.AddWithValue("$now", Stamp(time.GetUtcNow()));
+            mark.Parameters.AddWithValue("$problem", (object?)problem ?? DBNull.Value);
+            await mark.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return new TefReversalPass(reversed, claimed.Count - reversed);
+    }
+
+    private static void Refuse(string? status)
+    {
+        switch (status)
+        {
+            case "reversing" or "reversed":
+                throw new TefCaptureUnavailableException("payments.capture_reversed",
+                    "This card charge was left without a sale for too long and was given back to the customer; charge the card again.");
+            case "settled":
+                throw new TefCaptureUnavailableException("payments.capture_used", "This card charge already paid another sale.");
+        }
+    }
+
+    /// <summary>The same reversal key on every pass: one refund per abandoned capture, however many attempts.</summary>
+    private static Guid ReversalGuid(string key) => new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
+
+    // Fixed-width UTC, so text comparison is time comparison.
+    private static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A refund, idempotent by its own key like a capture: the till retrying after a timeout

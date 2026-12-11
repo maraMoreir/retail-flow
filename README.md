@@ -76,6 +76,33 @@ Visão geral por escrito: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
+## Telas
+
+Capturadas do ambiente de desenvolvimento local, com o catálogo de demonstração e sem SEFAZ
+configurada (por isso a nota sai em contingência).
+
+### App do caixa
+
+Servido pelo próprio Store Edge e aberto no navegador do caixa; funciona sem internet.
+
+| | |
+|---|---|
+| <img src="docs/telas/caixa-abrir.jpg" alt="Abertura do caixa" width="400"><br>**Abertura do caixa**: matrícula, PIN e fundo de troco | <img src="docs/telas/caixa-venda.jpg" alt="Venda em andamento" width="400"><br>**Venda**: leitor, quantidade (`3*`) e peso (`1,25kg*`) |
+| <img src="docs/telas/caixa-pagamento.jpg" alt="Pagamento" width="400"><br>**Pagamento**: dinheiro, crédito, débito, Pix e CPF na nota | <img src="docs/telas/caixa-cupom.jpg" alt="Cupom" width="400"><br>**Cupom** (DANFE NFC-e) com QR Code, troco e aviso de contingência; vai para a impressora térmica da loja |
+| <img src="docs/telas/caixa-nivel-da-loja.jpg" alt="Nível da loja" width="400"><br>**Nível da loja**: o que funciona agora, sem bloquear a venda | <img src="docs/telas/caixa-bloqueado.jpg" alt="Caixa bloqueado" width="400"><br>**Caixa bloqueado** depois de 5 minutos parado; destrava com o PIN |
+
+### Admin (retaguarda)
+
+| | |
+|---|---|
+| <img src="docs/telas/admin-visao-geral.jpg" alt="Visão geral" width="400"><br>**Visão geral**: a fila do que precisa de atenção | <img src="docs/telas/admin-lojas.jpg" alt="Lojas" width="400"><br>**Lojas**: CNPJ, UF, fuso, virada do dia e piloto |
+| <img src="docs/telas/admin-saude.jpg" alt="Saúde da rede" width="400"><br>**Saúde da rede**: o que cada Store Edge reportou | <img src="docs/telas/admin-fechamento.jpg" alt="Fechamento do dia" width="400"><br>**Fechamento do dia**: conferência venda a venda |
+| <img src="docs/telas/admin-notas.jpg" alt="Notas fiscais" width="400"><br>**Notas fiscais**: NFC-e e NF-e, DANFE e cancelamento | <img src="docs/telas/admin-catalogo.jpg" alt="Catálogo" width="400"><br>**Catálogo**: o que o ERP manda e por que não vende |
+| <img src="docs/telas/admin-integracao.jpg" alt="Integração ERP" width="400"><br>**Integração ERP**: cadastro a cadastro, último ciclo | <img src="docs/telas/admin-divergencias.jpg" alt="Divergências" width="400"><br>**Divergências**: o que o ERP recusou, com prazo e dono |
+| <img src="docs/telas/admin-operadores.jpg" alt="Operadores" width="400"><br>**Operadores**: quem o Keycloak diz que opera o caixa, e o PIN de cada um | |
+
+---
+
 ## Decisões
 
 As decisões ficam em [docs/ADRs](docs/ADRs/README.md): um arquivo por escolha relevante e
@@ -96,7 +123,7 @@ inclusive as ruins.
 | [0010](docs/ADRs/ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL desde o schema inicial |
 | [0011](docs/ADRs/ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer em transaction pooling e isolamento de pools por workload |
 | [0013](docs/ADRs/ADR-0013-observabilidade-otlp.md) | Telemetria única via OTLP; Seq apenas em desenvolvimento |
-| [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 |
+| [0014](docs/ADRs/ADR-0014-tenantid-dormente.md) | `TenantId` desde o dia 0; etapa 1 do multi-tenant: tenant pelo token e isolamento por RLS no Postgres |
 | [0015](docs/ADRs/ADR-0015-import-copy-staging.md) | Import em massa via COPY binário e tabela de staging |
 | [0016](docs/ADRs/ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação explícita |
 | [0017](docs/ADRs/ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca são três fluxos distintos |
@@ -120,6 +147,7 @@ inclusive as ruins.
 | [0035](docs/ADRs/ADR-0035-pagamento-tef-floor-limit.md) | Pagamento na loja: concentrador TEF, dois identificadores e floor limit |
 | [0036](docs/ADRs/ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway |
 | [0037](docs/ADRs/ADR-0037-niveis-de-degradacao.md) | Níveis de degradação da loja |
+| [0038](docs/ADRs/ADR-0038-operadores-do-caixa-offline.md) | Operadores do caixa: Keycloak como origem, PIN conferido na loja |
 | [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine como biblioteca de mensageria e mediator |
 
 As notas de implementação antigas 001, 002 e 004 foram substituídas e removidas.
@@ -139,20 +167,20 @@ Tudo abaixo está em uso hoje; as versões estão fixadas em `Directory.Packages
 | | YARP 2.3 | API Gateway: roteamento, rate limit por loja, políticas de dispositivo vs. admin |
 | **Mensageria** | WolverineFx 6.29 (+ integrações EF Core, PostgreSQL, RabbitMQ, FluentValidation) | Mediator, outbox/inbox transacional, handlers de mensagens |
 | | RabbitMQ 4 (exchange fanout) | Eventos de integração entre hosts |
-| **Dados** | PostgreSQL 16, um schema por módulo | Banco da cloud |
+| **Dados** | PostgreSQL 16, um schema por módulo | Banco da cloud; Row-Level Security por tenant, com um papel de aplicação sem `BYPASSRLS` |
 | | EF Core 10 + Npgsql | Persistência e migrations |
 | | PgBouncer 1.24 (transaction pooling) | Isolamento de pools entre workloads (ADR-0011) |
 | | SQLite + SQLCipher (`SQLitePCLRaw.bundle_e_sqlcipher`) | Banco local criptografado do Store Edge |
 | | Redis 7 (StackExchange.Redis) | Cache |
 | | SeaweedFS (API S3) + AWS SDK for S3 | Object storage: XML fiscal guardado por cinco anos, arquivos de ERP |
-| **Identidade e segurança** | Keycloak 26 | Pessoas e a conta de serviço do Admin (OIDC, client credentials) |
+| **Identidade e segurança** | Keycloak 26 | Pessoas e a conta de serviço do Admin (OIDC, client credentials); operadores do caixa com PIN conferido na loja (ADR-0038) |
 | | Autenticação JWT bearer | Tokens do Admin e tokens de dispositivo do Edge |
 | | ECDSA P-256 (`System.Security.Cryptography`) | Identidade do Edge: chave nascida no dispositivo, prova de posse |
 | | XMLDSig (`System.Security.Cryptography.Xml`, `.Pkcs`) | Assinatura da NFC-e/NF-e com o certificado A1 |
 | **Fiscal** | Leiaute NFC-e/NF-e 4.00, SOAP 1.2 para a SEFAZ, QR Code v2 | Emissão, contingência (`tpEmis=9`), cancelamento, inutilização |
 | | ESC/POS | Impressão do cupom (DANFE NFC-e) e gaveta de dinheiro |
 | **Integração com ERP** | SAP S/4HANA OData v2 | Produtos, preços, estoque, clientes |
-| | Protheus REST, arquivos Sankhya | Segundo e terceiro adapters |
+| | Protheus REST, arquivos Sankhya | Segundo e terceiro adapters: catálogo, preço, estoque (Protheus) e clientes |
 | **Resiliência** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts e circuit breakers nas chamadas externas |
 | | FluentValidation 12 | Validação de requisições e mensagens |
 | **Observabilidade** | OpenTelemetry (OTLP) + Collector 0.120 com tail sampling | Um único pipeline para logs, métricas e traces |
@@ -234,6 +262,52 @@ de laboratório. O CI nunca depende dele: os testes de contrato reproduzem respo
 do SAP (ADR-0030), já no formato real do payload.
 
 ---
+
+## Rodando localmente
+
+Pré-requisitos: .NET SDK 10.0.400 (ver `global.json`) e Docker Desktop.
+
+```powershell
+docker compose up -d
+dotnet build RetailFlow.slnx
+```
+
+Cada host sobe com `dotnet run --project src/Hosts/<Host>`, usando a porta do seu
+`launchSettings.json`:
+
+| Host | Porta | O que é |
+|---|---|---|
+| `RetailFlow.Gateway` | 5100 | Porta de entrada da cloud (YARP): rate limit por loja e por tenant |
+| `RetailFlow.Api` | 5148 | Vendas, devoluções, caixa, catálogo, clientes, frota |
+| `RetailFlow.Fiscal` | 5150 | NF-e de devolução, faixas de numeração, conciliação |
+| `RetailFlow.ErpConnector` | 5160 | Sincronização com o ERP (SAP, Protheus, Sankhya) |
+| `RetailFlow.Admin` | 5200 | Retaguarda (Blazor), login pelo Keycloak |
+| `RetailFlow.StoreEdge` | 5300 | O servidor da loja; o app do caixa abre em `http://localhost:5300` |
+
+Na primeira subida, a Api aplica as migrations e cria o papel `retailflow_app`, com que
+Api, Fiscal e ErpConnector acessam o banco sob RLS. Os usuários de desenvolvimento estão
+no realm do Keycloak em `docker/keycloak/realm-export.json`.
+
+Para entrar no caixa, a pessoa precisa de papel `operator` (ou `manager`) e do atributo
+`matricula` no Keycloak; o realm de desenvolvimento traz `operador.demo` (1001) e
+`admin.demo` (9001, gerente). O PIN de cada um é definido no Admin, em *Operadores*, e
+chega à loja em até 5 minutos. Enquanto a loja não recebeu nenhum PIN, o caixa entra só com
+a matrícula. A impressora térmica é configurada em `Printer:Address` no Store Edge
+(`host:9100`); sem ela, o cupom sai pela impressão do navegador.
+
+Um realm já importado não é reimportado: depois de mudar o `realm-export.json`, recrie o
+Keycloak (`docker compose rm -sf keycloak && docker compose up -d keycloak`) ou aplique a
+mudança pelo console de administração.
+
+## Multi-tenant
+
+Cada linha de negócio na cloud carrega `tenant_id`, e o tenant vem do claim `tenant` do
+token, nunca de um parâmetro. O Postgres impõe o isolamento: cada transação declara o
+tenant com `SET LOCAL app.tenant_id` (compatível com o PgBouncer em modo transação), e a
+política de RLS nega tudo quando ele falta. O Gateway carimba o tenant nas chamadas ao
+ErpConnector e limita requisições por tenant. Em modo `Single`, um token sem o claim vale
+como o tenant configurado; em `Multi`, o claim é obrigatório. Detalhes e o que fica para a
+etapa 2 em [ADR-0014](docs/ADRs/ADR-0014-tenantid-dormente.md).
 
 ## Quando o ambiente local perde os dados
 
@@ -340,15 +414,27 @@ Código nunca entra direto na `main`: passa antes por um pull request de `dev` p
 
 Fase a fase, do esqueleto a um PDV completo: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
-As fases 1 a 7 estão em `dev`: venda, resolução no balcão (preço, promoção, imposto),
-fiscal, o Store Edge offline, o ERP Connector (SAP validado contra um S/4HANA 2020 real),
-gestão da frota e o restante do varejo, incluindo LGPD e a suíte de caos.
+Concluídas e na `main`: as fases 1 a 7 (venda, resolução no balcão, fiscal, o Store Edge
+offline, o ERP Connector com SAP validado contra um S/4HANA 2020 real, frota e o restante
+do varejo, incluindo LGPD), o design system e o Admin renovado (8), o app do caixa (9), o
+Admin completo (10), o fiscal sem credenciais (11), a resiliência que faltava (12) e a
+etapa 1 do multi-tenant.
 
-Em seguida, nesta ordem: design system e o Admin redesenhado (em andamento), o app do
-caixa, o restante do Admin, validação fiscal contra o XSD oficial, os testes de caos que
-ainda faltam (ADR-0030), SAP em condições de cliente e implantação. A autorização real de
-NFC-e vem por último: ela exige o certificado A1 do contribuinte, o CSC e uma inscrição
-estadual habilitada para NFC-e, que nenhum código substitui.
+A fase 9 fechou o app do caixa: operadores vindos do Keycloak, com PIN definido no Admin e
+conferido pela loja sem internet, e a tela que bloqueia sozinha (ADR-0038); cupom impresso
+na impressora térmica da loja, com o QR Code; itens cancelados chegando à nuvem com o motivo;
+e o estorno que a operadora não confirmou, concluído pela retaguarda.
+
+A fase 12 fechou a tabela de falhas do ADR-0030: evento de catálogo fora de ordem não
+desfaz um preço mais novo; venda cujo processo morreu depois da NFC-e é retomada pelo
+reenvio do caixa sem cobrar nem numerar duas vezes; disco acabando avisa antes e recusa
+venda nova sem deixar nada pela metade; relógio da loja desajustado aparece no status.
+Também entraram a recusa explícita de cupom de outra loja, o expurgo de devoluções e
+sessões de caixa antigas no Edge e clientes no Protheus e no Sankhya.
+
+A seguir: SAP em condições de cliente (13) e implantação (14). A autorização real de NFC-e vem por último: ela exige o certificado A1
+do contribuinte, o CSC e uma inscrição estadual habilitada para NFC-e, que nenhum código
+substitui.
 
 ## Licença
 

@@ -56,14 +56,14 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
     public HttpClient Client() => _factory.CreateClient();
 
     /// <summary>A client carrying the device token a Store Edge of <paramref name="store"/> would hold (ADR-0026).</summary>
-    public HttpClient DeviceClient(Guid device, Guid store)
+    public HttpClient DeviceClient(Guid device, Guid store, Guid? tenant = null)
     {
         var client = _factory.CreateClient();
         var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
         {
             Issuer = DeviceAuthentication.Issuer,
             Audience = DeviceAuthentication.Issuer,
-            Claims = new Dictionary<string, object> { ["sub"] = device.ToString(), [DeviceAuthentication.StoreClaim] = store.ToString(), ["tenant"] = Tenant.ToString(), ["typ"] = "device" },
+            Claims = new Dictionary<string, object> { ["sub"] = device.ToString(), [DeviceAuthentication.StoreClaim] = store.ToString(), ["tenant"] = (tenant ?? Tenant).ToString(), ["typ"] = "device" },
             Expires = DateTime.UtcNow.AddMinutes(15),
             SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
                 new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(DeviceSigningKey)),
@@ -74,6 +74,36 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
     }
 
     public const string DeviceSigningKey = "integration-only-device-token-signing-key-0001";
+
+    private const string AdminSigningKey = "integration-only-keycloak-stand-in-signing-key-0001";
+
+    /// <summary>A client with a Keycloak-shaped token carrying <paramref name="roles"/> in realm_access (signed by a stand-in key the host trusts in tests).</summary>
+    public HttpClient AdminClient(params string[] roles) => AdminClientOf(null, roles);
+
+    /// <summary>As <see cref="AdminClient"/>, the token naming <paramref name="tenant"/> (ADR-0014); null leaves the claim out.</summary>
+    public HttpClient AdminClientOf(Guid? tenant, params string[] roles)
+    {
+        var client = _factory.CreateClient();
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = Guid.NewGuid().ToString(),
+            ["preferred_username"] = "backoffice.test",
+            ["realm_access"] = new Dictionary<string, object> { ["roles"] = roles },
+        };
+        if (tenant is { } t) claims["tenant"] = t.ToString();
+        var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+        {
+            Issuer = "test-keycloak",
+            Audience = "retailflow-api",
+            Claims = claims,
+            Expires = DateTime.UtcNow.AddMinutes(15),
+            SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
+                new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(AdminSigningKey)),
+                Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256),
+        });
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
 
     public async Task InitializeAsync()
     {
@@ -98,6 +128,20 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
             {
                 services.AddSingleton<ICertificateVault>(Vault);
                 services.AddSingleton<ISefazClients>(Sefaz);
+
+                // Keycloak stands in as a symmetric key: no realm to fetch metadata from.
+                services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(AdminAuthentication.Scheme, o =>
+                {
+                    o.Authority = null;
+                    o.ConfigurationManager = null;
+                    o.Configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration();
+                    o.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
+                    {
+                        ValidIssuer = "test-keycloak",
+                        ValidAudience = "retailflow-api",
+                        IssuerSigningKey = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(AdminSigningKey)),
+                    };
+                });
             });
         });
         _ = _factory.Server; // boot: schemas, Wolverine, the queue binding

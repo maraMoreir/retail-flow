@@ -8,6 +8,7 @@ using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Peripherals;
 using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
@@ -63,6 +64,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 // Infrastructure: one encrypted SQLite file; each component brings its own tables.
 builder.Services.AddSingleton<IEdgeSchema, OutboxSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CashSchema>();
+builder.Services.AddSingleton<OperatorRoster>();
 builder.Services.AddSingleton<IEdgeSchema, SalesSchema>();
 builder.Services.AddSingleton<IEdgeSchema, ReturnsSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CustomersSchema>();
@@ -97,8 +99,20 @@ else
     builder.Services.AddSingleton<ICertificateSource, OsStoreCertificate>();
 }
 builder.Services.AddSingleton<NfceEmitter>();
+
+var printer = builder.Configuration.GetSection(PrinterSettings.SectionName).Get<PrinterSettings>() ?? new PrinterSettings();
+if (!string.IsNullOrWhiteSpace(printer.Address))
+{
+    builder.Services.AddSingleton(printer);
+    builder.Services.AddSingleton<IReceiptPrinter, NetworkReceiptPrinter>();
+}
+
+builder.Services.AddSingleton(sp => new ReceiptDesk(
+    sp.GetRequiredService<EdgeSales>(), sp.GetRequiredService<EdgeFiscalDocuments>(), sp.GetService<IReceiptPrinter>()));
 builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.TefFloorLimit));
 builder.Services.AddSingleton<TefAdapter>();
+builder.Services.AddSingleton(TefCompensationSettings.Default);
+builder.Services.AddHostedService<TefCompensationWorker>();
 // Tef:Simulated approves cards without a concentrator - development and demonstrations only.
 if (builder.Configuration.GetValue("Tef:Simulated", false))
 {
@@ -110,6 +124,8 @@ else
 }
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<CashDrawer>();
+builder.Services.AddSingleton(sp => new DiskSpace(
+    new VolumeFreeSpace(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.DatabasePath), new DiskSettings()));
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
 builder.Services.AddSingleton<ReturnLocks>();
@@ -160,10 +176,13 @@ builder.Services.AddSingleton<FleetAgent>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
 builder.Services.AddSingleton<CloudLink>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Telemetry.RecentSales>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Fleet.IEdgeHealthSource, EdgeHealthReader>();
 builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
 builder.Services.AddSingleton<FiscalTransmissionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FiscalTransmissionWorker>());
+builder.Services.AddSingleton<ForgottenTills>();
 builder.Services.AddSingleton<EndOfDay>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EndOfDay>());
 
@@ -175,6 +194,8 @@ builder.Services.AddSingleton<IEdgeRetention>(sp => sp.GetRequiredService<Outbox
 builder.Services.AddSingleton<IEdgeRetention, FiscalRetention>();
 builder.Services.AddSingleton<IEdgeRetention, SalesRetention>();
 builder.Services.AddSingleton<IEdgeRetention, CustomerRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Returns.ReturnsRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Cashier.CashSessionRetention>();
 builder.Services.AddSingleton<RetentionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionWorker>());
 builder.Services.AddHostedService<TelemetryBuffer>();

@@ -118,6 +118,41 @@ public sealed class RecordReturnTests(SaleApiFixture api)
             "select count(*) from payments.transactions where return_id = @id and method = 'cash' and status = 'refunded' and amount = 19.05", second));
     }
 
+    /// <summary>Fase 9: the back office sees the refund the counter left owed, and concludes it saying who and how.</summary>
+    [Fact]
+    public async Task AnOwedRefund_IsListedForTheBackOffice_AndConcludedOnce_WithWhoAndHow()
+    {
+        var (client, register, saleId) = await SoldAsync();
+        using var _ = client;
+        var returnId = Guid.CreateVersion7();
+        Assert.Equal(HttpStatusCode.Created, (await client.PostIdempotentAsync("/returns", Return(returnId, saleId, register,
+            [new { saleLine = 1, quantity = 2m, reason = "regret" }], [new { paymentIndex = 0, confirmed = false }]), Guid.CreateVersion7())).StatusCode);
+        using var admin = api.Client();
+        admin.DefaultRequestHeaders.Add("X-Test-Roles", "admin");
+
+        var owed = (await admin.GetFromJsonAsync<List<OwedRefund>>(new Uri("/admin/v1/refunds/owed", UriKind.Relative), Web))!
+            .Single(r => r.ReturnId == returnId);
+        var noReason = await admin.PostAsJsonAsync(new Uri($"/admin/v1/refunds/{owed.TransactionId}/conclude", UriKind.Relative), new { resolution = " " });
+        var concluded = await admin.PostAsJsonAsync(new Uri($"/admin/v1/refunds/{owed.TransactionId}/conclude", UriKind.Relative), new
+        {
+            resolution = "Estornado no portal da adquirente",
+            acquirerNsu = $"PNSU-{returnId:N}",
+            tefTransactionId = $"PORTAL-{returnId:N}",
+        });
+        var twice = await admin.PostAsJsonAsync(new Uri($"/admin/v1/refunds/{owed.TransactionId}/conclude", UriKind.Relative), new { resolution = "de novo" });
+
+        Assert.Equal(("debit", 19.80m, saleId), (owed.Method, owed.Amount, owed.SaleId));
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, concluded.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
+        Assert.Equal(1, await Count(
+            "select count(*) from payments.transactions where return_id = @id and status = 'refunded' and resolution = 'Estornado no portal da adquirente' " +
+            "and resolved_by is not null and refunded_at is not null and acquirer_nsu like 'PNSU-%'", returnId));
+        Assert.DoesNotContain((await admin.GetFromJsonAsync<List<OwedRefund>>(new Uri("/admin/v1/refunds/owed", UriKind.Relative), Web))!, r => r.ReturnId == returnId);
+    }
+
+    private sealed record OwedRefund(Guid TransactionId, Guid ReturnId, Guid? SaleId, string Method, decimal Amount);
+
     [Fact]
     public async Task TheSameLine_CannotComeBackTwice_EvenFromTwoCountersAtOnce()
     {

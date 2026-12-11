@@ -39,13 +39,13 @@ public sealed class EventSinks(IMessageBus bus, IMappingStore mappings, string s
         }
 
         var bundled = items.Where(i => i.BundledPrice is not null).Select(i => Price(i.BundledPrice!)).ToList();
-        await bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, products, bundled));
+        await bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, products, bundled, time.GetUtcNow()));
     }
 
     private Task PublishPricesAsync(TenantId client, IReadOnlyList<PriceEntry> items, CancellationToken ct) =>
         items.Count == 0
             ? Task.CompletedTask
-            : bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, [], [.. items.Select(Price)])).AsTask();
+            : bus.PublishAsync(new CatalogChangedV1(Guid.CreateVersion7(), client.Value, source, [], [.. items.Select(Price)], time.GetUtcNow())).AsTask();
 
     private Task PublishPriceSnapshotAsync(TenantId client, IEnumerable<string> ruleIds) =>
         bus.PublishAsync(new PriceSnapshotCompletedV1(Guid.CreateVersion7(), client.Value, source, [.. ruleIds.Order(StringComparer.Ordinal)])).AsTask();

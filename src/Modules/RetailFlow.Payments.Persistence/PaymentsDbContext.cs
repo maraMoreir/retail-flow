@@ -48,6 +48,8 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
             b.Property(p => p.Installments).HasColumnName("installments");
             b.Property(p => p.CreatedAt).HasColumnName("created_at");
             b.Property(p => p.RefundedAt).HasColumnName("refunded_at");
+            b.Property(p => p.ResolvedBy).HasColumnName("resolved_by").HasMaxLength(120);
+            b.Property(p => p.Resolution).HasColumnName("resolution").HasMaxLength(500);
 
             b.OwnsOne(p => p.Amount, m =>
             {

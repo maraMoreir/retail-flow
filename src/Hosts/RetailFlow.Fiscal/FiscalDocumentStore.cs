@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using Npgsql;
 using RetailFlow.Fiscal.Nfce;
 using RetailFlow.SharedKernel.Identity;
@@ -16,7 +17,7 @@ public sealed record ReturnDocument(Guid Id, DateOnly BusinessDate, AccessKey Ke
 /// Partitioned by business date like every high-volume table (ADR-0010); the DEFAULT
 /// partition catches whatever month the partition job has not created yet.
 /// </summary>
-public sealed class FiscalDocumentStore(NpgsqlDataSource db)
+public sealed class FiscalDocumentStore(TenantDatabase database)
 {
     public const string Schema = """
         create schema if not exists fiscal;
@@ -64,7 +65,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
 
     public async Task EnsureSchemaAsync(CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand(Schema);
+        await using var command = database.System.CreateCommand(Schema);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -73,7 +74,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
         TenantId tenant, Guid storeId, AccessKey key, Guid saleId, DateTimeOffset issuedAt, string protocol, string xmlUri,
         CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             insert into fiscal.documents (tenant_id, id, business_date, store_id, model, series, number, access_key,
                                           reference_kind, reference_id, emission_type, status, protocol, xml_uri)
             values (@t, @id, @bd, @store, @model, @series, @number, @key, 'sale', @sale, @mode, 'authorized', @protocol, @uri)
@@ -97,7 +98,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
     /// <summary>The return NF-e of a return, in whatever state it reached, or null if none was numbered yet.</summary>
     public async Task<ReturnDocument?> ReturnDocumentAsync(TenantId tenant, Guid returnId, DateOnly businessDate, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             select id, access_key, status, pending_xml, xml_uri from fiscal.documents
             where tenant_id = @t and reference_kind = 'return' and reference_id = @r and business_date = @bd
             """);
@@ -120,7 +121,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
         TenantId tenant, Guid storeId, Guid returnId, DateOnly businessDate, AccessKey key, string signedXml,
         CancellationToken cancellationToken = default)
     {
-        await using (var command = db.CreateCommand("""
+        await using (var command = database.For(tenant).CreateCommand("""
             insert into fiscal.documents (tenant_id, id, business_date, store_id, model, series, number, access_key,
                                           reference_kind, reference_id, status, pending_xml)
             values (@t, @id, @bd, @store, @model, @series, @number, @key, 'return', @r, 'pending', @xml)
@@ -150,7 +151,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             update fiscal.documents
             set status = @s, sefaz_status = @c, sefaz_reason = @reason,
                 protocol = coalesce(@p, protocol), xml_uri = coalesce(@u, xml_uri),
@@ -173,7 +174,7 @@ public sealed class FiscalDocumentStore(NpgsqlDataSource db)
     /// <summary>Where the authorised NFC-e of a sale is archived, or null while the store has not sent it yet.</summary>
     public async Task<string?> AuthorizedNfceOfSaleAsync(TenantId tenant, Guid saleId, CancellationToken cancellationToken = default)
     {
-        await using var command = db.CreateCommand("""
+        await using var command = database.For(tenant).CreateCommand("""
             select xml_uri from fiscal.documents
             where tenant_id = @t and reference_kind = 'sale' and reference_id = @sale and model = 65 and status = 'authorized'
             order by created_at desc

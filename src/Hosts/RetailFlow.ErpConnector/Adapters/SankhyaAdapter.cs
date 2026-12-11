@@ -43,10 +43,11 @@ public sealed class FolderFileDrop(string inbound, string outbound) : IFileDrop
 /// <summary>
 /// Sankhya by file (C4: "Sankhya · SFTP"): the catalog as a full CSV, prices pushed by the
 /// ERP (received at the push endpoint and read from here), no stock port at all - Sankhya
-/// does not expose stock to this connector. Sales go out as one CSV per sale, named by its
+/// does not expose stock to this connector. Customers (partners, TGFPAR) as a full CSV of
+/// people with a CPF - only code, name and CPF are read (ADR-0027). Sales go out as one CSV per sale, named by its
 /// id, so a resend overwrites nothing and is ignored by the ERP's import.
 /// </summary>
-internal sealed class SankhyaAdapter(IFileDrop files) : IErpAdapter, ICatalogProvider, IPriceProvider, ISalesPublisher
+internal sealed class SankhyaAdapter(IFileDrop files) : IErpAdapter, ICatalogProvider, IPriceProvider, ICustomerProvider, ISalesPublisher
 {
     private readonly ConcurrentQueue<PriceEntry> _pushed = new();
 
@@ -57,6 +58,7 @@ internal sealed class SankhyaAdapter(IFileDrop files) : IErpAdapter, ICatalogPro
         Catalog = SyncMode.FullSnapshot,
         Pricing = SyncMode.Push,
         Stock = SyncMode.None,
+        Customers = SyncMode.FullSnapshot,
         PublishesSales = true,
     };
 
@@ -73,6 +75,27 @@ internal sealed class SankhyaAdapter(IFileDrop files) : IErpAdapter, ICatalogPro
                 new CanonicalTax(int.Parse(c[6], CultureInfo.InvariantCulture), c[7], c[8], decimal.Parse(c[9], CultureInfo.InvariantCulture))))
             .ToList();
         return new Page<CatalogEntry>(items, null, true);
+    }
+
+    /// <summary>
+    /// clientes_*.csv: CODPARC;NOMEPARC;TIPPESSOA;CGC_CPF. People (TIPPESSOA = F) with a valid
+    /// CPF; companies and malformed documents never leave the file. The replica only touches
+    /// a row that changed, so reading the whole file each cycle costs no churn downstream.
+    /// </summary>
+    public async Task<Page<CustomerEntry>> GetCustomersAsync(string? watermark, CancellationToken cancellationToken = default)
+    {
+        var csv = await files.LatestAsync("clientes_*.csv", cancellationToken);
+        if (csv is null) return new Page<CustomerEntry>([], watermark, true);
+
+        var items = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Skip(1)
+            .Select(line => line.Split(';'))
+            .Where(c => c.Length >= 4 && c[2].Trim() == "F")
+            .Select(c => (Code: c[0].Trim(), Name: Empty(c[1]), Cpf: CustomerDocuments.Cpf(c[3])))
+            .Where(c => c.Code.Length > 0 && c.Name is not null && c.Cpf is not null)
+            .Select(c => new CustomerEntry(c.Code, c.Cpf!, c.Name!))
+            .ToList();
+        return new Page<CustomerEntry>(items, null, true);
     }
 
     /// <summary>What the push endpoint received - drained by the pipeline.</summary>

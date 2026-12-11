@@ -96,5 +96,25 @@ public sealed class PeripheralsAndTerminalTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheNetworkPrinter_SendsTheBytesAsTheyAre_OverRawTcp()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var received = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            using var copy = new MemoryStream();
+            await client.GetStream().CopyToAsync(copy);
+            return copy.ToArray();
+        });
+        var printer = new NetworkReceiptPrinter(new PrinterSettings { Address = $"127.0.0.1:{port}" });
+
+        await printer.PrintAsync(EscPosDanfe.OpenDrawer);
+
+        Assert.Equal(EscPosDanfe.OpenDrawer, await received.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public void TheDrawer_OpensWithEscP() => Assert.Equal(new byte[] { 0x1B, 0x70, 0x00, 0x19, 0xFA }, EscPosDanfe.OpenDrawer);
 }

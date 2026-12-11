@@ -8,9 +8,17 @@ using RetailFlow.SharedKernel.Identity;
 namespace RetailFlow.Api.Devices;
 
 /// <summary>The device registry's own connection pool.</summary>
-internal sealed class DeviceDataSource(NpgsqlDataSource source)
+internal sealed class DeviceDataSource(RetailFlow.Platform.Tenancy.TenantDatabase database)
 {
-    public NpgsqlDataSource Source { get; } = source;
+    /// <summary>
+    /// The owner connection, for the device's own lifecycle - enrollment, proof nonces,
+    /// heartbeats, certificates, rollouts. Those calls are keyed by a device that proved
+    /// itself with its key, and enrollment is how the tenant is found in the first place.
+    /// </summary>
+    public NpgsqlDataSource Source => database.System;
+
+    /// <summary>A tenant's view, row-level security bound (ADR-0014): the back office's reads and writes.</summary>
+    public RetailFlow.Platform.Tenancy.TenantSource For(TenantId tenant) => database.For(tenant);
 }
 
 internal sealed record DeviceView(
@@ -98,7 +106,7 @@ internal sealed class DeviceRegistry(DeviceDataSource db, TimeProvider time)
 
     public async Task SaveTokenAsync(TenantId tenant, DeviceManagement.Enrollment.EnrollmentToken token, CancellationToken ct = default)
     {
-        await using var command = db.Source.CreateCommand(
+        await using var command = db.For(tenant).CreateCommand(
             "insert into device_management.enrollment_tokens (token_hash, tenant_id, store_id, expires_at) values ($1, $2, $3, $4)");
         command.Parameters.AddWithValue(Hash(token.Value));
         command.Parameters.AddWithValue(tenant.Value);
@@ -222,7 +230,7 @@ internal sealed class DeviceRegistry(DeviceDataSource db, TimeProvider time)
     public async Task<IReadOnlyList<DeviceView>> InventoryAsync(Guid tenant, CancellationToken ct = default)
     {
         var now = time.GetUtcNow();
-        await using var command = db.Source.CreateCommand("""
+        await using var command = db.For(TenantId.From(tenant)).CreateCommand("""
             select d.id, d.store_id, d.status, d.ring, d.current_version, d.update_status, d.last_seen, d.enrolled_at, c.thumbprint, c.not_after,
                    coalesce((select array_agg(a.kind || ': ' || a.detail order by a.at desc) from device_management.alerts a where a.device_id = d.id), '{}')
             from device_management.devices d left join device_management.certificates c on c.device_id = d.id

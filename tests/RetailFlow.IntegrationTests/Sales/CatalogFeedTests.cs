@@ -91,6 +91,36 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
         Assert.True(feed is not null, "the ended price never reached the stores as removed");
     }
 
+    /// <summary>
+    /// ADR-0030, "mensagem fora de ordem": two readings of the same product and price,
+    /// delivered newest first. The replica keeps the newest reading; the late, older one
+    /// changes nothing - not the description, not the price, not the feed.
+    /// </summary>
+    [Fact]
+    public async Task AnOlderReadingArrivingLate_DoesNotOverwriteTheNewer()
+    {
+        var tenant = Guid.Parse("0196a1d4-0000-7000-8000-000000000001");
+        var code = "IT-" + Guid.NewGuid().ToString("N")[..8];
+        var product = Guid.CreateVersion7();
+        var read = DateTimeOffset.UtcNow;
+        using var scope = api.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+        CatalogChangedV1 Reading(string description, decimal price, DateTimeOffset at) => new(Guid.CreateVersion7(), tenant, "SAP",
+            [new CatalogChangedV1.Product(product, code, description, null, "09012100", null, "UN", null)],
+            [new CatalogChangedV1.Price($"SAP:{code}:1", code, price, read.AddDays(-1), null)], at);
+
+        await bus.InvokeAsync(Reading("NOVA DESCRICAO", 12.50m, read));
+        var seq = await api.CountAsync($"select change_seq from store_catalog.products where code = '{code}'");
+        await bus.InvokeAsync(Reading("DESCRICAO ANTIGA", 9.90m, read.AddMinutes(-5)));
+
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.products where code = '{code}' and description = 'NOVA DESCRICAO'"));
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code = '{code}' and price = 12.50"));
+        Assert.Equal(seq, await api.CountAsync($"select change_seq from store_catalog.products where code = '{code}'")); // nothing re-sent to the stores
+
+        await bus.InvokeAsync(Reading("MAIS NOVA", 13.00m, read.AddMinutes(1))); // and a newer one still lands
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code = '{code}' and price = 13.00"));
+    }
+
     /// <summary>Where the event stopped, when it did not reach the feed.</summary>
     private async Task<string> DiagnoseAsync(string code, CatalogChangedV1 change)
     {

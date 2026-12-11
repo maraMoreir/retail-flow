@@ -30,7 +30,7 @@ public class ErpIntegrationTests
     {
         var pipeline = CapabilityResolver.Resolve(new ProtheusAdapter(Http));
 
-        Assert.Equal([new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.FullSnapshot)], pipeline.Steps);
+        Assert.Equal([new(SyncEntity.Catalog, SyncMode.Delta), new(SyncEntity.Stock, SyncMode.FullSnapshot), new(SyncEntity.Customer, SyncMode.Delta)], pipeline.Steps);
         Assert.DoesNotContain(typeof(IPriceProvider), typeof(ProtheusAdapter).GetInterfaces());
     }
 
@@ -39,7 +39,7 @@ public class ErpIntegrationTests
     {
         var pipeline = CapabilityResolver.Resolve(new SankhyaAdapter(new FolderFileDrop("in", "out")));
 
-        Assert.Equal([new(SyncEntity.Catalog, SyncMode.FullSnapshot), new(SyncEntity.Price, SyncMode.Push)], pipeline.Steps);
+        Assert.Equal([new(SyncEntity.Catalog, SyncMode.FullSnapshot), new(SyncEntity.Price, SyncMode.Push), new(SyncEntity.Customer, SyncMode.FullSnapshot)], pipeline.Steps);
         Assert.DoesNotContain(typeof(IStockProvider), typeof(SankhyaAdapter).GetInterfaces());
     }
 

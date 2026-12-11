@@ -1,21 +1,24 @@
 # Cronograma — do esqueleto ao PDV completo
 
-> Atualizado em 2026-12-08. Estimativas para **uma pessoa em tempo integral**; são ordens
+> Atualizado em 2026-12-10. Estimativas para **uma pessoa em tempo integral**; são ordens
 > de grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
 > destrava a seguinte.
 
 ## Onde estamos
 
-As fases 1 a 7 estão no `dev`: venda, resolução no balcão, fiscal, Store Edge offline, ERP
-Connector (SAP validado contra um S/4HANA 2020 real), frota e o varejo completo. São 8
-hosts e cerca de 370 testes (unitários, integração, arquitetura, caos e desempenho).
+As fases 1 a 12 estão concluídas e na `main`: venda, resolução no balcão, fiscal, Store
+Edge offline, ERP Connector (SAP validado contra um S/4HANA 2020 real), frota, o varejo
+completo, o design system, o app do caixa, o Admin completo, o fiscal sem credenciais e a
+resiliência que faltava. São 8 hosts e cerca de 520 testes (unitários, integração,
+arquitetura e caos).
 
 O que falta se divide em dois:
 
 | | O que é | Quem destrava |
 |---|---|---|
 | **Credenciais fiscais** | Certificado A1 (e-CNPJ), CSC e Inscrição Estadual credenciada para NFC-e | o contribuinte - ver [Fase 15](#fase-15--nfc-e-autorizada-de-verdade--quando-houver-as-credenciais) |
-| **Todo o resto** | Telas, app do caixa, resiliência, deploy | código - [fases 8 a 14](#a-seguir--fases-8-a-15) |
+| **SAP em condição de cliente** | NCM nos materiais, serviço de vendas e usuário técnico | o time SAP - [Fase 13](#fase-13--sap-em-condição-de-cliente--depende-do-time-sap) |
+| **Todo o resto** | Imagens, staging, CD, cofre de segredos, painéis | código - [Fase 14](#fase-14--deploy-e-operação--3-a-4-semanas) |
 
 ---
 
@@ -134,42 +137,41 @@ O Admin é a primeira coisa que alguém vê. Hoje é uma tabela sobre fundo cinz
 
 **Pronto quando:** quem nunca viu o sistema abre a Visão geral e sabe, sem ajuda, qual loja precisa de atenção e por quê.
 
-## Fase 9 — App do caixa (PDV) · 4 a 6 semanas · **em andamento**
+## Fase 9 — App do caixa (PDV) · 4 a 6 semanas · **concluída em 2026-12-10**
 
-O Store Edge já tem a API local completa; falta a tela do operador. Servida pelo próprio
-Edge, abre no navegador do caixa e funciona sem internet, porque tudo o que ela chama
-está na loja.
+A tela do operador, servida pelo próprio Store Edge: abre no navegador do caixa e funciona
+sem internet, porque tudo o que ela chama está na loja.
 
-- [x] Abrir caixa com fundo de troco; um caixa aberto só é retomado pelo operador que o abriu — ⏳ bloqueio de tela por inatividade e operadores vindos do Keycloak (hoje a matrícula vira um id estável)
+- [x] Abrir caixa com fundo de troco; um caixa aberto só é retomado pelo operador que o abriu. Operadores vindos do Keycloak (papel `operator`, atributo `matricula`) com PIN definido no Admin e conferido pelo Store Edge sem internet; cinco erros travam a matrícula por 5 minutos; tela bloqueada após 5 minutos parado, destravada pelo operador ou por um gerente ([ADR-0038](ADRs/ADR-0038-operadores-do-caixa-offline.md))
 - [x] Venda pelo teclado e pelo leitor de código de barras: GTIN, código interno, quantidade (`3*`), peso em quilos ou gramas (`1,25kg*`, `350g*`), busca por nome
-- [x] Carrinho com preço da réplica, promoção aplicada visível (o Edge cota o carrinho inteiro a cada mudança), cancelamento de item com motivo — ⏳ o motivo ainda não vai para a nuvem
+- [x] Carrinho com preço da réplica, promoção aplicada visível (o Edge cota o carrinho inteiro a cada mudança), cancelamento de item com motivo, que chega à nuvem como linha cancelada da venda
 - [x] Pagamento: dinheiro com troco, cartão pelo TEF simulado (`Tef:Simulated`, só em desenvolvimento), Pix, pagamento misto, CPF na nota
-- [x] Cupom: pré-visualização da DANFE NFC-e e aviso claro quando a venda saiu em contingência — ⏳ impressão ESC/POS pela impressora da loja (hoje, a impressão do navegador) e o QR Code desenhado no cupom
+- [x] Cupom: pré-visualização da DANFE NFC-e com o QR Code desenhado e aviso claro quando a venda saiu em contingência; impressão ESC/POS na impressora térmica da loja (`Printer:Address`, TCP 9100), montada a partir do XML assinado, abrindo a gaveta quando entrou dinheiro; sem impressora configurada, o navegador imprime
 - [x] Sangria, suprimento e fechamento com conferência cega
-- [x] Devolução e troca no balcão (F7): a venda é achada pela chave da NFC-e ou pelo número do cupom; devolução parcial por item e motivo, gerente acima do limite, estorno no cartão/Pix pelo TEF e o resto em dinheiro; na troca o crédito paga a venda nova. A NF-e de devolução continua emitida pela nuvem — ⏳ estorno não confirmado pela operadora fica devido e a retaguarda conclui
+- [x] Devolução e troca no balcão (F7): a venda é achada pela chave da NFC-e ou pelo número do cupom; devolução parcial por item e motivo, gerente acima do limite, estorno no cartão/Pix pelo TEF e o resto em dinheiro; na troca o crédito paga a venda nova. A NF-e de devolução continua emitida pela nuvem. Estorno não confirmado pela operadora fica devido e a retaguarda conclui no Admin (*Estornos devidos*), registrando quem e como
 - [x] Indicador permanente do nível da loja (ADR-0037), sem bloquear a venda: tudo no ar, nuvem inalcançável, SEFAZ fora ou servidor da loja fora; um clique mostra o que funciona, o que não prometer ao cliente e quantos registros esperam a nuvem
 
 **Pronto quando:** com o cabo de rede desligado, alguém abre o caixa, vende três itens com leitor, recebe em dinheiro e cartão, imprime o cupom e fecha o caixa.
 
-## Fase 10 — Admin completo · 3 a 4 semanas · **em andamento**
+## Fase 10 — Admin completo · 3 a 4 semanas · **concluída**
 
 - [x] **Lojas**: cadastro (`shared.stores`: código, nome, CNPJ com dígito verificador, UF), fuso, início do dia comercial, loja piloto (os Edges da loja mudam de anel na hora, e um Edge registrado depois já entra no piloto); lojas que têm dispositivo e não têm cadastro aparecem para cadastrar — ⏳ o Edge ainda lê fuso e início do dia da própria configuração, até existir o canal de parâmetros do ADR-0032
-- [ ] **Integração ERP**: capacidades de cada cliente, marca d'água e último ciclo por entidade, De-Para, rodar um ciclo agora
-- [ ] **Fechamento do dia**: auditoria venda a venda (`sales.day_audits`) e fechamento automático por tempo (o agregado já tem `AutoClose`)
-- [ ] **Saúde da rede**: os SLIs que a telemetria já mede (fechamento de venda p95, contingência, backlog da outbox, idade do preço) por loja
+- [x] **Integração ERP**: capacidades declaradas pelo adaptador e o modo de cada cadastro, até onde cada um foi lido (marca d'água em palavras), resultado do último ciclo por entidade (itens ou o erro), vendas enviadas hoje, busca no De-Para por código do ERP ou id interno, e "rodar um ciclo agora" (um ciclo por vez: o timer e o botão não leem a mesma marca d'água em paralelo) — ⏳ o último ciclo fica em memória no conector; some se ele reiniciar
+- [x] **Fechamento do dia**: tela com os dias conferidos (bateu ou as diferenças venda a venda, explicadas) e os dias passados de lojas ativas que ainda não fecharam; caixa esquecido aberto de um dia anterior é fechado sozinho pelo Store Edge depois de 20 h (`Edge:AutoCloseAfterHours`), sem contagem e marcado como automático, e a nuvem registra assim — o manifesto do dia deixa de ficar preso
+- [x] **Saúde da rede**: cada Store Edge manda no check-in (a cada 15 min) um resumo dos SLIs — nível de degradação, fila não confirmada e a mensagem mais antiga, p95 do fechamento de venda e notas em contingência na última hora (lidos do mesmo histograma que vai por OTLP), idade do preço — e o Admin mostra por loja contra os limites (sem contato > 35 min, fila > 15 min, p95 > 2 s, preço > 30 min), piores primeiro
 
-## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas
+## Fase 11 — Fiscal sem credenciais · 1 a 2 semanas · **concluída**
 
-- [ ] Validar o XML da NFC-e e da NF-e contra o XSD oficial vigente, incluindo o grupo IBS/CBS (NT 2025.002), no CI
-- [ ] Pré-visualização da DANFE no Admin a partir do XML guardado
-- [ ] Inutilização e cancelamento acionáveis pelo Admin, com motivo e prazo da UF
+- [x] **XSD oficial no CI**: PL 010i v1.02 (NT 2025.002 v1.60, IBS/CBS; publicado em 07/12/2026) e o pacote do evento de cancelamento, versionados sem alteração em `tests/RetailFlow.UnitTests/Fiscal/Schemas`; validam a NFC-e (normal e contingência), a NF-e de devolução e o evento de cancelamento. A validação achou um erro real: o grupo `IBSCBSTot` estava incompleto (faltavam `gIBSUF`/`gIBSMun`, diferimento, devolução de tributo e créditos presumidos) e foi corrigido — ⏳ o esquema da inutilização não vem nos pacotes recentes e ainda não é validado
+- [x] **DANFE no Admin** (`/notas`): busca por chave ou número e situação, paginada; o DANFE sai do XML arquivado (NFC-e no formato de cupom, NF-e simplificada), com carimbo de homologação, contingência e cancelada, e QR code gerado no servidor (QRCoder, MIT)
+- [x] **Cancelamento e inutilização pelo Admin** (`/notas` e `/inutilizacao`): assinados na cloud com o A1 do cofre, enviados ao web service do modelo, arquivados com o protocolo antes de mudar o índice; justificativa de 15 a 255 caracteres, janela da UF (`FiscalDeadlines:NfceCancellationMinutes`, NF-e 24 h), números já usados recusados antes da SEFAZ; só papel `admin`, conferido no Gateway e no próprio Fiscal (ADR-0006) — ⏳ sem o A1 no cofre de dev, a tela recusa com a explicação; o envio real à SEFAZ espera o certificado da Fase 13
 
 ## Fase 12 — Resiliência que falta · 2 a 3 semanas
 
-- [ ] Os quatro testes de caos pendentes do ADR-0030: mensagem fora de ordem, processo morto no meio da saga, disco cheio, relógio desajustado
-- [ ] Recusa explícita de devolução de outra loja
-- [ ] Expurgo de devoluções e sessões de caixa antigas
-- [ ] Clientes nos adaptadores Protheus e Sankhya
+- [x] Os quatro testes de caos pendentes do ADR-0030: mensagem fora de ordem, processo morto no meio da saga, disco cheio, relógio desajustado
+- [x] Recusa explícita de devolução de outra loja
+- [x] Expurgo de devoluções e sessões de caixa antigas
+- [x] Clientes nos adaptadores Protheus e Sankhya
 
 ## Fase 13 — SAP em condição de cliente · depende do time SAP
 

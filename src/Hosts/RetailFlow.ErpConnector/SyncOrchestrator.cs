@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Options;
 using RetailFlow.ErpConnector.Storage;
 using RetailFlow.ErpConnector.Sync;
+using RetailFlow.ErpIntegration.Canonical;
 using RetailFlow.ErpIntegration.Mapping;
 using RetailFlow.ErpIntegration.Ports;
 using RetailFlow.ErpIntegration.Reconciliation;
@@ -18,6 +20,9 @@ public sealed class SyncOptions
     public int ReconciliationHour { get; init; } = 6;
 }
 
+/// <summary>How one entity went in the last cycle that ran it; what the Admin shows.</summary>
+internal sealed record StepReport(string Entity, string Mode, DateTimeOffset At, int? Items, int? Pages, string? Error);
+
 /// <summary>
 /// Schedules sync cycles per client and entity (C4 "Sync Orchestrator"), and the daily
 /// reconciliation. Pipelines were resolved when the clients were built - here they only run.
@@ -31,6 +36,15 @@ internal sealed partial class SyncOrchestrator(
     ILogger<SyncOrchestrator> logger) : BackgroundService
 {
     private DateOnly _lastReconciled;
+
+    // One cycle at a time: the timer and "run now" from the Admin never sync the same watermark twice in parallel.
+    private readonly SemaphoreSlim _running = new(1, 1);
+    private readonly ConcurrentDictionary<(TenantId Tenant, SyncEntity Entity), StepReport> _last = new();
+
+    public IReadOnlyList<StepReport> LastRun(TenantId tenant) =>
+        _last.Where(kv => kv.Key.Tenant == tenant).Select(kv => kv.Value).OrderBy(r => r.Entity, StringComparer.Ordinal).ToList();
+
+    public bool Running => _running.CurrentCount == 0;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -53,16 +67,41 @@ internal sealed partial class SyncOrchestrator(
     {
         foreach (var client in clients.All)
         {
+            await RunClientAsync(client, cancellationToken);
+        }
+    }
+
+    /// <summary>One client's pipeline; also what the Admin's "run now" calls.</summary>
+    public async Task RunClientAsync(ErpClient client, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        await _running.WaitAsync(cancellationToken);
+        try
+        {
             await using var scope = scopes.CreateAsyncScope();
             var sinks = new EventSinks(scope.ServiceProvider.GetRequiredService<IMessageBus>(), store, client.Adapter.Name, time);
             var results = await new PipelineRunner(store).RunAsync(client.Tenant, client.Adapter, client.Pipeline, sinks.For(), cancellationToken);
+            var at = time.GetUtcNow();
             foreach (var (step, outcome, error) in results)
             {
                 var entity = step.Entity.ToString();
                 if (error is null) LogStep(logger, client.Adapter.Name, entity, outcome!.Items);
                 else LogStepFailed(logger, error, client.Adapter.Name, entity);
+                _last[(client.Tenant, step.Entity)] = new StepReport(
+                    entity, step.Mode.ToString(), at, outcome?.Items, outcome?.Pages, error is null ? null : Describe(error));
             }
         }
+        finally
+        {
+            _running.Release();
+        }
+    }
+
+    // What failed, short enough for a table cell; an exception message never carries the ERP credentials.
+    private static string Describe(Exception error)
+    {
+        var text = $"{error.GetType().Name}: {error.Message}";
+        return text.Length <= 240 ? text : text[..240] + "…";
     }
 
     /// <summary>

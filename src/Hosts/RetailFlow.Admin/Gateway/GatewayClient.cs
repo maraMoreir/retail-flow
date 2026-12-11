@@ -8,6 +8,12 @@ public sealed record DeviceRow(
     Guid Id, Guid Store, string Status, string Ring, string? Version, string UpdateStatus, DateTimeOffset? LastSeen,
     string? CertificateThumbprint, DateTimeOffset? CertificateNotAfter, string? CertificateStage, bool Silent, IReadOnlyList<string> Alerts);
 
+/// <summary>Someone who may work a till (ADR-0038): from Keycloak, with whether the till PIN is set.</summary>
+public sealed record OperatorRow(Guid Id, string Username, string Name, string? Matricula, IReadOnlyList<string> Roles, bool HasPin, DateTimeOffset? PinUpdatedAt);
+
+/// <summary>A return's card or Pix refund the acquirer did not confirm at the counter: the customer is still owed it.</summary>
+public sealed record OwedRefundRow(Guid TransactionId, DateOnly BusinessDate, Guid ReturnId, Guid? StoreId, Guid? SaleId, string Method, decimal Amount, DateTimeOffset RecordedAt);
+
 public sealed record DivergenceRow(Guid Id, string Kind, string Reference, string Detail, string Owner, DateTimeOffset DueAt);
 
 public sealed record CatalogProductRow(
@@ -40,6 +46,37 @@ public sealed record StoreRow(
     Guid Id, string Code, string Name, string Document, string StateCode, string TimeZone, string DayStart, bool Active, bool Pilot,
     int Devices, DateTimeOffset? LastSeen);
 
+public sealed record ErpCapabilitiesView(string Catalog, string Pricing, bool PricingBundledWithCatalog, string Stock, string Customers, bool PublishesSales);
+
+public sealed record ErpStepView(string Entity, string Mode);
+
+public sealed record ErpWatermarkView(string Entity, string Watermark, DateTimeOffset UpdatedAt);
+
+public sealed record ErpStepReport(string Entity, string Mode, DateTimeOffset At, int? Items, int? Pages, string? Error);
+
+public sealed record ErpIntegrationView(
+    bool Configured, string? Adapter, ErpCapabilitiesView? Capabilities, IReadOnlyList<ErpStepView>? Steps,
+    IReadOnlyList<ErpWatermarkView>? Watermarks, IReadOnlyDictionary<string, long>? Mappings, IReadOnlyList<ErpStepReport>? LastRun,
+    bool Running, int PublishedToday, string? DivergenceOwner);
+
+public sealed record ErpMappingRow(string Entity, string ErpCode, Guid InternalId, DateTimeOffset CreatedAt);
+
+public sealed record ErpMappingPage(int Page, int PageSize, int Total, IReadOnlyList<ErpMappingRow> Items);
+
+public sealed record DayFindingRow(string Kind, Guid SaleId, decimal? StoreTotal, decimal? CloudTotal);
+
+public sealed record DayAuditRow(
+    Guid StoreId, DateOnly BusinessDate, string Status, int StoreCount, decimal StoreTotal, int CloudCount, decimal CloudTotal,
+    IReadOnlyList<DayFindingRow> Findings, DateTimeOffset AuditedAt);
+
+public sealed record EdgeHealthRow(
+    int Level, long OutboxPending, DateTimeOffset? OldestPendingAt, int SalesLastHour, double? SaleCloseP95Seconds, int ContingencyLastHour,
+    DateTimeOffset? PriceAppliedAt);
+
+public sealed record DeviceHealthRow(Guid DeviceId, string? Version, DateTimeOffset? LastSeen, DateTimeOffset? ReportedAt, EdgeHealthRow? Health);
+
+public sealed record StoreHealthRow(Guid StoreId, string? Code, string? Name, bool Pilot, IReadOnlyList<DeviceHealthRow> Devices);
+
 public sealed record StoreDirectory(IReadOnlyList<StoreRow> Stores, IReadOnlyList<Guid> Unregistered);
 
 /// <summary>The store form; everything a string so the screen can hold what the person typed.</summary>
@@ -60,6 +97,51 @@ public sealed class StoreForm
         Id = s.Id, Code = s.Code, Name = s.Name, Document = s.Document, StateCode = s.StateCode,
         TimeZone = s.TimeZone, DayStart = s.DayStart, Active = s.Active, Pilot = s.Pilot,
     };
+}
+
+public sealed record FiscalDocumentRow(
+    Guid Id, DateOnly BusinessDate, DateTimeOffset CreatedAt, Guid StoreId, int Model, int Series, long Number, string? AccessKey,
+    string ReferenceKind, string Status, string? SefazStatus, string? SefazReason, string? Protocol, string? XmlUri,
+    DateTimeOffset? CancelledAt, string? CancelProtocol, string? CancelReason);
+
+public sealed record FiscalDocumentPage(int Total, IReadOnlyList<FiscalDocumentRow> Items);
+
+public sealed record DanfeParty(string Document, string Name, string? StateRegistration, string? Address);
+
+public sealed record DanfeItem(int Number, string Code, string Description, string Ncm, string Cfop, string Unit,
+    decimal Quantity, decimal UnitPrice, decimal Total, decimal Discount);
+
+public sealed record DanfeTotals(decimal Products, decimal Discount, decimal Total, decimal Icms, decimal IcmsSt,
+    decimal Pis, decimal Cofins, decimal ApproximateTaxes, decimal? Ibs, decimal? Cbs);
+
+public sealed record DanfePayment(string Code, string Description, decimal Amount);
+
+public sealed record DanfeView(
+    int Model, string AccessKey, string FormattedKey, int Series, long Number, DateTimeOffset IssuedAt, bool IsHomologation, bool IssuedInContingency,
+    string NatureOfOperation, DanfeParty Emitter, DanfeParty? Recipient,
+    IReadOnlyList<DanfeItem> Items, DanfeTotals Totals, IReadOnlyList<DanfePayment> Payments, decimal Change,
+    string? Protocol, DateTimeOffset? AuthorizedAt, string? QrCode, string? ConsultationUrl,
+    IReadOnlyList<string> References, string? AdditionalInfo);
+
+public sealed record FiscalDocumentDetail(
+    FiscalDocumentRow Document, DanfeView? Danfe, string? DanfeError, DateTimeOffset? CancellableUntil, string? CannotCancel);
+
+public sealed record InutilizationRow(
+    Guid Id, DateTimeOffset CreatedAt, string Cnpj, int StateCode, int Model, int Series, long First, long Last, string Reason,
+    string Protocol, string XmlUri, string RequestedBy);
+
+public sealed record InutilizationPage(int Total, IReadOnlyList<InutilizationRow> Items);
+
+public sealed record FiscalActionResult(string? Protocol, string? Message);
+
+public sealed class InutilizationForm
+{
+    public Guid Store { get; set; }
+    public int Model { get; set; } = 65;
+    public int Series { get; set; } = 1;
+    public long? First { get; set; }
+    public long? Last { get; set; }
+    public string Reason { get; set; } = string.Empty;
 }
 
 /// <summary>A refusal the screen can explain: the API's problem title.</summary>
@@ -121,6 +203,115 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
         {
             store.Code, store.Name, store.Document, store.StateCode, store.TimeZone, store.DayStart, store.Active, store.Pilot,
         }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<DayAuditRow>> DayAuditsAsync(DateOnly from, string? status, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<DayAuditRow>>(
+            $"api/admin/v1/day-audits?from={from:yyyy-MM-dd}&status={Uri.EscapeDataString(status ?? "")}", ct) ?? [];
+
+    public async Task<IReadOnlyList<StoreHealthRow>> NetworkHealthAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<StoreHealthRow>>("api/admin/v1/network-health", ct) ?? [];
+
+    public async Task<ErpIntegrationView> IntegrationAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<ErpIntegrationView>($"erp/v1/integration?tenant={settings.TenantId}", ct)
+        ?? new ErpIntegrationView(false, null, null, null, null, null, null, false, 0, null);
+
+    public async Task<ErpMappingPage> MappingsAsync(string? entity, string? search, int page, int pageSize, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<ErpMappingPage>(
+            $"erp/v1/integration/mappings?tenant={settings.TenantId}&entity={Uri.EscapeDataString(entity ?? "")}&q={Uri.EscapeDataString(search ?? "")}&page={page}&pageSize={pageSize}", ct)
+        ?? new ErpMappingPage(page, pageSize, 0, []);
+
+    /// <summary>Runs one sync cycle now; false when one is already running.</summary>
+    public async Task<bool> RunCycleAsync(CancellationToken ct = default)
+    {
+        using var response = await http.PostAsync(new Uri($"erp/v1/integration/cycle?tenant={settings.TenantId}", UriKind.Relative), null, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict) return false;
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    public async Task<FiscalDocumentPage> FiscalDocumentsAsync(string? search, string? status, int page, int pageSize, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<FiscalDocumentPage>(
+            $"fiscal/admin/v1/documents?search={Uri.EscapeDataString(search ?? "")}&status={Uri.EscapeDataString(status ?? "")}&page={page}&pageSize={pageSize}", ct)
+        ?? new FiscalDocumentPage(0, []);
+
+    public async Task<FiscalDocumentDetail?> FiscalDocumentAsync(Guid id, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<FiscalDocumentDetail>($"fiscal/admin/v1/documents/{id}", ct);
+
+    /// <summary>Cancels at SEFAZ; a refusal (window, reason, SEFAZ said no, SEFAZ unreachable) comes back as <see cref="GatewayRefusalException"/>.</summary>
+    public async Task<FiscalActionResult> CancelFiscalDocumentAsync(Guid id, string reason, CancellationToken ct = default)
+    {
+        using var response = await http.PostAsJsonAsync($"fiscal/admin/v1/documents/{id}/cancellation", new { reason }, ct);
+        await ThrowIfRefusedAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FiscalActionResult>(ct) ?? new FiscalActionResult(null, null);
+    }
+
+    public async Task<InutilizationPage> InutilizationsAsync(int page, int pageSize, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<InutilizationPage>($"fiscal/admin/v1/inutilizations?page={page}&pageSize={pageSize}", ct)
+        ?? new InutilizationPage(0, []);
+
+    public async Task<FiscalActionResult> InutilizeAsync(StoreRow store, InutilizationForm form, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(form);
+        using var response = await http.PostAsJsonAsync("fiscal/admin/v1/inutilizations", new
+        {
+            cnpj = store.Document, state = store.StateCode, model = form.Model, series = form.Series,
+            first = form.First ?? 0, last = form.Last ?? form.First ?? 0, reason = form.Reason,
+        }, ct);
+        await ThrowIfRefusedAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<FiscalActionResult>(ct) ?? new FiscalActionResult(null, null);
+    }
+
+    private static async Task ThrowIfRefusedAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict
+            or System.Net.HttpStatusCode.UnprocessableEntity or System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<OperatorRow>> OperatorsAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<OperatorRow>>("api/admin/v1/operators", ct) ?? [];
+
+    public async Task SetPinAsync(Guid user, string pin, CancellationToken ct = default)
+    {
+        using var response = await http.PutAsJsonAsync($"api/admin/v1/operators/{user}/pin", new { pin }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<OwedRefundRow>> OwedRefundsAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<OwedRefundRow>>("api/admin/v1/refunds/owed", ct) ?? [];
+
+    public async Task ConcludeRefundAsync(Guid transaction, string resolution, string concludedBy, string? acquirerNsu, CancellationToken ct = default)
+    {
+        // The portal's NSU is the refund's own reference; it doubles as the concentrator id, since no concentrator took part.
+        var nsu = string.IsNullOrWhiteSpace(acquirerNsu) ? null : acquirerNsu.Trim();
+        using var response = await http.PostAsJsonAsync($"api/admin/v1/refunds/{transaction}/conclude",
+            new { resolution, onBehalfOf = concludedBy, acquirerNsu = nsu, tefTransactionId = nsu is null ? null : "portal:" + nsu }, ct);
         if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
         {
             var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);

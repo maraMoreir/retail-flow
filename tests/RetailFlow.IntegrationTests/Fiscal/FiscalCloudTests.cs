@@ -41,14 +41,14 @@ public sealed class FiscalCloudTests : IAsyncLifetime, IDisposable
     {
         await Task.WhenAll(_postgres.StartAsync(), _s3.StartAsync());
         _db = NpgsqlDataSource.Create(_postgres.GetConnectionString());
-        _allocator = new NumberRangeAllocator(_db, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        _allocator = new NumberRangeAllocator(new RetailFlow.Platform.Tenancy.TenantDatabase(_postgres.GetConnectionString(), null), new FakeTimeProvider(DateTimeOffset.UtcNow));
         await _allocator.EnsureSchemaAsync();
 
         var options = new ObjectStorageOptions { ServiceUrl = new Uri($"http://{_s3.Hostname}:{_s3.GetMappedPublicPort(8333)}"), Bucket = "fiscal-xml" };
         _s3Client = new AmazonS3Client(options.AccessKey, options.SecretKey, new AmazonS3Config { ServiceURL = options.ServiceUrl.ToString(), ForcePathStyle = true });
         await _s3Client.PutBucketAsync(options.Bucket);
         _archive = new S3XmlArchive(_s3Client, options);
-        _documents = new FiscalDocumentStore(_db);
+        _documents = new FiscalDocumentStore(new RetailFlow.Platform.Tenancy.TenantDatabase(_postgres.GetConnectionString(), null));
         await _documents.EnsureSchemaAsync();
         await _documents.EnsureSchemaAsync(); // the host runs it on every start
         _intake = new NfceArchiveIntake(_archive, _documents);

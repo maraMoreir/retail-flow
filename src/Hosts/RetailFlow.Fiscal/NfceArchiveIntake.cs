@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using System.Xml;
 using System.Xml.Linq;
 using RetailFlow.Fiscal.Archive;
@@ -72,7 +73,7 @@ internal static class NfceArchiveEndpoints
 {
     public static IEndpointRouteBuilder MapNfceArchiveEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/fiscal/v1/documents", async (NfceUpload upload, HttpContext http, NfceArchiveIntake intake, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/fiscal/v1/documents", async (NfceUpload upload, HttpContext http, NfceArchiveIntake intake, TenancyOptions tenancy, CancellationToken ct) =>
         {
             // A store archives its own documents: the store comes from the device token.
             if (DeviceAuthentication.StoreOf(http.User) != upload.StoreId)
@@ -80,8 +81,7 @@ internal static class NfceArchiveEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "fiscal.store_mismatch", detail: "A device archives its own store's documents only.");
             }
 
-            var tenant = TenantId.From(configuration.GetValue<Guid?>("Tenancy:TenantId")
-                ?? throw new InvalidOperationException("Missing required configuration: Tenancy:TenantId."));
+            if (tenancy.Resolve(http.User) is not { } tenant) return FiscalTenancy.Refused();
 
             var verdict = await intake.AcceptAsync(tenant, upload, ct);
             return verdict.Outcome switch

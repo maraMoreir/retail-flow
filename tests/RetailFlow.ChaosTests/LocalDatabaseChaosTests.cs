@@ -37,7 +37,7 @@ public sealed class LocalDatabaseChaosTests : IAsyncLifetime
     [Fact]
     public async Task AWriterHoldingTheFileForAMoment_CostsAWait_NotAFailure()
     {
-        var holding = await HoldTheWriteLockAsync(TimeSpan.FromSeconds(1));
+        var holding = await HoldTheWriteLockAsync(until: Task.Delay(TimeSpan.FromSeconds(1)));
 
         await new LocalOutbox(_db).EnqueueAsync(Message());
 
@@ -49,14 +49,26 @@ public sealed class LocalDatabaseChaosTests : IAsyncLifetime
     [Fact]
     public async Task AWriterHoldingItTooLong_FailsTheWholeUnit_AndTheRetrySucceeds()
     {
-        var holding = await HoldTheWriteLockAsync(TimeSpan.FromSeconds(LocalDatabase.BusyTimeoutSeconds + 3)); // well past the busy limit
+        // Held until the writer has given up, not for a fixed time: on a slow machine opening the
+        // writer's connection (SQLCipher derives the key) can eat any fixed margin, and the lock
+        // would be gone before the writer's busy limit ran out.
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holding = await HoldTheWriteLockAsync(until: letGo.Task);
         var outbox = new LocalOutbox(_db);
 
         // A sale and its message: two writes that must land together or not at all.
-        var busy = await Assert.ThrowsAsync<SqliteException>(() => WriteTogetherAsync(outbox));
-        Assert.Equal(5, busy.SqliteErrorCode); // SQLITE_BUSY - a clean refusal, said as such
+        SqliteException busy;
+        try
+        {
+            busy = await Assert.ThrowsAsync<SqliteException>(() => WriteTogetherAsync(outbox));
+        }
+        finally
+        {
+            letGo.SetResult();
+            await holding;
+        }
 
-        await holding;
+        Assert.Equal(5, busy.SqliteErrorCode); // SQLITE_BUSY - a clean refusal, said as such
         Assert.Equal(0, await outbox.PendingCountAsync()); // nothing half-written
 
         await WriteTogetherAsync(outbox);
@@ -73,8 +85,11 @@ public sealed class LocalDatabaseChaosTests : IAsyncLifetime
         await tx.CommitAsync();
     }
 
-    /// <summary>Takes the write lock on another connection and returns once it is held; the returned task ends when it is released.</summary>
-    private async Task<Task> HoldTheWriteLockAsync(TimeSpan forHowLong)
+    /// <summary>
+    /// Takes the write lock on another connection and returns once it is held; it is released
+    /// when <paramref name="until"/> completes, and the returned task ends then.
+    /// </summary>
+    private async Task<Task> HoldTheWriteLockAsync(Task until)
     {
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = Task.Run(async () =>
@@ -87,7 +102,7 @@ public sealed class LocalDatabaseChaosTests : IAsyncLifetime
             }
 
             held.SetResult();
-            await Task.Delay(forHowLong);
+            await until;
             await using var commit = connection.CreateCommand();
             commit.CommandText = "COMMIT";
             await commit.ExecuteNonQueryAsync();

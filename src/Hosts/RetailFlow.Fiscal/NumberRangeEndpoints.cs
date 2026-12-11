@@ -1,3 +1,4 @@
+using RetailFlow.Platform.Tenancy;
 using RetailFlow.SharedKernel.Identity;
 
 namespace RetailFlow.Fiscal.Host;
@@ -14,7 +15,7 @@ internal static class NumberRangeEndpoints
 {
     public static IEndpointRouteBuilder MapNumberRangeEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/fiscal/v1/number-ranges/lease", async (LeaseRequest request, HttpContext http, NumberRangeAllocator allocator, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/fiscal/v1/number-ranges/lease", async (LeaseRequest request, HttpContext http, NumberRangeAllocator allocator, TenancyOptions tenancy, CancellationToken ct) =>
         {
             if (request.DeviceId == Guid.Empty || request.Cnpj is not { Length: 14 } || request.Model is not (55 or 65))
             {
@@ -27,8 +28,7 @@ internal static class NumberRangeEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: "fiscal.device_mismatch", detail: "A device leases numbers for itself only.");
             }
 
-            var tenant = TenantId.From(configuration.GetValue<Guid?>("Tenancy:TenantId")
-                ?? throw new InvalidOperationException("Missing required configuration: Tenancy:TenantId."));
+            if (tenancy.Resolve(http.User) is not { } tenant) return FiscalTenancy.Refused();
             try
             {
                 var lease = await allocator.LeaseAsync(tenant, request.Cnpj, request.Model, request.Series, DeviceId.From(request.DeviceId), request.Size, ct);

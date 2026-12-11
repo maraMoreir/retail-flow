@@ -42,7 +42,9 @@ public sealed class PipelineRunner(IWatermarkStore watermarks)
                 };
                 results.Add((step, outcome, null));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // An ERP too slow to answer fails its step, like any other failure: HttpClient's
+            // timeout surfaces as a cancellation too, and only our own shutdown is one.
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 results.Add((step, null, ex));
             }

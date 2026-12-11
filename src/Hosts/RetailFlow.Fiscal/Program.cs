@@ -1,6 +1,6 @@
 using RetailFlow.Telemetry;
 using Amazon.S3;
-using Npgsql;
+using RetailFlow.Platform.Tenancy;
 using RetailFlow.Fiscal.Archive;
 using RetailFlow.Fiscal.Host;
 using RetailFlow.Platform;
@@ -27,11 +27,11 @@ builder.AddRetailFlowInfrastructure(
     typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
 builder.AddDeviceAuthentication();
+builder.AddAdminAuthentication();
 
 builder.Services.AddHostedService<SefazReconciliationWorker>();
 
-// Number-range leasing on its own data source: short transactions, one UPDATE ... RETURNING.
-builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(builder.Configuration.GetConnectionString("Postgres")!));
+// Number-range leasing: short transactions, one UPDATE ... RETURNING, on the tenant's own connections (ADR-0014).
 builder.Services.AddSingleton<NumberRangeAllocator>();
 
 // Five years of XML in S3-compatible object storage (SeaweedFS in dev).
@@ -49,10 +49,21 @@ builder.Services.AddSingleton<ICertificateVault, ConfiguredCertificateVault>();
 builder.Services.AddSingleton<ISefazClients, SoapSefazClients>();
 builder.Services.AddSingleton<ReturnNfeIssuer>();
 
+// Fixing documents by hand from the back office: DANFE preview, cancellation, inutilização.
+builder.Services.AddSingleton(builder.Configuration.GetSection(FiscalAdminOptions.SectionName).Get<FiscalAdminOptions>() ?? new());
+builder.Services.AddSingleton<FiscalAdminStore>();
+builder.Services.AddSingleton<FiscalAdministration>();
+
 var app = builder.Build();
 
 await app.Services.GetRequiredService<NumberRangeAllocator>().EnsureSchemaAsync();
 await app.Services.GetRequiredService<FiscalDocumentStore>().EnsureSchemaAsync();
+await app.Services.GetRequiredService<FiscalAdminStore>().EnsureSchemaAsync();
+
+// Row-level security on what this host owns: a connection without app.tenant_id sees nothing (ADR-0014).
+await TenantIsolation.EnsureAsync(
+    app.Services.GetRequiredService<TenantDatabase>().System, builder.Configuration.GetConnectionString(TenantDatabase.AppConnectionName),
+    ["fiscal.documents", "fiscal.inutilizations", "fiscal.number_cursors", "fiscal.number_leases"]);
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -61,6 +72,7 @@ app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new() { Predicate = check => check.Tags.Contains("ready") });
 app.MapNumberRangeEndpoints();
 app.MapNfceArchiveEndpoints();
+app.MapFiscalAdminEndpoints();
 
 await app.RunAsync();
 

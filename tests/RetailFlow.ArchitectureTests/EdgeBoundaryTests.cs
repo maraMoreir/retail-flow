@@ -27,7 +27,7 @@ public partial class EdgeBoundaryTests
         ["Customers"] = ["Storage"], // the customer cache: filled by LocalApi from the cloud, purged by age (ADR-0027)
         ["Fiscal"] = ["Outbox", "Storage"],
         ["Catalog"] = ["Storage"],
-        ["Sync"] = ["Outbox", "Catalog", "Fiscal", "Storage"],
+        ["Sync"] = ["Outbox", "Catalog", "Cashier", "Fiscal", "Storage"], // Cashier: the operator roster, replaced like the catalog (ADR-0038)
         ["Outbox"] = ["Storage"],
         ["Tef"] = ["Storage"],
         ["Telemetry"] = ["Storage"],

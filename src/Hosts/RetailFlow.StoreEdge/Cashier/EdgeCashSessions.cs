@@ -20,6 +20,24 @@ internal sealed class CashSchema : IEdgeSchema
         );
         CREATE UNIQUE INDEX IF NOT EXISTS cash_sessions_one_active_uk
             ON cash_sessions (register) WHERE status IN ('Open', 'Closing');
+
+        -- ADR-0038: who may work the tills, as the cloud last sent it (the PIN only as its hash).
+        CREATE TABLE IF NOT EXISTS cash_operators (
+            id         TEXT PRIMARY KEY,
+            matricula  TEXT NOT NULL UNIQUE,
+            name       TEXT NOT NULL,
+            roles      TEXT NOT NULL,
+            pin_hash   TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cash_operator_state (
+            key    TEXT PRIMARY KEY,
+            value  TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cash_operator_failures (
+            matricula     TEXT PRIMARY KEY,
+            failures      INTEGER NOT NULL,
+            locked_until  TEXT
+        );
         """;
 }
 
@@ -60,6 +78,22 @@ internal sealed class EdgeCashSessions(LocalDatabase database)
                 found = new Loaded(CashSession.Restore(EdgeJson.Read<CashSessionSnapshot>(reader.GetString(0))), reader.GetInt64(1));
             }
         }, cancellationToken);
+        return found;
+    }
+
+    /// <summary>Every session still open or being counted, on any register.</summary>
+    public async Task<IReadOnlyList<Loaded>> ActiveAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT document, version FROM cash_sessions WHERE status IN ('Open', 'Closing')";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var found = new List<Loaded>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            found.Add(new Loaded(CashSession.Restore(EdgeJson.Read<CashSessionSnapshot>(reader.GetString(0))), reader.GetInt64(1)));
+        }
+
         return found;
     }
 
