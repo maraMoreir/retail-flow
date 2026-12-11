@@ -32,7 +32,12 @@ internal sealed record CartLineRequest(string Product, decimal Quantity);
 internal sealed record TenderRequest(string Method, decimal Amount, string? AcquirerNsu = null, string? TefTransactionId = null, string? AuthorizationCode = null);
 
 /// <summary>The cart as the till holds it (ADR-0029: the cart lives at the till, not at the Edge).</summary>
-internal sealed record CheckoutRequest(Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null);
+/// <summary>An item the operator took off the cart before paying, and why: kept with the sale for its audit trail.</summary>
+internal sealed record VoidedLineRequest(string Product, decimal Quantity, string Reason);
+
+internal sealed record CheckoutRequest(
+    Guid SaleId, string RegisterId, IReadOnlyList<CartLineRequest> Lines, IReadOnlyList<TenderRequest> Payments, string? ConsumerCpf = null,
+    IReadOnlyList<VoidedLineRequest>? Voids = null);
 
 internal sealed record CashSessionOpenResponse(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, string Status);
 
@@ -358,6 +363,23 @@ internal sealed class Checkout(
             if (added.IsFailure) return (null, Fail(added.Error));
         }
 
+        // Items taken off the cart: recorded as cancelled lines with their reason, priced as
+        // the shelf priced them (zero if it no longer does) - they move no money.
+        foreach (var voided in body.Voids ?? [])
+        {
+            if (voided.Quantity <= 0m || string.IsNullOrWhiteSpace(voided.Reason) || string.IsNullOrWhiteSpace(voided.Product))
+            {
+                return (null, LocalOutcome.Fail(StatusCodes.Status400BadRequest, "sales.invalid_void", "A cancelled item needs its product, a quantity and a reason."));
+            }
+
+            var shelf = catalog.Price([new CartLine(1, new ProductCode(voided.Product), Quantity.Of(voided.Quantity))], edge.Store, now, Currency.BRL);
+            var unit = shelf.IsComplete ? shelf.Lines.Single().UnitPrice : UnitPrice.Of(0m, Currency.BRL);
+            var line = sale.Value.AddLine(new ProductCode(voided.Product), Quantity.Of(voided.Quantity), unit);
+            if (line.IsFailure) return (null, Fail(line.Error));
+            var cancelled = sale.Value.CancelLine(line.Value.Number, voided.Reason);
+            if (cancelled.IsFailure) return (null, Fail(cancelled.Error));
+        }
+
         foreach (var tender in body.Payments)
         {
             if (!TenderCodes.TryParse(tender.Method, out var method))
@@ -484,6 +506,13 @@ internal sealed class Checkout(
             acquirerNsu = p.Tef?.AcquirerNsu,
             tefTransactionId = p.Tef?.ConcentratorTransactionId,
             authorizationCode = p.Tef?.AuthorizationCode,
+        }),
+        voids = sale.Lines.Where(l => l.Cancelled).Select(l => new
+        {
+            product = l.Product.Value,
+            quantity = l.Quantity.Value,
+            unitPrice = l.UnitPrice.Value,
+            reason = l.CancellationReason,
         }),
         discount = 0m,
         total = evt.Net,

@@ -546,7 +546,7 @@ async function cancelarItem() {
 
     const n = Number(r.item);
     const [removido] = estado.itens.splice(n - 1, 1);
-    estado.cancelamentos.push({ item: n, product: removido.product, motivo: r.motivo });
+    estado.cancelamentos.push({ item: n, product: removido.product, quantity: removido.quantity, motivo: r.motivo });
     await cotar();
     aviso(`Item ${n} cancelado: ${r.motivo}.`);
     $('entrada').focus();
@@ -674,6 +674,7 @@ async function finalizar() {
         lines: estado.itens,
         payments: estado.pagamento.tenders,
         consumerCpf: cpf || null,
+        voids: estado.cancelamentos.map((c) => ({ product: c.product, quantity: c.quantity, reason: c.motivo })),
     };
     const r = estado.troca
         ? await api('POST', '/exchanges', { exchangeId: estado.troca.exchangeId, return: estado.troca.retorno, sale: corpo })

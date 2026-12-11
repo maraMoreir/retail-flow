@@ -79,6 +79,37 @@ public sealed class RecordSaleTests(SaleApiFixture api)
         Assert.Single(events);
     }
 
+    /// <summary>
+    /// An item taken off the cart at the till reaches the cloud with its reason (Fase 9):
+    /// a cancelled line, for audit - it charges nothing and moves no stock.
+    /// </summary>
+    [Fact]
+    public async Task AnItemTakenOffTheCart_IsRecordedCancelled_WithItsReason_AndMovesNothing()
+    {
+        using var client = api.Client();
+        var register = await OpenSessionAsync(client);
+        var saleId = Guid.CreateVersion7();
+        var body = new
+        {
+            saleId,
+            registerId = register,
+            sequence = 1L,
+            lines = new object[] { new { product = "7891000100103", quantity = 1m, unitPrice = 9.90m } },
+            payments = new object[] { new { method = "cash", amount = 10m } },
+            voids = new object[] { new { product = "7891000200200", quantity = 2m, unitPrice = 5.29m, reason = "Desistência do cliente" } },
+        };
+
+        var recorded = await client.PostIdempotentAsync("/sales", body, Guid.CreateVersion7());
+
+        Assert.Equal(HttpStatusCode.Created, recorded.StatusCode);
+        Assert.Equal(9.90m, (await recorded.Content.ReadFromJsonAsync<SaleRecordedBody>())!.Total);
+        Assert.Equal(1, await api.CountAsync(
+            "select count(*) from sales.sale_items where sale_id = @id and cancelled and cancellation_reason = 'Desistência do cliente'", ("id", saleId)));
+        Assert.Equal(1, await Count("stock_ledger.movements", saleId, "reference_id")); // only the item sold
+    }
+
+    private sealed record SaleRecordedBody(decimal Total);
+
     [Fact]
     public async Task ConcurrentDuplicates_StillRecordExactlyOneSale()
     {

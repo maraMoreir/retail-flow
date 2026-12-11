@@ -266,6 +266,26 @@ public sealed class TillApiTests : IAsyncLifetime
         Assert.Equal(StatusCodes.Status200OK, (await full.RunAsync(recorded)).Status);        // the till's retry of a recorded sale
     }
 
+    [Fact]
+    public async Task AnItemTakenOffTheCart_TravelsToTheCloud_WithItsReason_AndChargesNothing()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX11", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX11", [new CartLineRequest(Coffee, 1)], [new TenderRequest("cash", 20m)],
+            Voids: [new VoidedLineRequest(Milk, 2, "Registro errado")]);
+
+        var sold = await _checkout.RunAsync(sale);
+
+        Assert.Equal(StatusCodes.Status201Created, sold.Status);
+        using var receipt = System.Text.Json.JsonDocument.Parse(sold.Json!);
+        Assert.Equal(18.90m, receipt.RootElement.GetProperty("total").GetDecimal());
+        var payload = await ScalarAsync($"SELECT payload FROM outbox_messages WHERE aggregate_id = '{sale.SaleId}'");
+        using var cloud = System.Text.Json.JsonDocument.Parse(payload!);
+        var voided = Assert.Single(cloud.RootElement.GetProperty("voids").EnumerateArray());
+        Assert.Equal((Milk, 2m, 5.00m, "Registro errado"), (voided.GetProperty("product").GetString(), voided.GetProperty("quantity").GetDecimal(),
+            voided.GetProperty("unitPrice").GetDecimal(), voided.GetProperty("reason").GetString()));
+        Assert.Single(cloud.RootElement.GetProperty("lines").EnumerateArray());
+    }
+
     private sealed class NoRoom : RetailFlow.StoreEdge.Storage.IFreeSpace
     {
         public long? FreeBytes() => 10_000_000;
