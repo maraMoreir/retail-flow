@@ -294,7 +294,7 @@ public sealed class TillApiTests : IAsyncLifetime
         var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX12", [new CartLineRequest(Coffee, 2)], [new TenderRequest("cash", 50m)], ConsumerCpf: "52998224725");
         Assert.Equal(StatusCodes.Status201Created, (await _checkout.RunAsync(sale)).Status);
         var printer = new CapturingPrinter();
-        var desk = new RetailFlow.StoreEdge.Peripherals.ReceiptDesk(new EdgeSales(_db), _documents, printer);
+        var desk = new ReceiptDesk(new EdgeSales(_db), _documents, printer);
 
         var receipt = (await desk.ReceiptAsync(sale.SaleId))!;
         Assert.IsType<NoContent>(await desk.PrintAsync(sale.SaleId, openDrawer: true, CancellationToken.None));
@@ -315,7 +315,7 @@ public sealed class TillApiTests : IAsyncLifetime
     [Fact]
     public async Task WithoutAPrinter_TheTillIsToldToPrintFromTheBrowser()
     {
-        var desk = new RetailFlow.StoreEdge.Peripherals.ReceiptDesk(new EdgeSales(_db), _documents);
+        var desk = new ReceiptDesk(new EdgeSales(_db), _documents);
 
         var result = Assert.IsType<ProblemHttpResult>(await desk.PrintAsync(Guid.CreateVersion7(), openDrawer: false, CancellationToken.None));
 
