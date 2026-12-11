@@ -22,7 +22,7 @@ discussão) a partir de histórico de chat.
 |---|-------|--------|
 | [006](006-messaging-and-mediator-library-choice.md) | Escolha da biblioteca de mensageria e mediator (Wolverine) | Aceita, implementada |
 | 003 | Avaliação de Event Sourcing | Não escrita: a [ADR-0008](ADR-0008-rabbitmq-sem-kafka.md) descarta Event Sourcing no núcleo |
-| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md) e [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md) |
+| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md), [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md) e [ADR-0038](ADR-0038-operadores-do-caixa-offline.md) |
 
 ---
 
@@ -116,6 +116,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0019](ADR-0019-ciclo-de-vida-certificado-a1.md) | Ciclo de vida do certificado A1 nas lojas | Implementada |
 | [0026](ADR-0026-identidade-do-edge.md) | Identidade e autenticação do Edge | Implementada |
 | [0036](ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway | Implementada |
+| [0038](ADR-0038-operadores-do-caixa-offline.md) | Operadores do caixa: Keycloak como origem, PIN conferido na loja sem internet | Implementada |
 | [0027](ADR-0027-dados-pessoais-e-retencao.md) | Dados pessoais, retenção e ciclo de vida do SQLite | Implementada |
 
 O estado reflete o código. "Parcial" e "Não implementada" aparecem de propósito: a ADR
