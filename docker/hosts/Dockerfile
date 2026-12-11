@@ -32,11 +32,16 @@ ARG ASSEMBLY
 ARG VERSION=0.0.0
 WORKDIR /app
 COPY --from=build /app .
+# A fixed name for the entry point, so ENTRYPOINT can call dotnet without a shell: sh would
+# drop environment variables whose names are not shell identifiers, like the Gateway's
+# ReverseProxy__Clusters__api__Destinations__api-1__Address.
+RUN ln -s "${ASSEMBLY}.dll" entry.dll \
+ && ln -s "${ASSEMBLY}.runtimeconfig.json" entry.runtimeconfig.json \
+ && ln -s "${ASSEMBLY}.deps.json" entry.deps.json
 
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \
-    DOTNET_gcServer=1 \
-    RETAILFLOW_ASSEMBLY=${ASSEMBLY}
+    DOTNET_gcServer=1
 LABEL org.opencontainers.image.source="https://github.com/maraMoreir/retail-flow" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.title="${ASSEMBLY}"
@@ -44,8 +49,8 @@ EXPOSE 8080
 USER $APP_UID
 
 # No curl or wget in the runtime image: bash's /dev/tcp is enough to ask /health/live.
-# Hosts without HTTP (Workers, OutboxRelay) have the check turned off in compose.
+# Hosts without HTTP (Workers, OutboxRelay) get a process check in compose instead.
 HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 \
     CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/live HTTP/1.0\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"]
 
-ENTRYPOINT ["sh", "-c", "exec dotnet \"$RETAILFLOW_ASSEMBLY.dll\" \"$@\"", "--"]
+ENTRYPOINT ["dotnet", "/app/entry.dll"]
