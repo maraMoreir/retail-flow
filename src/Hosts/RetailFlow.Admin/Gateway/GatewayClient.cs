@@ -8,6 +8,9 @@ public sealed record DeviceRow(
     Guid Id, Guid Store, string Status, string Ring, string? Version, string UpdateStatus, DateTimeOffset? LastSeen,
     string? CertificateThumbprint, DateTimeOffset? CertificateNotAfter, string? CertificateStage, bool Silent, IReadOnlyList<string> Alerts);
 
+/// <summary>A return's card or Pix refund the acquirer did not confirm at the counter: the customer is still owed it.</summary>
+public sealed record OwedRefundRow(Guid TransactionId, DateOnly BusinessDate, Guid ReturnId, Guid? StoreId, Guid? SaleId, string Method, decimal Amount, DateTimeOffset RecordedAt);
+
 public sealed record DivergenceRow(Guid Id, string Kind, string Reference, string Detail, string Owner, DateTimeOffset DueAt);
 
 public sealed record CatalogProductRow(
@@ -270,6 +273,26 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
     {
         if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict
             or System.Net.HttpStatusCode.UnprocessableEntity or System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<OwedRefundRow>> OwedRefundsAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<OwedRefundRow>>("api/admin/v1/refunds/owed", ct) ?? [];
+
+    public async Task ConcludeRefundAsync(Guid transaction, string resolution, string concludedBy, string? acquirerNsu, CancellationToken ct = default)
+    {
+        // The portal's NSU is the refund's own reference; it doubles as the concentrator id, since no concentrator took part.
+        var nsu = string.IsNullOrWhiteSpace(acquirerNsu) ? null : acquirerNsu.Trim();
+        using var response = await http.PostAsJsonAsync($"api/admin/v1/refunds/{transaction}/conclude",
+            new { resolution, onBehalfOf = concludedBy, acquirerNsu = nsu, tefTransactionId = nsu is null ? null : "portal:" + nsu }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
         {
             var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
             throw new GatewayRefusalException(

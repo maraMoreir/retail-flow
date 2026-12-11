@@ -208,6 +208,7 @@ try
     app.MapSaleEndpoints();
     app.MapDayAuditEndpoints();
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
+    RetailFlow.Api.Returns.OwedRefundEndpoints.MapOwedRefundEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
     RetailFlow.Api.Catalog.CatalogAdminEndpoints.MapCatalogAdminEndpoints(app);

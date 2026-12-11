@@ -16,6 +16,19 @@ public class PaymentsAndStockTests
     private static Money Brl(decimal v) => new(v, Currency.BRL);
 
     [Fact]
+    public void AnOwedRefund_IsConcludedOnce_SayingWhoAndHow_AndOnlyAnOwedOne()
+    {
+        var owed = PaymentTransaction.RefundForReturn(Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Debit, Brl(19.80m), null, confirmed: false, T0).Value;
+        var sale = PaymentTransaction.ApprovedForSale(Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Pix, Brl(10), null, T0).Value;
+
+        Assert.Equal("payments.resolution_required", owed.ConcludeOwedRefund(null, "ana", " ", T0).Error.Code);
+        Assert.True(owed.ConcludeOwedRefund(new TefReference("PNSU-1", "portal:PNSU-1", null), "ana", "Estornado no portal", T0.AddDays(1)).IsSuccess);
+        Assert.Equal((PaymentStatus.Refunded, "ana", "Estornado no portal", T0.AddDays(1)), (owed.Status, owed.ResolvedBy, owed.Resolution, owed.RefundedAt));
+        Assert.Equal("payments.not_owed", owed.ConcludeOwedRefund(null, "bia", "de novo", T0).Error.Code);
+        Assert.Equal("payments.not_owed", sale.ConcludeOwedRefund(null, "bia", "venda não é estorno", T0).Error.Code);
+    }
+
+    [Fact]
     public void ACardPayment_WithoutItsTefReference_IsRejected() =>
         Assert.Equal("payments.tef_required",
             PaymentTransaction.ApprovedForSale(Tenant, Day, Guid.CreateVersion7(), PaymentMethod.Credit, Brl(10), null, T0).Error.Code);

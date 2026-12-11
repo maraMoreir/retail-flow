@@ -14,6 +14,12 @@ internal sealed class ReturnRepository(ReturnsDbContext db) : IReturnRepository
         [ReturnReason.Warranty] = "warranty",
     };
 
+    public async Task<IReadOnlyList<ReturnOrigin>> OriginsAsync(TenantId tenant, IReadOnlyCollection<Guid> returnIds, CancellationToken cancellationToken = default) =>
+        await db.Returns.AsNoTracking()
+            .Where(r => r.TenantId == tenant.Value && returnIds.Contains(r.Id))
+            .Select(r => new ReturnOrigin(r.Id, r.StoreId, r.SaleId))
+            .ToListAsync(cancellationToken);
+
     public async Task<ReturnHistory> LockHistoryAsync(TenantId tenant, Guid saleId, CancellationToken cancellationToken = default)
     {
         // A transaction-scoped advisory lock keyed by the sale: released on commit or

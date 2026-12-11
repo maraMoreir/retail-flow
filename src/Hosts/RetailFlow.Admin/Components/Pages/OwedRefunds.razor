@@ -1,0 +1,152 @@
+@page "/estornos"
+@inject GatewayClient Gateway
+
+<PageTitle>Estornos devidos · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Estornos devidos</h1>
+        <p>Devoluções em que a operadora do cartão ou do Pix não confirmou o estorno no balcão. O cliente ainda tem esse dinheiro a receber: estorne pelo portal da adquirente (ou combine outro meio com ele) e registre aqui como foi feito.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_refunds is not null)
+{
+    <section class="painel" aria-labelledby="devidos-titulo">
+        <div class="painel-topo">
+            <h2 id="devidos-titulo">A devolver ao cliente</h2>
+            <span class="suave">@Rotulos.Plural(_refunds.Count, "estorno", "estornos") · @_refunds.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)</span>
+        </div>
+
+        @if (_refunds.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhum estorno devido.</strong>
+                <p>Todo estorno de cartão e Pix das devoluções foi confirmado pela operadora.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Devolução</th><th>Loja</th><th>Meio</th><th class="numero-celula">Valor</th><th>Como foi estornado</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _refunds)
+                        {
+                            var form = _forms[r.TransactionId];
+                            <tr>
+                                <td>
+                                    <strong>@r.RecordedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario"><code>@Rotulos.Curto(r.ReturnId)</code></span>
+                                </td>
+                                <td>@NomeDaLoja(r.StoreId)</td>
+                                <td>@Meio(r.Method)</td>
+                                <td class="numero-celula">@r.Amount.ToString("C", Rotulos.PtBr)</td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como o estorno da devolução @Rotulos.Curto(r.ReturnId) foi feito</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: estornado no portal da adquirente" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">NSU do estorno no portal</span>
+                                            <input @bind="form.Nsu" @bind:event="oninput" placeholder="NSU (se houver)" size="12" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem fez o estorno</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ConcludeAsync(r.TransactionId)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+else if (_error is null)
+{
+    <p class="carregando">Lendo os estornos devidos…</p>
+}
+
+@code {
+    private sealed class Conclusion
+    {
+        public string? Resolution { get; set; }
+        public string? Nsu { get; set; }
+        public string? By { get; set; }
+    }
+
+    private IReadOnlyList<OwedRefundRow>? _refunds;
+    private Dictionary<Guid, StoreRow> _lojas = [];
+    private readonly Dictionary<Guid, Conclusion> _forms = [];
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _lojas = (await Gateway.StoresAsync()).Stores.ToDictionary(s => s.Id);
+            _refunds = await Gateway.OwedRefundsAsync();
+            foreach (var r in _refunds) _forms.TryAdd(r.TransactionId, new Conclusion());
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+
+    private async Task ConcludeAsync(Guid id)
+    {
+        var form = _forms[id];
+        try
+        {
+            await Gateway.ConcludeRefundAsync(id, form.Resolution!, form.By!, form.Nsu);
+            _forms.Remove(id);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code switch
+            {
+                "payments.not_owed" => "Esse estorno já foi concluído por outra pessoa. A lista foi atualizada.",
+                "payments.tef_reference_taken" => "Esse NSU já está registrado em outro pagamento. Confira o número no portal.",
+                _ => ex.Message,
+            };
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O estorno não foi registrado ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private string NomeDaLoja(Guid? id) =>
+        id is { } s && _lojas.TryGetValue(s, out var loja) ? $"{loja.Code} · {loja.Name}" : id is { } x ? $"loja {Rotulos.Curto(x)}" : "—";
+
+    private static string Meio(string method) => method switch
+    {
+        "credit" => "Cartão de crédito",
+        "debit" => "Cartão de débito",
+        "pix" => "Pix",
+        "voucher" => "Vale",
+        _ => method,
+    };
+}

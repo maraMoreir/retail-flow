@@ -54,6 +54,16 @@ namespace RetailFlow.Payments.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("refunded_at");
 
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("resolution");
+
+                    b.Property<string>("ResolvedBy")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("resolved_by");
+
                     b.Property<Guid?>("ReturnId")
                         .HasColumnType("uuid")
                         .HasColumnName("return_id");
