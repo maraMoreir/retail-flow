@@ -20,6 +20,24 @@ internal sealed class CashSchema : IEdgeSchema
         );
         CREATE UNIQUE INDEX IF NOT EXISTS cash_sessions_one_active_uk
             ON cash_sessions (register) WHERE status IN ('Open', 'Closing');
+
+        -- ADR-0038: who may work the tills, as the cloud last sent it (the PIN only as its hash).
+        CREATE TABLE IF NOT EXISTS cash_operators (
+            id         TEXT PRIMARY KEY,
+            matricula  TEXT NOT NULL UNIQUE,
+            name       TEXT NOT NULL,
+            roles      TEXT NOT NULL,
+            pin_hash   TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cash_operator_state (
+            key    TEXT PRIMARY KEY,
+            value  TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS cash_operator_failures (
+            matricula     TEXT PRIMARY KEY,
+            failures      INTEGER NOT NULL,
+            locked_until  TEXT
+        );
         """;
 }
 

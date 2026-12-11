@@ -64,6 +64,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 // Infrastructure: one encrypted SQLite file; each component brings its own tables.
 builder.Services.AddSingleton<IEdgeSchema, OutboxSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CashSchema>();
+builder.Services.AddSingleton<OperatorRoster>();
 builder.Services.AddSingleton<IEdgeSchema, SalesSchema>();
 builder.Services.AddSingleton<IEdgeSchema, ReturnsSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CustomersSchema>();

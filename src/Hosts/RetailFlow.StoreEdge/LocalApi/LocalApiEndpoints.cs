@@ -26,7 +26,12 @@ using RetailFlow.StoreEdge.Tef;
 
 namespace RetailFlow.StoreEdge.LocalApi;
 
-internal sealed record OpenSessionRequest(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, decimal OpeningFloat);
+/// <summary>Opening a till. <see cref="Pin"/> is checked against the roster (ADR-0038) and never leaves the store.</summary>
+internal sealed record OpenSessionRequest(Guid SessionId, string RegisterId, Guid OperatorId, DateOnly BusinessDate, decimal OpeningFloat, string? Pin = null);
+
+internal sealed record VerifyOperatorRequest(string Matricula, string Pin, string? Role = null);
+
+internal sealed record VerifiedOperatorResponse(Guid OperatorId, string Matricula, string Name, IReadOnlyList<string> Roles);
 
 internal sealed record CartLineRequest(string Product, decimal Quantity);
 
@@ -81,6 +86,7 @@ internal static class LocalApiEndpoints
         app.MapGet("/health/live", () => Results.Ok());
 
         var api = app.MapGroup("/local/v1");
+        api.MapPost("/operators/verify", VerifyOperatorAsync);
         api.MapPost("/cash-sessions", async (OpenSessionRequest body, CashDesk desk, CancellationToken ct) => ToResult(await desk.OpenAsync(body, ct)));
         api.MapGet("/registers/{registerId}/session", ActiveSessionAsync);
         api.MapPost("/cash-sessions/{sessionId:guid}/movements", async (Guid sessionId, CashMovementRequest body, CashDrawer drawer, CancellationToken ct) => ToResult(await drawer.MoveAsync(sessionId, body, ct)));
@@ -102,6 +108,25 @@ internal static class LocalApiEndpoints
         api.MapPost("/exchanges", async (ExchangeRequest body, ExchangeDesk desk, CancellationToken ct) => ToResult(await desk.RunAsync(body, ct)));
         api.MapPost("/customers/lookup", async (CustomerLookupRequest body, CustomerDesk desk, CancellationToken ct) => ToResult(await desk.LookupAsync(body, ct)));
         return app;
+    }
+
+    /// <summary>
+    /// Matrícula and PIN against the store's roster (ADR-0038), for the till's sign-in, the
+    /// manager's authorization and unlocking the screen. 409 operators.no_roster: this store
+    /// never got a roster, the till goes on by matrícula alone.
+    /// </summary>
+    internal static async Task<IResult> VerifyOperatorAsync(VerifyOperatorRequest body, OperatorRoster roster, CancellationToken ct)
+    {
+        var verdict = await roster.VerifyAsync(body.Matricula, body.Pin, body.Role, ct);
+        if (verdict.Check == OperatorCheck.NoRoster)
+        {
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "operators.no_roster",
+                detail: "This store has not received its operators yet; the till signs in by matrícula.");
+        }
+
+        if (OperatorRefusal.Of(verdict) is { } refused) return ToResult(refused);
+        var o = verdict.Operator!;
+        return Results.Ok(new VerifiedOperatorResponse(o.Id, o.Matricula, o.Name, o.Roles));
     }
 
     private static IResult ToResult(LocalOutcome outcome) => outcome.Json is { } json
@@ -211,12 +236,17 @@ internal sealed record LocalOutcome(int Status, string? Json, string? Title = nu
 }
 
 /// <summary>Opens a register's cash session and tells the cloud, in one SQLite transaction.</summary>
-internal sealed class CashDesk(EdgeCashSessions sessions, LocalOutbox outbox, LocalDatabase db, IOptions<EdgeOptions> options, TimeProvider time)
+internal sealed class CashDesk(
+    EdgeCashSessions sessions, LocalOutbox outbox, LocalDatabase db, IOptions<EdgeOptions> options, TimeProvider time, OperatorRoster? operators = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task<LocalOutcome> OpenAsync(OpenSessionRequest body, CancellationToken ct = default)
     {
+        // The till opens in the name of someone on the roster, with their PIN (ADR-0038).
+        if (operators is not null && OperatorRefusal.Of(await operators.VerifyAsync(body.OperatorId, body.Pin, ct: ct)) is { } refused) return refused;
+        body = body with { Pin = null };
+
         var edge = options.Value;
         var session = CashSession.Open(CashSessionId.From(body.SessionId), edge.Tenant, edge.Store, RegisterId.From(body.RegisterId),
             body.OperatorId, BusinessDate.From(body.BusinessDate), new Money(body.OpeningFloat, Currency.BRL), time.GetUtcNow());
