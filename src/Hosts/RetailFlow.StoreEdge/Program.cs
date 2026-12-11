@@ -22,6 +22,7 @@ using Serilog;
 // NFC-e, decides contingency and holds everything the cloud has not confirmed yet.
 // Worker + Minimal API: the Local API serves the tills, the workers sync with the cloud.
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
@@ -31,6 +32,16 @@ builder.Host.UseSerilog((context, configuration) => configuration
 // The enrolled identity (ADR-0026) decides which device and store this is: --enroll wrote it
 // into the encrypted database. Configuration names them only on a machine not enrolled yet;
 // otherwise the Edge would sync, lease numbers and report as a device the cloud never met.
+// The SQLCipher key (ADR-0027): from configuration in development, otherwise from the key file
+// next to the database, sealed with DPAPI and created on the first start (ADR-0039). Resolved
+// once, here, so --enroll, the health check and the database all open the same file.
+var keySource = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
+builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+{
+    [$"{EdgeOptions.SectionName}:{nameof(EdgeOptions.DatabaseKey)}"] =
+        EdgeDatabaseKey.Resolve(keySource.DatabaseKey, keySource.DatabasePath, keySource.DatabaseKeyPath),
+});
+
 var configured = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
 if (!string.IsNullOrWhiteSpace(configured.DatabaseKey)
     && await EdgeIdentity.ReadEnrolledAsync(configured.DatabasePath, configured.DatabaseKey) is { } enrolled)

@@ -3,9 +3,8 @@ name: retailflow
 # Local development dependencies only (the C4 infrastructure: Postgres, PgBouncer,
 # RabbitMQ, Redis, Object Storage, OTel Collector; plus Seq and Keycloak for dev).
 # The RetailFlow hosts are NOT containerized here on purpose - `dotnet run` against these gives a much
-# faster inner loop than rebuilding images on every change. Containerizing the
-# hosts themselves is a Phase 9 (deployment) concern; see src/RetailFlow.Api/Dockerfile
-# and src/RetailFlow.Worker/Dockerfile, written but unused by this file for now.
+# faster inner loop than rebuilding images on every change. The images (docker/hosts/Dockerfile)
+# run in staging, with deploy/staging/compose.yaml (ADR-0039).
 services:
   postgres:
     image: postgres:16-alpine
@@ -148,6 +147,34 @@ services:
     depends_on:
       - seq
 
+  # Metrics and alerts (ADR-0013): the Collector exposes metrics on :8889, Prometheus keeps
+  # them, Grafana shows the SLI dashboard and evaluates the alerts - the same files staging uses.
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./docker/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090" # http://localhost:9090
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin # dev only
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./docker/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000" # http://localhost:3000
+    depends_on:
+      - prometheus
+
 volumes:
   postgres_data:
   rabbitmq_data:
@@ -155,3 +182,5 @@ volumes:
   seq_data:
   keycloak_data:
   object_storage_data:
+  prometheus_data:
+  grafana_data:

@@ -1,16 +1,16 @@
 # Cronograma — do esqueleto ao PDV completo
 
-> Atualizado em 2026-12-10. Estimativas para **uma pessoa em tempo integral**; são ordens
+> Atualizado em 2026-12-11. Estimativas para **uma pessoa em tempo integral**; são ordens
 > de grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
 > destrava a seguinte.
 
 ## Onde estamos
 
-As fases 1 a 12 estão concluídas e na `main`: venda, resolução no balcão, fiscal, Store
-Edge offline, ERP Connector (SAP validado contra um S/4HANA 2020 real), frota, o varejo
-completo, o design system, o app do caixa, o Admin completo, o fiscal sem credenciais e a
-resiliência que faltava. São 8 hosts e cerca de 520 testes (unitários, integração,
-arquitetura e caos).
+As fases 1 a 12 e a 14 estão concluídas: venda, resolução no balcão, fiscal, Store Edge
+offline, ERP Connector (SAP validado contra um S/4HANA 2020 real), frota, o varejo
+completo, o design system, o app do caixa, o Admin completo, o fiscal sem credenciais, a
+resiliência que faltava e o deploy com staging, CD, segredos e painéis. São 8 hosts e
+cerca de 520 testes (unitários, integração, arquitetura e caos).
 
 O que falta se divide em dois:
 
@@ -18,7 +18,6 @@ O que falta se divide em dois:
 |---|---|---|
 | **Credenciais fiscais** | Certificado A1 (e-CNPJ), CSC e Inscrição Estadual credenciada para NFC-e | o contribuinte - ver [Fase 15](#fase-15--nfc-e-autorizada-de-verdade--quando-houver-as-credenciais) |
 | **SAP em condição de cliente** | NCM nos materiais, serviço de vendas e usuário técnico | o time SAP - [Fase 13](#fase-13--sap-em-condição-de-cliente--depende-do-time-sap) |
-| **Todo o resto** | Imagens, staging, CD, cofre de segredos, painéis | código - [Fase 14](#fase-14--deploy-e-operação--3-a-4-semanas) |
 
 ---
 
@@ -179,13 +178,19 @@ sem internet, porque tudo o que ela chama está na loja.
 - [ ] `ZRETAILFLOW_SALES_SRV`: o serviço que recebe as vendas (desenvolvedor ABAP)
 - [ ] HTTPS no Gateway SAP e usuário técnico com papel mínimo, sem `SAP_ALL`
 
-## Fase 14 — Deploy e operação · 3 a 4 semanas
+## Fase 14 — Deploy e operação · 3 a 4 semanas · **concluída em 2026-12-11**
 
-- [ ] Imagens dos hosts e ambiente de staging de pé; `staging` alinhado ao `dev` por PR
-- [ ] CD: do merge no `staging` ao ambiente, com migrações e rollback
-- [ ] Segredos num cofre (senha do SAP, chave do banco do Edge, A1 quando houver)
-- [ ] Painéis e alertas no Grafana a partir dos SLIs
-- [ ] Documentação: `ARCHITECTURE.md` no estado atual e a tabela de ADRs completa no README
+Staging numa máquina com Docker, escolhido em vez de Kubernetes ou nuvem gerenciada enquanto
+o ambiente for um só ([ADR-0039](ADRs/ADR-0039-deploy-staging-e-segredos.md)).
+
+- [x] Imagens dos hosts (`docker/hosts/Dockerfile`, um para os sete) e ambiente de staging de pé (`deploy/staging`); `staging` alinhado ao `dev` por PR
+- [x] CD: do merge no `staging` ao ambiente: testes, imagens no GHCR, dump do banco, `api --migrate` uma vez por deploy (migrações só de expansão) e rollback automático para a tag anterior quando os hosts não ficam saudáveis; rollback à mão pelo workflow com a tag antiga
+- [x] Segredos fora do repositório e das variáveis de ambiente: um arquivo por chave, montado como Docker secret e lido como configuração (senha do SAP incluída); a chave do banco do Edge gerada no primeiro start e selada com DPAPI. O A1, quando houver, entra do mesmo jeito
+- [x] Painéis e alertas no Grafana a partir dos SLIs: fechamento de venda, contingência, idade do preço, loja sem sincronizar, outbox acumulando e 5xx na nuvem, no dev e no staging
+- [x] Documentação: `ARCHITECTURE.md` no estado atual e a tabela de ADRs completa no README
+
+**Fica para a produção:** TLS e domínio no Gateway, backup fora da máquina, um cofre de
+segredos gerenciado e Loki/Tempo no lugar do Seq.
 
 ## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
 

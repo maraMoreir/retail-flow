@@ -10,10 +10,14 @@ internal sealed class EdgeOptions
     public string DatabasePath { get; init; } = "retailflow-edge.db";
 
     /// <summary>
-    /// SQLCipher key. In a store it comes from the OS-protected secret store (DPAPI on
-    /// Windows), never from appsettings; the configuration value exists for development.
+    /// SQLCipher key. In a store it is empty here: the key lives in <see cref="DatabaseKeyPath"/>,
+    /// sealed with DPAPI on Windows (ADR-0039). A value here is for development, or a
+    /// container that mounts it as a secret file.
     /// </summary>
     public string DatabaseKey { get; init; } = string.Empty;
+
+    /// <summary>Where the sealed key lives; empty means next to the database, as <c>&lt;database&gt;.key</c>.</summary>
+    public string DatabaseKeyPath { get; init; } = string.Empty;
 
     /// <summary>The cloud's API Gateway. The edge talks to nothing else in the cloud.</summary>
     public Uri GatewayUrl { get; init; } = new("http://localhost:5100/");

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# docker compose for staging, on the version deploy.sh put live:
+#   deploy/staging/dc ps        deploy/staging/dc logs -f api        deploy/staging/dc restart workers
+set -euo pipefail
+cd "$(dirname "$0")"
+files=(-f compose.yaml --env-file .env)
+[[ -f compose.erp.yaml ]] && files+=(-f compose.erp.yaml)
+[[ -f .deployed.env ]] && files+=(--env-file .deployed.env)
+exec docker compose "${files[@]}" "$@"

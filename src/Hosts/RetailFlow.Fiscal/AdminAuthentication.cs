@@ -24,7 +24,9 @@ public static class AdminAuthentication
             options.Audience = builder.Configuration["Keycloak:Audience"];
             options.MapInboundClaims = false;
             // Keycloak in dev serves its realm over plain HTTP; never in a real environment.
-            options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            // HTTPS to the issuer, except in development and where it sits on a private network
+            // with the hosts (staging, ADR-0039: Keycloak:RequireHttpsMetadata=false).
+            options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,

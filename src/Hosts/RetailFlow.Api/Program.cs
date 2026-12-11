@@ -35,6 +35,7 @@ Log.Logger = new LoggerConfiguration()
 try
 {
     var builder = WebApplication.CreateBuilder(args);
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -150,7 +151,9 @@ try
             options.Audience = keycloakAudience;
             // Keycloak in dev mode serves its realm over plain HTTP - fine locally,
             // never in a real environment (see docs/SECURITY.md once written).
-            options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            // HTTPS to the issuer, except in development and where it sits on a private network
+            // with the hosts (staging, ADR-0039: Keycloak:RequireHttpsMetadata=false).
+            options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
@@ -172,9 +175,11 @@ try
 
     var app = builder.Build();
 
-    // Dev and tests only. In a real environment migrations are a deploy step, run once,
-    // never raced by every replica on startup.
-    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    // In a real environment migrations are a deploy step, run once before the new version
+    // starts and never raced by every replica: `--migrate` applies them and exits (ADR-0039).
+    // Development and the tests migrate on startup instead.
+    var migrateOnly = args.Contains("--migrate");
+    if (migrateOnly || app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     {
         await app.MigrateModuleSchemasAsync();
     }
@@ -191,6 +196,12 @@ try
         app.Services.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
         app.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName),
         RetailFlow.Api.Tenancy.TenantTables.All);
+
+    if (migrateOnly)
+    {
+        Log.Information("Database migrated; exiting (--migrate)");
+        return;
+    }
 
     if (app.Environment.IsDevelopment())
     {

@@ -1,0 +1,22 @@
+# The ERP the staging network talks to. Copy to compose.erp.yaml on the staging machine
+# (deploy.sh and ./dc pick it up when it exists) and fill in the client. The password is
+# one more secret file, written by a person - secrets.sh does not make it:
+#
+#   (umask 077; printf '%s' '<password>' > "$SECRETS_DIR/Erp__Clients__0__Password")
+#
+# Never put the password in this file, in .env or in an environment variable.
+services:
+  erp-connector:
+    environment:
+      Erp__Clients__0__TenantId: 0196a1d4-0000-7000-8000-000000000001
+      Erp__Clients__0__Adapter: SAP
+      Erp__Clients__0__BaseUrl: https://sap.example.internal:44300/
+      Erp__Clients__0__Username: RETAILFLOW_TEC
+      Erp__Clients__0__Client: "100"
+      Erp__Clients__0__SalesOrganization: "1000"
+      Erp__Clients__0__DistributionChannel: "10"
+    secrets:
+      - { source: erp_password, target: Erp__Clients__0__Password }
+
+secrets:
+  erp_password: { file: "${SECRETS_DIR}/Erp__Clients__0__Password" }

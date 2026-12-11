@@ -1,0 +1,98 @@
+name: CD
+
+# From a merge into staging to the staging machine (ADR-0039):
+#   1. the CI gate (same build and tests) on the merged commit
+#   2. the seven host images, tagged with the commit, pushed to GHCR
+#   3. the deploy bundle copied over SSH and deploy/staging/deploy.sh run there:
+#      database dump, migrations, the new hosts, rollback if they do not come up healthy
+#
+# Rolling back by hand: run this workflow (Actions > CD > Run workflow) with the tag of
+# the version to return to. Images already exist, so only step 3 runs.
+#
+# The deploy step needs, in Settings > Secrets and variables > Actions:
+#   variables  STAGING_HOST, STAGING_USER, STAGING_PATH (where the bundle goes)
+#   secrets    STAGING_SSH_KEY (private key), STAGING_KNOWN_HOSTS (ssh-keyscan output)
+# Without STAGING_HOST the images are still built and pushed; the deploy is skipped.
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to deploy (a short commit sha already built); empty builds this commit
+        required: false
+
+concurrency:
+  group: cd-staging
+  cancel-in-progress: false # never interrupt a deploy halfway
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: ${{ github.event_name == 'push' || inputs.tag == '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: dotnet build RetailFlow.slnx -c Release
+      - run: dotnet test RetailFlow.slnx --no-build -c Release
+
+  images:
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: echo "tag=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the host images
+        env:
+          PUSH: "1"
+          VERSION: 1.0.${{ github.run_number }}
+        run: deploy/build-images.sh "${{ steps.tag.outputs.tag }}" "ghcr.io/${GITHUB_REPOSITORY,,}"
+
+  deploy:
+    needs: images
+    if: ${{ always() && (needs.images.result == 'success' || needs.images.result == 'skipped') && vars.STAGING_HOST != '' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag to deploy
+        id: tag
+        run: echo "tag=${{ inputs.tag || needs.images.outputs.tag }}" >> "$GITHUB_OUTPUT"
+      - name: SSH key
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
+          printf '%s\n' "${{ secrets.STAGING_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Copy the deploy bundle
+        env:
+          TARGET: ${{ vars.STAGING_USER }}@${{ vars.STAGING_HOST }}
+        run: |
+          tar czf bundle.tgz deploy/staging docker/keycloak/realm-export.json docker/otel docker/observability
+          scp -i ~/.ssh/staging bundle.tgz "$TARGET:/tmp/retailflow-bundle.tgz"
+          ssh -i ~/.ssh/staging "$TARGET" "mkdir -p '${{ vars.STAGING_PATH }}' && tar xzf /tmp/retailflow-bundle.tgz -C '${{ vars.STAGING_PATH }}' && rm /tmp/retailflow-bundle.tgz"
+      - name: Deploy
+        env:
+          TARGET: ${{ vars.STAGING_USER }}@${{ vars.STAGING_HOST }}
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | ssh -i ~/.ssh/staging "$TARGET" docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          ssh -i ~/.ssh/staging "$TARGET" "'${{ vars.STAGING_PATH }}/deploy/staging/deploy.sh' '${{ steps.tag.outputs.tag }}'"

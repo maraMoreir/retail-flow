@@ -12,6 +12,7 @@ using Serilog;
 // divergence queue. ASP.NET Core + Worker: the push endpoint is HTTP, the orchestrator
 // is a background service, sales arrive from RabbitMQ.
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)

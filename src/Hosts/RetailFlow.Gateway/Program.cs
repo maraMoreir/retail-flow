@@ -6,6 +6,7 @@ using RetailFlow.Gateway;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
@@ -24,7 +25,9 @@ builder.Services
     {
         options.Authority = builder.Configuration["Keycloak:Authority"];
         options.Audience = builder.Configuration["Keycloak:Audience"];
-        options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+        // HTTPS to the issuer, except in development and where it sits on a private network
+        // with the hosts (staging, ADR-0039: Keycloak:RequireHttpsMetadata=false).
+        options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
     })
     .AddJwtBearer(GatewayPolicies.DeviceScheme, options =>
     {

@@ -148,6 +148,7 @@ inclusive as ruins.
 | [0036](docs/ADRs/ADR-0036-identidade-de-pessoas-keycloak.md) | Identidade de pessoas e back-office: Keycloak validado no Gateway |
 | [0037](docs/ADRs/ADR-0037-niveis-de-degradacao.md) | Níveis de degradação da loja |
 | [0038](docs/ADRs/ADR-0038-operadores-do-caixa-offline.md) | Operadores do caixa: Keycloak como origem, PIN conferido na loja |
+| [0039](docs/ADRs/ADR-0039-deploy-staging-e-segredos.md) | Deploy: staging com Docker, migração como etapa, rollback e segredos em arquivo |
 | [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine como biblioteca de mensageria e mediator |
 
 As notas de implementação antigas 001, 002 e 004 foram substituídas e removidas.
@@ -184,15 +185,18 @@ Tudo abaixo está em uso hoje; as versões estão fixadas em `Directory.Packages
 | **Resiliência** | Polly 8, `Microsoft.Extensions.Http.Resilience` | Retries, timeouts e circuit breakers nas chamadas externas |
 | | FluentValidation 12 | Validação de requisições e mensagens |
 | **Observabilidade** | OpenTelemetry (OTLP) + Collector 0.120 com tail sampling | Um único pipeline para logs, métricas e traces |
-| | Serilog + Seq | Logs estruturados em desenvolvimento |
+| | Prometheus 3 + Grafana 11 | Métricas, o painel de SLIs e os alertas provisionados (dev e staging) |
+| | Serilog + Seq | Logs e traces em desenvolvimento e no staging |
 | | Health checks do ASP.NET Core (Postgres, RabbitMQ, Redis) | Liveness e readiness |
 | **Testes** | xUnit 2.9, `Microsoft.AspNetCore.Mvc.Testing` | Testes unitários e de integração; testes de contrato reproduzem respostas gravadas de ERP e SEFAZ (ADR-0030) |
 | | Testcontainers (PostgreSQL, RabbitMQ, Redis) | Testes de integração contra infraestrutura real |
 | | NetArchTest | Regras de arquitetura: fronteiras de módulo, um host por container |
 | | BenchmarkDotNet | Testes de performance |
 | | `Microsoft.Extensions.TimeProvider.Testing`, coverlet | Relógio controlado, cobertura |
-| **Infraestrutura** | Docker Compose | Dependências locais, mais backup automático do banco |
-| | GitHub Actions | Build, testes e verificação de schema a cada push |
+| **Infraestrutura** | Docker Compose | Dependências locais, mais backup automático do banco; o staging inteiro |
+| | Docker (um Dockerfile para os sete hosts), GHCR | Imagens dos hosts, publicadas pelo CD |
+| | GitHub Actions | CI (build, testes e schema a cada push) e CD da `staging` para o ambiente |
+| | Docker secrets + DPAPI | Segredos do staging em arquivo; a chave do banco do Edge selada no Windows |
 
 ---
 
@@ -299,6 +303,61 @@ Um realm já importado não é reimportado: depois de mudar o `realm-export.json
 Keycloak (`docker compose rm -sf keycloak && docker compose up -d keycloak`) ou aplique a
 mudança pelo console de administração.
 
+O compose de desenvolvimento também sobe a observabilidade:
+
+| Ferramenta | Endereço |
+|---|---|
+| Grafana (painel de SLIs e alertas; admin/admin) | http://localhost:3000 |
+| Prometheus | http://localhost:9090 |
+| Seq (logs e traces) | http://localhost:8081 |
+| RabbitMQ management | http://localhost:15672 |
+| Keycloak | http://localhost:8080 |
+
+## Staging e deploy
+
+O staging roda inteiro numa máquina com Docker: infraestrutura, os sete hosts a partir das
+imagens e a observabilidade ([ADR-0039](docs/ADRs/ADR-0039-deploy-staging-e-segredos.md)).
+Cada merge na branch `staging` passa pelo CD: build e testes, imagens no GHCR com o commit
+como tag e o deploy por SSH.
+
+Na máquina de staging, uma vez:
+
+```bash
+cp deploy/staging/.env.example deploy/staging/.env   # registro, pasta de segredos, portas
+deploy/staging/secrets.sh init                       # gera os segredos; nunca os imprime
+```
+
+O deploy, que o CD roda e que também serve para voltar a uma versão anterior:
+
+```bash
+deploy/staging/deploy.sh <tag>   # dump do banco, api --migrate, hosts novos; rollback se não ficarem saudáveis
+deploy/staging/dc ps             # docker compose na versão que está no ar
+deploy/staging/dc logs -f api
+```
+
+- **Segredos** são arquivos, um por chave, montados como Docker secrets e lidos pelos hosts
+  como configuração. A senha do ERP é escrita por uma pessoa
+  (`deploy/staging/compose.erp.example.yaml`).
+- **Migrações** rodam uma vez por deploy, antes da versão nova, e são só de expansão: a
+  versão anterior continua rodando sobre o schema novo, e é isso que permite o rollback.
+- **Rollback**: automático quando os hosts novos não ficam saudáveis; à mão, rodando o
+  workflow *CD* com a tag anterior ou `deploy.sh <tag-anterior>` na máquina.
+- **Acesso**: só o Gateway escuta para fora (as lojas se conectam nele). Admin, Grafana e Seq
+  ficam em `127.0.0.1`; use um túnel SSH.
+- **O CD precisa**, em *Settings > Secrets and variables > Actions*, das variáveis
+  `STAGING_HOST`, `STAGING_USER` e `STAGING_PATH` e dos segredos `STAGING_SSH_KEY` e
+  `STAGING_KNOWN_HOSTS`. Sem `STAGING_HOST`, as imagens são publicadas e o deploy é pulado.
+
+<img src="docs/telas/grafana-slis.jpg" alt="Painel de SLIs no Grafana" width="800">
+
+**Painel de SLIs no Grafana**: fechamento de venda, contingência, sincronização, backlog do
+outbox, idade do preço e erros da nuvem, por loja. Os alertas do mesmo nome estão em
+*Alerting*; aponte o *contact point* para e-mail, Teams ou um webhook.
+
+No Store Edge, a chave do banco não fica mais na configuração: no primeiro start ele a gera
+e guarda ao lado do banco (`<banco>.key`), selada com DPAPI no Windows. O backup da loja
+precisa levar os dois arquivos juntos.
+
 ## Multi-tenant
 
 Cada linha de negócio na cloud carrega `tenant_id`, e o tenant vem do claim `tenant` do
@@ -386,9 +445,16 @@ tests/
   RetailFlow.ChaosTests          ADR-0030: falhas de link injetadas no socket por um proxy TCP
                                  (reset, blackhole, resposta perdida/cortada), SQLITE_BUSY
   RetailFlow.PerformanceTests
-docker/                          realm do Keycloak, config do OTel Collector
+deploy/
+  build-images.sh                as imagens dos sete hosts (PUSH=1 publica)
+  staging/                       compose do staging, deploy.sh, secrets.sh, dc (ADR-0039)
+docker/
+  hosts/Dockerfile               um Dockerfile para todos os hosts da nuvem
+  keycloak/                      realm (segredos de client como placeholders)
+  otel/                          config do OTel Collector
+  observability/                 Prometheus, e o painel e os alertas do Grafana
 docker-compose.yml               Postgres, PgBouncer, RabbitMQ, Redis, Object Storage (S3),
-                                 OTel Collector, Seq, Keycloak
+                                 OTel Collector, Prometheus, Grafana, Seq, Keycloak
 docs/
   ARCHITECTURE.md
   ADRs/                          registros de decisão
@@ -402,7 +468,7 @@ docs/
 | Branch | Contém | Como recebe mudanças |
 |---|---|---|
 | `main` | README, estrutura do projeto e documentação | Documentação entra direto |
-| `staging` | Homologação | Pull request a partir de `dev` |
+| `staging` | Homologação; cada merge vai para o ambiente de staging pelo CD | Pull request a partir de `dev` |
 | `dev` | Integração — todo o código | Branches de feature |
 
 Código nunca entra direto na `main`: passa antes por um pull request de `dev` para
@@ -414,11 +480,16 @@ Código nunca entra direto na `main`: passa antes por um pull request de `dev` p
 
 Fase a fase, do esqueleto a um PDV completo: [docs/CRONOGRAMA.md](docs/CRONOGRAMA.md).
 
-Concluídas e na `main`: as fases 1 a 7 (venda, resolução no balcão, fiscal, o Store Edge
+Concluídas: as fases 1 a 7 (venda, resolução no balcão, fiscal, o Store Edge
 offline, o ERP Connector com SAP validado contra um S/4HANA 2020 real, frota e o restante
 do varejo, incluindo LGPD), o design system e o Admin renovado (8), o app do caixa (9), o
-Admin completo (10), o fiscal sem credenciais (11), a resiliência que faltava (12) e a
-etapa 1 do multi-tenant.
+Admin completo (10), o fiscal sem credenciais (11), a resiliência que faltava (12), o deploy
+e a operação (14) e a etapa 1 do multi-tenant.
+
+A fase 14 levou o RetailFlow para fora da máquina de desenvolvimento: uma imagem por host,
+um staging inteiro numa máquina com Docker, CD a partir da branch `staging` com migração
+como etapa e rollback automático, segredos em arquivo (e a chave do banco do Edge selada
+com DPAPI) e o painel de SLIs com alertas no Grafana (ADR-0039).
 
 A fase 9 fechou o app do caixa: operadores vindos do Keycloak, com PIN definido no Admin e
 conferido pela loja sem internet, e a tela que bloqueia sozinha (ADR-0038); cupom impresso
@@ -432,7 +503,8 @@ venda nova sem deixar nada pela metade; relógio da loja desajustado aparece no 
 Também entraram a recusa explícita de cupom de outra loja, o expurgo de devoluções e
 sessões de caixa antigas no Edge e clientes no Protheus e no Sankhya.
 
-A seguir: SAP em condições de cliente (13) e implantação (14). A autorização real de NFC-e vem por último: ela exige o certificado A1
+A seguir: SAP em condições de cliente (13), que depende do time SAP. A autorização real de
+NFC-e vem por último: ela exige o certificado A1
 do contribuinte, o CSC e uma inscrição estadual habilitada para NFC-e, que nenhum código
 substitui.
 
