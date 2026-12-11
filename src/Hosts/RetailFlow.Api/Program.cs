@@ -84,6 +84,11 @@ try
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.NetworkHealth>();
+    var directory = builder.Configuration.GetSection("Keycloak").Get<RetailFlow.Api.Operators.OperatorDirectorySettings>() ?? new RetailFlow.Api.Operators.OperatorDirectorySettings();
+    builder.Services.AddSingleton(directory);
+    builder.Services.AddHttpClient(RetailFlow.Api.Operators.KeycloakOperatorSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddSingleton<RetailFlow.Api.Operators.IOperatorSource, RetailFlow.Api.Operators.KeycloakOperatorSource>();
+    builder.Services.AddSingleton<RetailFlow.Api.Operators.OperatorPins>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
@@ -177,6 +182,7 @@ try
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.StoreDirectory>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.NetworkHealth>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Operators.OperatorPins>().EnsureSchemaAsync();
 
     // Row-level security on every tenant table this host owns (ADR-0014). Partitions are
     // reached through their parent, whose policy applies; they get one too, so a direct
@@ -209,6 +215,7 @@ try
     app.MapDayAuditEndpoints();
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     RetailFlow.Api.Returns.OwedRefundEndpoints.MapOwedRefundEndpoints(app);
+    RetailFlow.Api.Operators.OperatorEndpoints.MapOperatorEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
     RetailFlow.Api.Catalog.CatalogAdminEndpoints.MapCatalogAdminEndpoints(app);

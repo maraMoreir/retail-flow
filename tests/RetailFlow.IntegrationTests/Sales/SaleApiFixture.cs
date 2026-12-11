@@ -91,6 +91,9 @@ public sealed class SaleApiFixture : IAsyncLifetime
         Password = "integration-only-app-role",
     }.ConnectionString;
 
+    /// <summary>Keycloak's operator directory, as the tests set it (ADR-0038).</summary>
+    public TestOperatorSource Operators { get; } = new();
+
     /// <summary>The running host's services - to publish on its bus as another container would.</summary>
     public IServiceProvider Services => _factory.Services;
 
@@ -111,6 +114,7 @@ public sealed class SaleApiFixture : IAsyncLifetime
             builder.UseSetting("Database:MigrateOnStartup", "true");
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<RetailFlow.Api.Operators.IOperatorSource>(Operators);
                 services.AddAuthentication(TestDevice.Name)
                     .AddScheme<AuthenticationSchemeOptions, TestDevice>(TestDevice.Name, _ => { });
                 services.PostConfigure<AuthenticationOptions>(o =>
@@ -203,4 +207,13 @@ internal static class HttpExtensions
         request.Headers.Add("Idempotency-Key", key.ToString());
         return client.SendAsync(request);
     }
+}
+
+/// <summary>Stands in for Keycloak's admin API: whoever the test puts here is in the realm.</summary>
+public sealed class TestOperatorSource : RetailFlow.Api.Operators.IOperatorSource
+{
+    public List<RetailFlow.Api.Operators.OperatorRecord> People { get; } = [];
+
+    public Task<IReadOnlyList<RetailFlow.Api.Operators.OperatorRecord>> ListAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RetailFlow.Api.Operators.OperatorRecord>>([.. People]);
 }
