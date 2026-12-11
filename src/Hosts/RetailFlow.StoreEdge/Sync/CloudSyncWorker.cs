@@ -82,6 +82,7 @@ internal sealed partial class CloudSyncWorker(
     public async Task<bool> PullOperatorsAsync(CancellationToken cancellationToken = default)
     {
         if (operators is null) return false;
+        _rosterDue = time.GetUtcNow().AddMinutes(1); // a failed pull is retried in a minute, not every cycle
         using var response = await httpClients.CreateClient(HttpClientName).GetAsync(new Uri(OperatorsPath, UriKind.Relative), cancellationToken);
         if (!response.IsSuccessStatusCode) return false;
 

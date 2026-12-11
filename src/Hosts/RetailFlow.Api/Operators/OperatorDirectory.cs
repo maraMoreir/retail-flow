@@ -56,6 +56,11 @@ internal sealed class KeycloakOperatorSource(IHttpClientFactory clients, Operato
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using var response = await http.SendAsync(request, cancellationToken);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound) continue; // the realm does not have this role yet
+            if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+            {
+                _token = null; // roles granted after the token was issued only show up in a new one
+            }
+
             response.EnsureSuccessStatusCode();
 
             foreach (var user in await response.Content.ReadFromJsonAsync<List<KeycloakUser>>(cancellationToken) ?? [])

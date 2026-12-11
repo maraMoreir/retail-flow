@@ -32,8 +32,9 @@ internal sealed record OperatorVerdict(OperatorCheck Check, EdgeOperator? Operat
 /// <summary>
 /// The store's copy of who may work its tills, checked without internet (ADR-0038): the
 /// cloud's roster replaced whole on each sync, the PIN checked against its PBKDF2 hash, and
-/// five wrong PINs in a row lock that matrícula for five minutes. Once a roster has
-/// arrived, the store never goes back to matrícula alone.
+/// five wrong PINs in a row lock that matrícula for five minutes. Once a roster with
+/// someone on it has arrived, the store never goes back to matrícula alone; an empty one
+/// before that (a network that set no PIN yet) changes nothing, or nobody could open a till.
 /// </summary>
 internal sealed class OperatorRoster(LocalDatabase database, TimeProvider time)
 {
@@ -51,6 +52,8 @@ internal sealed class OperatorRoster(LocalDatabase database, TimeProvider time)
     public async Task ReplaceAsync(IReadOnlyList<RosterEntry> roster, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(roster);
+        if (roster.Count == 0 && !await IsEnforcedAsync(ct)) return;
+
         await using var connection = await database.OpenAsync(ct);
         await using var tx = connection.BeginTransaction();
         await using (var clear = connection.CreateCommand())

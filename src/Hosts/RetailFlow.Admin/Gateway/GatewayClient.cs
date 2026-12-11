@@ -8,6 +8,9 @@ public sealed record DeviceRow(
     Guid Id, Guid Store, string Status, string Ring, string? Version, string UpdateStatus, DateTimeOffset? LastSeen,
     string? CertificateThumbprint, DateTimeOffset? CertificateNotAfter, string? CertificateStage, bool Silent, IReadOnlyList<string> Alerts);
 
+/// <summary>Someone who may work a till (ADR-0038): from Keycloak, with whether the till PIN is set.</summary>
+public sealed record OperatorRow(Guid Id, string Username, string Name, string? Matricula, IReadOnlyList<string> Roles, bool HasPin, DateTimeOffset? PinUpdatedAt);
+
 /// <summary>A return's card or Pix refund the acquirer did not confirm at the counter: the customer is still owed it.</summary>
 public sealed record OwedRefundRow(Guid TransactionId, DateOnly BusinessDate, Guid ReturnId, Guid? StoreId, Guid? SaleId, string Method, decimal Amount, DateTimeOffset RecordedAt);
 
@@ -273,6 +276,23 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
     {
         if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict
             or System.Net.HttpStatusCode.UnprocessableEntity or System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<OperatorRow>> OperatorsAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<OperatorRow>>("api/admin/v1/operators", ct) ?? [];
+
+    public async Task SetPinAsync(Guid user, string pin, CancellationToken ct = default)
+    {
+        using var response = await http.PutAsJsonAsync($"api/admin/v1/operators/{user}/pin", new { pin }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
         {
             var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
             throw new GatewayRefusalException(

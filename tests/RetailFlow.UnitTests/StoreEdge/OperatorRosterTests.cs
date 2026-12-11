@@ -45,6 +45,8 @@ public sealed class OperatorRosterTests : IAsyncLifetime
     public async Task BeforeTheFirstRoster_TheTillGoesOnByMatriculaAlone_AndAfterItThereIsNoWayBack()
     {
         Assert.Equal(OperatorCheck.NoRoster, (await _roster.VerifyAsync("1001", null)).Check);
+        await _roster.ReplaceAsync([]); // a network that set no PIN yet
+        Assert.Equal(OperatorCheck.NoRoster, (await _roster.VerifyAsync("1001", null)).Check);
 
         await ReceiveRosterAsync();
         await _roster.ReplaceAsync([]);

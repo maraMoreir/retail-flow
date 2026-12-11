@@ -90,7 +90,10 @@ function lerSessao() {
 function gravarSessao(s) {
     estado.sessao = s;
     if (s) localStorage.setItem(SESSAO, JSON.stringify(s));
-    else localStorage.removeItem(SESSAO);
+    else {
+        localStorage.removeItem(SESSAO);
+        localStorage.removeItem('rf.caixa.bloqueado'); // a closed till has nothing to lock
+    }
 }
 
 function escapar(t) {
@@ -112,6 +115,9 @@ function explicar(r) {
         'sales.unpriced': 'Item sem preço vigente nesta loja. Chame o gerente.',
         'sales.not_in_replica': 'Produto ainda não liberado para venda nesta loja: falta a classificação fiscal (NCM) no ERP.',
         'cashier.register_busy': 'Este caixa já está aberto.',
+        'operators.invalid': 'Matrícula ou PIN não conferem.',
+        'operators.locked': 'PIN errado vezes demais: esta matrícula está travada por 5 minutos.',
+        'operators.not_allowed': 'Esta pessoa não pode autorizar: precisa ser gerente.',
         'sales.duplicate_transaction': 'Esta venda já foi registrada.',
         'returns.sale_not_found': 'Venda não encontrada neste servidor. Confira a chave; compras de outra loja são devolvidas pela retaguarda.',
         'payments.capture_reversed': 'Esta cobrança no cartão ficou tempo demais sem venda e já foi estornada ao cliente. Passe o cartão de novo.',
@@ -171,8 +177,9 @@ const telaAtual = () => ['abertura', 'venda', 'recibo'].find((id) => !$(id).hidd
 
 function desenharTopo() {
     const s = estado.sessao;
+    $('bloquear').hidden = !s;
     $('contexto').innerHTML = s
-        ? `Caixa <strong>${escapar(s.registerId)}</strong> · Operador <strong>${escapar(s.operador)}</strong> · Dia ${s.businessDate.split('-').reverse().join('/')}`
+        ? `Caixa <strong>${escapar(s.registerId)}</strong> · Operador <strong>${escapar(s.nome ?? s.operador)}</strong> · Dia ${s.businessDate.split('-').reverse().join('/')}`
         : 'Caixa fechado';
 
     const n = nivelDaLoja();
@@ -303,18 +310,27 @@ async function abrirCaixa(ev) {
     ev.preventDefault();
     const registerId = $('ab-caixa').value.trim().toUpperCase();
     const operador = $('ab-operador').value.trim();
+    const pin = $('ab-pin').value.trim();
     const fundo = lerDecimal($('ab-fundo').value);
     if (!registerId || !operador || fundo === null || fundo < 0) {
         aviso('Preencha caixa, operador e o fundo de troco (pode ser 0).', 'erro');
         return;
     }
 
-    const sessao = { sessionId: novoId(), registerId, operador, operatorId: idDaMatricula(operador), businessDate: hoje() };
+    const pessoa = await conferirPessoa(operador, pin);
+    if (pessoa.erro) {
+        aviso(pessoa.erro, 'erro');
+        $('ab-pin').value = '';
+        $('ab-pin').focus();
+        return;
+    }
+
+    const sessao = { sessionId: novoId(), registerId, operador, nome: pessoa.nome, operatorId: pessoa.operatorId, businessDate: hoje() };
     const r = await api('POST', '/cash-sessions', {
-        sessionId: sessao.sessionId, registerId, operatorId: sessao.operatorId, businessDate: sessao.businessDate, openingFloat: centavos(fundo),
+        sessionId: sessao.sessionId, registerId, operatorId: sessao.operatorId, businessDate: sessao.businessDate, openingFloat: centavos(fundo), pin,
     });
     if (!r.ok) {
-        if (r.problem?.title === 'cashier.register_busy') await retomar(registerId, operador);
+        if (r.problem?.title === 'cashier.register_busy') await retomar(registerId, operador, pessoa);
         else aviso(explicar(r), 'erro');
         return;
     }
@@ -331,25 +347,78 @@ async function abrirCaixa(ev) {
  * browser). Only the operator who opened it may take it back: another badge is the
  * "lock between operators" - they close it, then open their own.
  */
-async function retomar(registerId, operador) {
+async function retomar(registerId, operador, pessoa) {
     const r = await api('GET', `/registers/${encodeURIComponent(registerId)}/session`);
     if (!r.ok) {
         aviso(explicar(r), 'erro');
         return;
     }
 
-    if (r.data.operatorId !== idDaMatricula(operador)) {
+    if (r.data.operatorId !== pessoa.operatorId) {
         aviso(`O caixa ${registerId} está aberto por outro operador. Ele precisa fechar o caixa antes.`, 'erro');
         return;
     }
 
     localStorage.setItem('rf.caixa.ultimo', registerId);
-    gravarSessao({ sessionId: r.data.sessionId, registerId, operador, operatorId: r.data.operatorId, businessDate: r.data.businessDate });
+    gravarSessao({ sessionId: r.data.sessionId, registerId, operador, nome: pessoa.nome, operatorId: r.data.operatorId, businessDate: r.data.businessDate });
     $('form-abertura').reset();
     aviso(r.data.status === 'closing'
         ? `Caixa ${registerId} retomado. O fechamento já tinha começado: termine com F10.`
         : `Caixa ${registerId} retomado - ele já estava aberto.`);
     novaVenda();
+}
+
+/**
+ * Matrícula and PIN checked by the store's server against the roster (ADR-0038). A store
+ * that never received a roster answers no_roster, and the till goes on by matrícula alone.
+ */
+async function conferirPessoa(matricula, pin, papel = null) {
+    const r = await api('POST', '/operators/verify', { matricula: matricula.trim(), pin: pin.trim(), role: papel });
+    if (r.ok) return { operatorId: r.data.operatorId, nome: r.data.name, pin: pin.trim() };
+    if (r.problem?.title === 'operators.no_roster') return { operatorId: idDaMatricula(matricula), nome: null, pin: null, semLista: true };
+    return { erro: explicar(r) };
+}
+
+// --- screen lock (ADR-0038) ------------------------------------------------------------
+
+const BLOQUEIO = 'rf.caixa.bloqueado';
+const INATIVIDADE_MS = 5 * 60 * 1000;
+let ultimoUso = Date.now();
+
+function bloquear() {
+    if (!estado.sessao || $('bloqueio').open) return;
+    localStorage.setItem(BLOQUEIO, '1');
+    const s = estado.sessao;
+    $('bloq-texto').textContent = `Caixa ${s.registerId} · operador ${s.nome ?? s.operador}. Digite o PIN para continuar; um gerente também pode destravar.`;
+    $('bloq-matricula').value = s.operador;
+    $('bloq-pin').value = '';
+    $('bloq-erro').textContent = '';
+    $('bloqueio').showModal();
+    $('bloq-pin').focus();
+}
+
+async function destravar(ev) {
+    ev.preventDefault();
+    const s = estado.sessao;
+    const matricula = $('bloq-matricula').value.trim();
+    const proprio = matricula === s.operador;
+    const pessoa = await conferirPessoa(matricula, $('bloq-pin').value, proprio ? null : 'manager');
+    if (pessoa.erro || (pessoa.semLista && !proprio)) {
+        $('bloq-erro').textContent = pessoa.erro ?? 'Sem a lista de operadores, só o próprio operador destrava.';
+        $('bloq-pin').value = '';
+        $('bloq-pin').focus();
+        return;
+    }
+    // A till opened before the store had its roster carries the matrícula-only id: same person, still theirs.
+    if (proprio && !pessoa.semLista && pessoa.operatorId !== s.operatorId && s.operatorId !== idDaMatricula(matricula)) {
+        $('bloq-erro').textContent = 'Esta matrícula não é a de quem abriu o caixa.';
+        return;
+    }
+
+    localStorage.removeItem(BLOQUEIO);
+    ultimoUso = Date.now();
+    $('bloqueio').close();
+    if (telaAtual() === 'venda') $('entrada').focus();
 }
 
 /** A session remembered by this browser that the Edge no longer has open goes back to the opening screen. */
@@ -827,7 +896,7 @@ function pedidoDeDevolucao() {
     return {
         pedido: {
             returnId: d.returnId, saleId: d.venda.saleId, registerId: estado.sessao.registerId,
-            items: itens, approvedBy: d.approvedBy, consumer,
+            items: itens, approvedBy: d.approvedBy, approverPin: d.approverPin ?? null, consumer,
         },
     };
 }
@@ -844,12 +913,16 @@ async function preverDevolucao() {
         const autoriza = await perguntar({
             titulo: 'Autorização do gerente',
             texto: `Devoluções acima de ${moeda.format(estado.devolucao.venda.approvalLimit)} precisam de outra pessoa autorizando.`,
-            campos: [{ id: 'matricula', rotulo: 'Matrícula do gerente', tipo: 'decimal' }],
+            campos: [{ id: 'matricula', rotulo: 'Matrícula do gerente', tipo: 'decimal' }, { id: 'pin', rotulo: 'PIN do gerente', tipo: 'pin' }],
             validar: (v) => !v.matricula.trim() ? 'Informe a matrícula.' : v.matricula.trim() === estado.sessao.operador ? 'O gerente não pode ser o próprio operador.' : null,
         });
         if (!autoriza) { $('dev-erro').textContent = 'Devolução não autorizada.'; return null; }
-        estado.devolucao.approvedBy = idDaMatricula(autoriza.matricula.trim());
+        const gerente = await conferirPessoa(autoriza.matricula, autoriza.pin, 'manager');
+        if (gerente.erro) { $('dev-erro').textContent = gerente.erro; return null; }
+        estado.devolucao.approvedBy = gerente.operatorId;
+        estado.devolucao.approverPin = gerente.pin;
         montado.pedido.approvedBy = estado.devolucao.approvedBy;
+        montado.pedido.approverPin = estado.devolucao.approverPin;
         r = await api('POST', '/returns/preview', montado.pedido);
     }
     if (!r.ok) { $('dev-erro').textContent = explicar(r); return null; }
@@ -964,6 +1037,7 @@ async function movimento() {
             { id: 'valor', rotulo: 'Valor (R$)', tipo: 'decimal' },
             { id: 'motivo', rotulo: 'Motivo', valor: '' },
             { id: 'autoriza', rotulo: 'Matrícula de quem autoriza', tipo: 'decimal' },
+            { id: 'pin', rotulo: 'PIN de quem autoriza', tipo: 'pin' },
         ],
         validar: (v) => {
             if (!(lerDecimal(v.valor) > 0)) return 'Informe o valor.';
@@ -976,11 +1050,17 @@ async function movimento() {
     if (!r) return;
 
     const sangria = r.tipo.startsWith('Sangria');
+    const autoriza = await conferirPessoa(r.autoriza, r.pin, 'manager');
+    if (autoriza.erro) {
+        aviso(autoriza.erro, 'erro');
+        return;
+    }
     const resposta = await api('POST', `/cash-sessions/${estado.sessao.sessionId}/movements`, {
         kind: sangria ? 'withdrawal' : 'supply',
         amount: centavos(lerDecimal(r.valor)),
         reason: r.motivo.trim(),
-        authorizedBy: idDaMatricula(r.autoriza),
+        authorizedBy: autoriza.operatorId,
+        authorizerPin: autoriza.pin,
     });
     if (!resposta.ok) {
         aviso(explicar(resposta), 'erro');
@@ -1108,7 +1188,7 @@ function perguntar({ titulo, texto = '', campos, ok = 'Confirmar', perigo = fals
     $('perg-ok').className = perigo ? 'perigo' : 'primario';
     $('perg-campos').innerHTML = campos.map((c) => c.opcoes
         ? `<label>${escapar(c.rotulo)}<select data-id="${c.id}">${c.opcoes.map((o) => `<option>${escapar(o)}</option>`).join('')}</select></label>`
-        : `<label>${escapar(c.rotulo)}<input data-id="${c.id}" value="${escapar(c.valor ?? '')}" ${c.tipo === 'decimal' ? 'inputmode="decimal"' : ''} /></label>`).join('');
+        : `<label>${escapar(c.rotulo)}<input data-id="${c.id}" value="${escapar(c.valor ?? '')}" ${c.tipo === 'decimal' ? 'inputmode="decimal"' : ''}${c.tipo === 'pin' ? ' type="password" inputmode="numeric" maxlength="8" autocomplete="off"' : ''} /></label>`).join('');
 
     return new Promise((resolve) => {
         const terminar = (valor) => {
@@ -1140,6 +1220,7 @@ function perguntar({ titulo, texto = '', campos, ok = 'Confirmar', perigo = fals
 document.addEventListener('keydown', (e) => {
     // Function keys belong to the till: never reload the page or open the browser's search.
     if (/^F\d+$/.test(e.key)) e.preventDefault();
+    if ($('bloqueio').open) return;
 
     if ($('pagamento').open) {
         if (e.key === 'F4') finalizar();
@@ -1242,3 +1323,11 @@ relogio();
 setInterval(relogio, 30000);
 mostrar(estado.sessao ? 'venda' : 'abertura');
 if (estado.sessao) { novaVenda(); conferirSessao(); }
+
+// Idle for five minutes with a till open: the screen locks (ADR-0038). A reload does not unlock it.
+for (const evento of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(evento, () => { ultimoUso = Date.now(); }, { capture: true, passive: true });
+setInterval(() => { if (estado.sessao && Date.now() - ultimoUso > INATIVIDADE_MS) bloquear(); }, 15000);
+$('form-bloqueio').addEventListener('submit', destravar);
+$('bloqueio').addEventListener('cancel', (e) => e.preventDefault());
+$('bloquear').addEventListener('click', bloquear);
+if (estado.sessao && localStorage.getItem(BLOQUEIO)) bloquear();

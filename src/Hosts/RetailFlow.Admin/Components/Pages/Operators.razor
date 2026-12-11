@@ -1,0 +1,150 @@
+@page "/operadores"
+@inject GatewayClient Gateway
+
+<PageTitle>Operadores · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Operadores</h1>
+        <p>Quem pode trabalhar no caixa. A pessoa, o papel e a matrícula vêm do Keycloak; aqui você define o PIN que ela digita no caixa. A loja confere matrícula e PIN sem internet, e a lista chega a ela em até 5 minutos.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_saved is not null)
+{
+    <div class="sucesso" role="status"><div><span>@_saved</span></div></div>
+}
+
+@if (_operators is not null)
+{
+    <section class="painel" aria-labelledby="operadores-titulo">
+        <div class="painel-topo">
+            <h2 id="operadores-titulo">No Keycloak</h2>
+            <span class="suave">@Rotulos.Plural(_operators.Count, "pessoa", "pessoas") · @Rotulos.Plural(_operators.Count(o => o.HasPin && o.Matricula is not null), "pode entrar no caixa", "podem entrar no caixa")</span>
+        </div>
+
+        @if (_operators.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Ninguém com papel de caixa.</strong>
+                <p>No Keycloak, dê o papel <code>operator</code> (ou <code>manager</code>) e a matrícula a quem vai operar.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Pessoa</th><th>Matrícula</th><th>Papel</th><th>Situação</th><th>PIN do caixa</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var o in _operators)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@o.Name</strong>
+                                    <span class="secundario">@o.Username</span>
+                                </td>
+                                <td>@(o.Matricula ?? "—")</td>
+                                <td>@(o.Roles.Contains("manager") ? "Gerente" : "Operador")</td>
+                                <td>
+                                    <Etiqueta Rotulo="@Situacao(o)" />
+                                    @if (o.PinUpdatedAt is { } at)
+                                    {
+                                        <span class="secundario">PIN de @at.ToLocalTime().ToString("dd/MM/yyyy", Rotulos.PtBr)</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (o.Matricula is null)
+                                    {
+                                        <span class="suave">Falta a matrícula no Keycloak</span>
+                                    }
+                                    else
+                                    {
+                                        <div class="acoes">
+                                            <label>
+                                                <span class="sr-only">Novo PIN de @o.Name</span>
+                                                <input type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"
+                                                       @bind="_pins[o.Id]" @bind:event="oninput" placeholder="4 a 8 dígitos" size="10" />
+                                            </label>
+                                            <button @onclick="() => SaveAsync(o)" disabled="@(string.IsNullOrWhiteSpace(_pins.GetValueOrDefault(o.Id)))">
+                                                @(o.HasPin ? "Trocar PIN" : "Definir PIN")
+                                            </button>
+                                        </div>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+else if (_error is null)
+{
+    <p class="carregando">Lendo os operadores…</p>
+}
+
+@code {
+    private IReadOnlyList<OperatorRow>? _operators;
+    private readonly Dictionary<Guid, string?> _pins = [];
+    private string? _error;
+    private string? _saved;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _operators = await Gateway.OperatorsAsync();
+            foreach (var o in _operators) _pins.TryAdd(o.Id, null);
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = ex.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable
+                ? "O Keycloak não respondeu. As lojas continuam conferindo o PIN com a última lista que receberam."
+                : $"O Gateway não respondeu ou recusou a chamada ({ex.Message}).";
+        }
+    }
+
+    private async Task SaveAsync(OperatorRow o)
+    {
+        _saved = null;
+        try
+        {
+            await Gateway.SetPinAsync(o.Id, _pins[o.Id]!.Trim());
+            _pins[o.Id] = null;
+            _saved = $"PIN de {o.Name} salvo. As lojas recebem em até 5 minutos.";
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code switch
+            {
+                "operators.weak_pin" => "PIN fraco: use de 4 a 8 dígitos, sem repetir o mesmo número e sem sequência como 1234.",
+                "operators.no_matricula" => $"{o.Name} não tem matrícula no Keycloak. Cadastre lá primeiro.",
+                _ => ex.Message,
+            };
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O PIN não foi salvo ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private static Rotulo Situacao(OperatorRow o) =>
+        o.Matricula is null ? Rotulo.Atencao("Sem matrícula")
+        : o.HasPin ? Rotulo.Ok("Pode entrar")
+        : Rotulo.Atencao("Sem PIN");
+}

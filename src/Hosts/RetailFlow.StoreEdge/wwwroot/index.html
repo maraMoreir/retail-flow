@@ -11,6 +11,7 @@
         <div class="marca">RetailFlow <span>Caixa</span></div>
         <div class="contexto" id="contexto"></div>
         <div class="situacao" id="situacao" role="status" aria-live="polite"></div>
+        <button type="button" class="bloquear" id="bloquear" hidden title="Trava a tela; o carrinho fica como está">Bloquear</button>
         <div class="relogio" id="relogio"></div>
     </header>
 
@@ -25,6 +26,9 @@
                 </label>
                 <label>Operador (matrícula)
                     <input id="ab-operador" required maxlength="20" placeholder="1001" inputmode="numeric" />
+                </label>
+                <label>PIN
+                    <input id="ab-pin" type="password" maxlength="8" inputmode="numeric" autocomplete="off" placeholder="definido na retaguarda" />
                 </label>
                 <label>Fundo de troco (R$)
                     <input id="ab-fundo" required inputmode="decimal" placeholder="100,00" />
@@ -181,6 +185,24 @@
     </dialog>
 
     <!-- Pergunta genérica (motivo, peso, autorização) -->
+    <!-- Tela bloqueada (ADR-0038): só o operador do caixa ou um gerente destrava -->
+    <dialog id="bloqueio" aria-labelledby="bloq-titulo">
+        <form id="form-bloqueio" autocomplete="off">
+            <h2 id="bloq-titulo">Caixa bloqueado</h2>
+            <p class="suave" id="bloq-texto"></p>
+            <label>Matrícula
+                <input id="bloq-matricula" inputmode="numeric" maxlength="20" />
+            </label>
+            <label>PIN
+                <input id="bloq-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="off" />
+            </label>
+            <p class="erro-inline" id="bloq-erro" role="alert"></p>
+            <div class="rodape">
+                <button type="submit" class="primario">Destravar</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog id="pergunta" aria-labelledby="perg-titulo">
         <form method="dialog" id="form-pergunta" autocomplete="off">
             <h2 id="perg-titulo"></h2>
