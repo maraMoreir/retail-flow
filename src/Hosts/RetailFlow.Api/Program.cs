@@ -151,7 +151,9 @@ try
             options.Audience = keycloakAudience;
             // Keycloak in dev mode serves its realm over plain HTTP - fine locally,
             // never in a real environment (see docs/SECURITY.md once written).
-            options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            // HTTPS to the issuer, except in development and where it sits on a private network
+            // with the hosts (staging, ADR-0039: Keycloak:RequireHttpsMetadata=false).
+            options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,

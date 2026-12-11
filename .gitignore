@@ -29,6 +29,10 @@ appsettings.*.local.json
 *.local.json
 .env
 .env.*
+!.env.example
+
+## Staging deploy state (deploy/staging/deploy.sh)
+deploy/staging/.deployed.env
 
 ## Docker / local data volumes
 docker/data/
@@ -59,3 +63,4 @@ telemetry-buffer/
 
 # Development database dumps (docker-compose postgres-backup)
 .backups/
+deploy/staging/compose.erp.yaml
