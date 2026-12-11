@@ -1,7 +1,6 @@
 # ADR-0013 — Telemetria única via OTLP; Seq apenas em desenvolvimento
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-11
 ## Contexto
 
 Usar OpenTelemetry, Prometheus, Grafana e Seq lado a lado significa três interfaces distintas durante um incidente: Seq para logs,
@@ -112,3 +111,17 @@ deve ser sobre o segundo grupo.
   rótulo é um antipadrão. `store.id` como rótulo é aceitável; `sale.id` **não** — tem que
   ser conteúdo estruturado da linha, não rótulo.
 - Buffer de telemetria no Edge consome disco na loja e precisa de limite com descarte.
+
+## Revisão 2026-12-11 — métricas no Grafana; logs e traces ainda no Seq
+
+O primeiro backend de métricas entrou com o [ADR-0039](ADR-0039-deploy-staging-e-segredos.md):
+o Collector expõe as métricas em formato Prometheus, com os atributos de recurso como labels
+(`service_name`, `store_id`), e o Grafana sobe com o painel *RetailFlow — SLIs da loja e da
+nuvem* e seis alertas provisionados (fechamento de venda lento, contingência alta, preço
+desatualizado, loja sem sincronizar, outbox acumulando, 5xx na nuvem). Vale no
+desenvolvimento e no staging.
+
+Logs e traces continuam indo para o Seq, também no staging: Loki e Tempo ficam para quando
+houver produção. Até lá, um incidente usa duas telas (Grafana para o sinal, Seq para o
+detalhe), que é o custo que esta ADR queria evitar e que aceitamos enquanto o ambiente for
+um só.
