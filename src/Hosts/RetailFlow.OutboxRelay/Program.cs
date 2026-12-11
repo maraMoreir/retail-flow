@@ -12,6 +12,7 @@ using Serilog;
 //
 // It references no module: it moves envelopes, it does not interpret them.
 var builder = Host.CreateApplicationBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Services.AddSerilog(configuration => configuration
     .ReadFrom.Configuration(builder.Configuration)

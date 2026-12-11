@@ -12,6 +12,7 @@ using Serilog;
 // contingency; the store sends the authorised XML here to be archived.
 // Still to land per docs/CRONOGRAMA.md: the SEFAZ reconciliation checks.
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
