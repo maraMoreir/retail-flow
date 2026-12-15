@@ -176,6 +176,7 @@ try
     // this host owns the migrations; --migrate runs it once too, so a deploy never leaves
     // the coming month without its partition.
     builder.Services.AddPartitionMaintenance(builder.Configuration);
+    RetailFlow.Api.Archive.PartitionExportRegistration.AddPartitionExport(builder.Services, builder.Configuration);
 
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();

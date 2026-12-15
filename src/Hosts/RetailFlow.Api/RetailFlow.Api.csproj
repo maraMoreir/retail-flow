@@ -4,6 +4,9 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="WolverineFx" />
+    <PackageReference Include="AWSSDK.S3" />
+    <InternalsVisibleTo Include="RetailFlow.IntegrationTests" />
+    <PackageReference Include="Parquet.Net" />
     <PackageReference Include="Serilog.AspNetCore" />
     <PackageReference Include="Serilog.Sinks.Seq" />
     <PackageReference Include="Serilog.Enrichers.Environment" />

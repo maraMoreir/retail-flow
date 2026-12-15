@@ -52,6 +52,7 @@
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageVersion Include="AWSSDK.S3" Version="4.0.0.7" />
     <PackageVersion Include="AWSSDK.Core" Version="4.0.3.25" />
+    <PackageVersion Include="Parquet.Net" Version="6.1.0" />
   </ItemGroup>
   <ItemGroup Label="Validation">
     <PackageVersion Include="FluentValidation" Version="12.1.1" />
