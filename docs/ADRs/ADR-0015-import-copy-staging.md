@@ -1,6 +1,6 @@
 # ADR-0015 — Import em massa via COPY binário e tabela de staging
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 
 ## Contexto
 
@@ -105,3 +105,30 @@ aceitável operacionalmente.
   o bastante e fora do pico.
 - A validação está em dois lugares: por linha no pipeline (formato, tipo) e em conjunto no
   SQL (duplicata, integridade referencial). Precisa estar claro qual regra vive onde.
+
+## Revisão 2026-12-15 — COPY onde a carga em massa realmente acontece
+
+O import que este ADR descreve (arquivo de fornecedor de 500 mil linhas, lido do object
+storage) não existe no sistema. A carga em massa que existe é o sync do ERP: o ERP Connector
+lê o SAP em páginas de até 500 produtos e publica um `CatalogChangedV1` por página, e a
+réplica de catálogo da Api aplica. Antes, cada produto e cada preço era um
+`INSERT ... ON CONFLICT`: até mil idas e voltas ao banco por página.
+
+Agora cada página entra por **COPY binário** (`BeginBinaryImport`) numa tabela de staging
+**temporária com `on commit drop`**, e um único `INSERT ... SELECT ... ON CONFLICT` por tabela
+aplica tudo. As regras de antes continuam: só uma mudança real ganha nova sequência (a loja
+não baixa de novo o que já tem), uma leitura mais antiga nunca sobrescreve uma mais nova, e
+um código repetido na mesma página fica com a última versão.
+
+O que muda em relação à decisão original:
+
+- **Temporária, não `UNLOGGED`.** Também não escreve WAL, e some sozinha no fim da
+  transação. Some com ela a consequência negativa de "job abortado deixa resíduo".
+- **Sem pipeline de `Channel` nem retomada própria.** O lote é a página do ERP. O
+  backpressure e a retomada são do broker e do checkpoint do ERP Connector, que já existiam.
+- **Sem tabela de rejeição por linha.** A tradução e a validação acontecem no ERP Connector,
+  com o De-Para e as divergências no Admin. Uma página que falha volta pela fila inteira.
+
+Continua valendo para um import de arquivo, se ele vier a existir: streaming, rejeição por
+linha e progresso persistido. Cobertura:
+`CatalogFeedTests.AFullErpPage_GoesInByCopy_TheSameEventTwiceChangesNothing_AndACodeTwiceKeepsTheLast`.

@@ -495,7 +495,10 @@ Depois dela, três pendências de ADRs parciais: as filas do RabbitMQ viraram qu
 (ADR-0008); um job cria as partições dos próximos meses e arquiva as antigas (ADR-0010) — sem
 ele, a partir de janeiro de 2027 toda venda iria para a partição DEFAULT; e a reserva de
 estoque por TTL foi descartada na venda de balcão, em que o produto está na mão do cliente
-(ADR-0016).
+(ADR-0016). Em seguida, mais três: a cobrança de cartão que a loja não consegue estornar
+sozinha vira item com prazo na fila "Estornos devidos" do Admin (ADR-0016), as partições
+arquivadas vão para Parquet no object storage, conferidas (ADR-0010), e o sync do ERP grava
+cada página no catálogo por COPY binário (ADR-0015).
 
 A fase 9 fechou o app do caixa: operadores vindos do Keycloak, com PIN definido no Admin e
 conferido pela loja sem internet, e a tela que bloqueia sozinha (ADR-0038); cupom impresso
