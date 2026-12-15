@@ -158,6 +158,78 @@ else if (_error is null)
     </section>
 }
 
+@if (_cancelled is not null)
+{
+    <section class="painel" aria-labelledby="canceladas-titulo">
+        <div class="painel-topo">
+            <div>
+                <h2 id="canceladas-titulo">Vendas com NFC-e cancelada, à espera de devolução</h2>
+                <p class="suave">Cancelar a NFC-e na SEFAZ não desfaz a venda: o estoque, o caixa e o ERP continuam contando com ela. Registre a devolução da venda no caixa (ela devolve o dinheiro ao cliente e o produto ao estoque) ou, se a venda continua valendo com outra nota, conclua aqui dizendo por quê.</p>
+            </div>
+            <span class="suave">@Rotulos.Plural(_cancelled.Count, "venda", "vendas")</span>
+        </div>
+        @if (_cancelled.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma venda pendente.</strong>
+                <p>Toda NFC-e cancelada já teve a venda devolvida ou concluída.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>NFC-e cancelada</th><th>Loja</th><th>Situação da venda</th><th>Como foi resolvido</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in _cancelled)
+                        {
+                            var form = _cancelledForms[c.AccessKey];
+                            <tr>
+                                <td>
+                                    <strong>@c.CancelledAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario">por @c.CancelledBy · venda de @c.BusinessDate.ToString("dd/MM/yyyy", Rotulos.PtBr)</span>
+                                    <span class="secundario">@c.Reason</span>
+                                </td>
+                                <td>@NomeDaLoja(c.StoreId)</td>
+                                <td>
+                                    @if (!c.SaleArrived)
+                                    {
+                                        <Etiqueta Rotulo="@(Rotulo.Atencao("Venda ainda na loja"))" />
+                                    }
+                                    else if (c.Returned > 0)
+                                    {
+                                        <span>@Quantidade(c.Returned) de @Quantidade(c.Sold) itens devolvidos</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Nada devolvido (@Quantidade(c.Sold) @(c.Sold == 1 ? "item" : "itens"))</span>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Por que a venda da NFC-e cancelada não precisa de devolução</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: nova NFC-e emitida para a mesma venda" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem concluiu</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ConcludeCancelledAsync(c.AccessKey)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
 @code {
     private sealed class Conclusion
     {
@@ -170,6 +242,8 @@ else if (_error is null)
 
     private IReadOnlyList<OwedRefundRow>? _refunds;
     private IReadOnlyList<OwedReversalRow>? _reversals;
+    private IReadOnlyList<CancelledReceiptRow>? _cancelled;
+    private readonly Dictionary<string, Conclusion> _cancelledForms = [];
     private readonly Dictionary<(Guid, string), Conclusion> _reversalForms = [];
     private Dictionary<Guid, StoreRow> _lojas = [];
     private readonly Dictionary<Guid, Conclusion> _forms = [];
@@ -187,6 +261,8 @@ else if (_error is null)
             foreach (var r in _refunds) _forms.TryAdd(r.TransactionId, new Conclusion());
             _reversals = await Gateway.OwedReversalsAsync();
             foreach (var r in _reversals) _reversalForms.TryAdd((r.DeviceId, r.ConcentratorId), new Conclusion());
+            _cancelled = await Gateway.CancelledReceiptsAsync();
+            foreach (var c in _cancelled) _cancelledForms.TryAdd(c.AccessKey, new Conclusion());
         }
         catch (HttpRequestException ex)
         {
@@ -242,6 +318,28 @@ else if (_error is null)
             _error = $"A devolução não foi registrada ({ex.Message}). Tente de novo.";
         }
     }
+
+    private async Task ConcludeCancelledAsync(string accessKey)
+    {
+        var form = _cancelledForms[accessKey];
+        try
+        {
+            await Gateway.ConcludeCancelledReceiptAsync(accessKey, form.Resolution!, form.By!);
+            _cancelledForms.Remove(accessKey);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code == "sales.not_pending" ? "Essa venda já foi concluída por outra pessoa. A lista foi atualizada." : ex.Message;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"A conclusão não foi registrada ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private static string Quantidade(decimal q) => q.ToString("0.###", Rotulos.PtBr);
 
     private string NomeDaLoja(Guid? id) =>
         id is { } s && _lojas.TryGetValue(s, out var loja) ? $"{loja.Code} · {loja.Name}" : id is { } x ? $"loja {Rotulos.Curto(x)}" : "—";
