@@ -2,6 +2,10 @@ using RetailFlow.Platform.Tenancy;
 using Npgsql;
 using RetailFlow.Fiscal.Nfce;
 using RetailFlow.SharedKernel.Identity;
+using Wolverine;
+using Wolverine.Persistence.Durability;
+using Wolverine.RDBMS;
+using Wolverine.Runtime;
 
 namespace RetailFlow.Fiscal.Host;
 
@@ -21,7 +25,7 @@ public sealed record InutilizationRow(
 /// cancellation done by hand, and the inutilizações - each with the SEFAZ protocol and the
 /// archived XML that prove it.
 /// </summary>
-public sealed class FiscalAdminStore(TenantDatabase database)
+public sealed class FiscalAdminStore(TenantDatabase database, IWolverineRuntime? messaging = null)
 {
     public const string Schema = """
         alter table fiscal.documents add column if not exists cancelled_at    timestamptz;
@@ -102,26 +106,60 @@ public sealed class FiscalAdminStore(TenantDatabase database)
     }
 
     /// <summary>Only an authorised document becomes cancelled; false when it was not (any more) authorised.</summary>
+    /// <summary>
+    /// Records the cancellation and, for a sale's NFC-e, publishes <see cref="RetailFlow.Contracts.Fiscal.NfceCancelledV1"/>
+    /// through the outbox in the same transaction: the sale is never left counted without anyone
+    /// being told (ADR-0016, step 5). False when the document was no longer authorised.
+    /// </summary>
     public async Task<bool> MarkCancelledAsync(
         TenantId tenant, FiscalDocumentRow document, string protocol, string reason, string xmlUri, string by, DateTimeOffset at,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        await using var command = database.For(tenant).CreateCommand("""
+        await using var tx = await database.For(tenant).BeginAsync(cancellationToken);
+        MessageContext? outbox = null;
+        if (messaging is not null)
+        {
+            outbox = new MessageContext(messaging);
+            await outbox.EnlistInOutboxAsync(new DatabaseEnvelopeTransaction((IMessageDatabase)messaging.Storage, tx.Transaction));
+        }
+
+        Guid? sale = null;
+        var cancelled = false;
+        await using (var command = tx.Command("""
             update fiscal.documents
             set status = 'cancelled', cancelled_at = @at, cancel_protocol = @p, cancel_reason = @reason,
                 cancel_xml_uri = @uri, cancelled_by = @by
             where tenant_id = @t and id = @id and business_date = @bd and status = 'authorized'
-            """);
-        command.Parameters.AddWithValue("t", tenant.Value);
-        command.Parameters.AddWithValue("id", document.Id);
-        command.Parameters.AddWithValue("bd", document.BusinessDate);
-        command.Parameters.AddWithValue("at", at.ToUniversalTime());
-        command.Parameters.AddWithValue("p", protocol);
-        command.Parameters.AddWithValue("reason", reason);
-        command.Parameters.AddWithValue("uri", xmlUri);
-        command.Parameters.AddWithValue("by", by);
-        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+            returning reference_kind, reference_id
+            """))
+        {
+            command.Parameters.AddWithValue("t", tenant.Value);
+            command.Parameters.AddWithValue("id", document.Id);
+            command.Parameters.AddWithValue("bd", document.BusinessDate);
+            command.Parameters.AddWithValue("at", at.ToUniversalTime());
+            command.Parameters.AddWithValue("p", protocol);
+            command.Parameters.AddWithValue("reason", reason);
+            command.Parameters.AddWithValue("uri", xmlUri);
+            command.Parameters.AddWithValue("by", by);
+            await using var r = await command.ExecuteReaderAsync(cancellationToken);
+            if (await r.ReadAsync(cancellationToken))
+            {
+                cancelled = true;
+                if (r.GetString(0) == "sale" && !r.IsDBNull(1)) sale = r.GetGuid(1);
+            }
+        }
+
+        if (cancelled && sale is { } saleId && document.Model == 65 && outbox is not null)
+        {
+            await outbox.PublishAsync(new RetailFlow.Contracts.Fiscal.NfceCancelledV1(
+                Guid.CreateVersion7(), tenant.Value, document.StoreId, saleId, document.BusinessDate, document.AccessKey ?? string.Empty,
+                at.ToUniversalTime(), by, reason));
+        }
+
+        await tx.CommitAsync(cancellationToken);
+        if (outbox is not null) await outbox.FlushOutgoingMessagesAsync();
+        return cancelled;
     }
 
     /// <summary>Numbers of the range that a document already carries - those can never be inutilised.</summary>
