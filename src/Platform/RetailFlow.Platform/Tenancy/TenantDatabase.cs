@@ -18,6 +18,10 @@ namespace RetailFlow.Platform.Tenancy;
 /// Without <c>PostgresApp</c> (a single-tenant deployment) the same code runs on the owner
 /// connection, where RLS does not bind: isolation is then the explicit filters only.
 ///
+/// <see cref="ForRead"/> goes to a read replica when <c>ConnectionStrings:PostgresRead</c> is set
+/// (ADR-0010) - the same application role, the same policies, a physical copy a little behind.
+/// Only reads that can be a moment late use it; without it they read the primary.
+///
 /// <see cref="System"/> is the owner connection, for what deliberately spans tenants:
 /// schema, and lookups that find the tenant (an enrollment token names its own tenant).
 /// Every use of it is a decision, not a default.
@@ -25,18 +29,22 @@ namespace RetailFlow.Platform.Tenancy;
 public sealed class TenantDatabase : IAsyncDisposable
 {
     public const string AppConnectionName = "PostgresApp";
+    public const string ReadConnectionName = "PostgresRead";
     public const string Setting = "app.tenant_id";
 
     private readonly Lazy<NpgsqlDataSource> _app;
+    private readonly Lazy<NpgsqlDataSource> _read;
     private readonly Lazy<NpgsqlDataSource> _system;
 
-    public TenantDatabase(string ownerConnectionString, string? appConnectionString)
+    public TenantDatabase(string ownerConnectionString, string? appConnectionString, string? readConnectionString = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
         OwnerConnectionString = ownerConnectionString;
         Enforced = !string.IsNullOrWhiteSpace(appConnectionString);
         AppConnectionString = Enforced ? appConnectionString! : ownerConnectionString;
         _app = new(() => NpgsqlDataSource.Create(AppConnectionString));
+        ReadsFromReplica = !string.IsNullOrWhiteSpace(readConnectionString);
+        _read = ReadsFromReplica ? new(() => NpgsqlDataSource.Create(readConnectionString!)) : _app;
         _system = new(() => NpgsqlDataSource.Create(ownerConnectionString));
     }
 
@@ -48,9 +56,18 @@ public sealed class TenantDatabase : IAsyncDisposable
     /// <summary>True when the application runs as the restricted role, so RLS binds it.</summary>
     public bool Enforced { get; }
 
+    /// <summary>True when <see cref="ForRead"/> goes to a replica rather than the primary.</summary>
+    public bool ReadsFromReplica { get; }
+
     public NpgsqlDataSource System => _system.Value;
 
     public TenantSource For(TenantId tenant) => new(_app.Value, tenant);
+
+    /// <summary>
+    /// A tenant's reads that may be a moment behind the primary: on the replica when there is
+    /// one. Never for a read that must see the caller's own write, nor for anything that writes.
+    /// </summary>
+    public TenantSource ForRead(TenantId tenant) => new(_read.Value, tenant);
 
     /// <summary>The statement that scopes the current transaction. A Guid has no quotes to escape.</summary>
     public static string SetLocal(TenantId tenant) => $"SET LOCAL {Setting} = '{tenant.Value:D}'";
@@ -58,6 +75,7 @@ public sealed class TenantDatabase : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_app.IsValueCreated) await _app.Value.DisposeAsync();
+        if (ReadsFromReplica && _read.IsValueCreated) await _read.Value.DisposeAsync();
         if (_system.IsValueCreated) await _system.Value.DisposeAsync();
     }
 }

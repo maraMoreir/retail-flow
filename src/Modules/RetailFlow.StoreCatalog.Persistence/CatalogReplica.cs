@@ -15,6 +15,9 @@ public sealed class StoreCatalogDataSource(RetailFlow.Platform.Tenancy.TenantDat
 {
     /// <summary>A tenant's transactions: <c>SET LOCAL app.tenant_id</c> first, so row-level security binds (ADR-0014).</summary>
     public RetailFlow.Platform.Tenancy.TenantSource For(TenantId tenant) => database.For(tenant);
+
+    /// <summary>The feed's reads: on the read replica when there is one (ADR-0010).</summary>
+    public RetailFlow.Platform.Tenancy.TenantSource ForRead(TenantId tenant) => database.ForRead(tenant);
 }
 
 /// <summary>
@@ -181,16 +184,60 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
     }
 }
 
-/// <summary>The replica's read path for the edge feed - EF, outside any message handler.</summary>
-public sealed class CatalogFeedReader(StoreCatalogDbContext db)
+/// <summary>
+/// The edge feed's read path - every store polls it, so it is the read that goes to the read
+/// replica when there is one (ADR-0010). A replica a moment behind only means a store gets a
+/// change on its next poll: the watermark comes from the same reads, so nothing is skipped.
+/// </summary>
+public sealed class CatalogFeedReader(StoreCatalogDataSource db)
 {
-
     public async Task<CatalogFeed> SinceAsync(Guid tenant, long since, int max = 1000, CancellationToken cancellationToken = default)
     {
-        var products = await db.Products.AsNoTracking()
-            .Where(p => p.TenantId == tenant && p.ChangeSeq > since).OrderBy(p => p.ChangeSeq).Take(max).ToListAsync(cancellationToken);
-        var rules = await db.PriceRules.AsNoTracking()
-            .Where(r => r.TenantId == tenant && r.ChangeSeq > since).OrderBy(r => r.ChangeSeq).Take(max).ToListAsync(cancellationToken);
+        var source = db.ForRead(TenantId.From(tenant));
+        var products = new List<ReplicaProduct>();
+        await using (var command = source.CreateCommand("""
+            select code, product_id, description, gtin, ncm, cest, unit, tax::text, source, active, updated_at, change_seq, source_at
+            from store_catalog.products where tenant_id = $1 and change_seq > $2 order by change_seq limit $3
+            """))
+        {
+            command.Parameters.AddWithValue(tenant);
+            command.Parameters.AddWithValue(since);
+            command.Parameters.AddWithValue(max);
+            await using var r = await command.ExecuteReaderAsync(cancellationToken);
+            while (await r.ReadAsync(cancellationToken))
+            {
+                products.Add(new ReplicaProduct
+                {
+                    TenantId = tenant, Code = r.GetString(0), ProductId = r.GetGuid(1), Description = r.GetString(2),
+                    Gtin = r.IsDBNull(3) ? null : r.GetString(3), Ncm = r.IsDBNull(4) ? null : r.GetString(4), Cest = r.IsDBNull(5) ? null : r.GetString(5),
+                    Unit = r.GetString(6), Tax = r.IsDBNull(7) ? null : r.GetString(7), Source = r.GetString(8), Active = r.GetBoolean(9),
+                    UpdatedAt = r.GetFieldValue<DateTimeOffset>(10), ChangeSeq = r.GetInt64(11),
+                    SourceAt = r.IsDBNull(12) ? null : r.GetFieldValue<DateTimeOffset>(12),
+                });
+            }
+        }
+
+        var rules = new List<ReplicaPriceRule>();
+        await using (var command = source.CreateCommand("""
+            select id, product_code, kind, price, valid_from, valid_to, source, active, change_seq, source_at
+            from store_catalog.price_rules where tenant_id = $1 and change_seq > $2 order by change_seq limit $3
+            """))
+        {
+            command.Parameters.AddWithValue(tenant);
+            command.Parameters.AddWithValue(since);
+            command.Parameters.AddWithValue(max);
+            await using var r = await command.ExecuteReaderAsync(cancellationToken);
+            while (await r.ReadAsync(cancellationToken))
+            {
+                rules.Add(new ReplicaPriceRule
+                {
+                    TenantId = tenant, Id = r.GetString(0), ProductCode = r.GetString(1), Kind = r.GetString(2), Price = r.GetDecimal(3),
+                    ValidFrom = r.GetFieldValue<DateTimeOffset>(4), ValidTo = r.IsDBNull(5) ? null : r.GetFieldValue<DateTimeOffset>(5),
+                    Source = r.GetString(6), Active = r.GetBoolean(7), ChangeSeq = r.GetInt64(8),
+                    SourceAt = r.IsDBNull(9) ? null : r.GetFieldValue<DateTimeOffset>(9),
+                });
+            }
+        }
 
         // The watermark is the highest sequence fully delivered: if one list was cut at
         // max, the other must not run ahead of it.
