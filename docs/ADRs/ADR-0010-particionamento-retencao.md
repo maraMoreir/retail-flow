@@ -133,3 +133,31 @@ PgBouncer não atrapalha. Antes do job, só novembro e dezembro de 2026 tinham p
 partir de 1º de janeiro tudo iria para a DEFAULT.
 
 Fica de fora: a exportação para Parquet e o descarte do arquivo, e as réplicas de leitura.
+
+## Revisão 2026-12-15 (2) — exportação para Parquet
+
+A camada fria existe. Um segundo job na Api (`PartitionExporter`, seção `ArchiveExport`)
+pega cada tabela do schema `archive` ainda não exportada e:
+
+- **Grava em Parquet** com zstd, em grupos de 50 mil linhas e memória constante. Cada coluna
+  mantém o tipo do PostgreSQL: `numeric(p,s)` vira decimal com a mesma precisão, datas e
+  instantes continuam datas e instantes, e o resto (uuid, texto, jsonb) vai como texto.
+- **Envia ao object storage** em `partitions/<schema>.<tabela>/<aaaa_mm>.parquet`, o mesmo
+  SeaweedFS que guarda o XML fiscal.
+- **Só conta depois de conferido.** A contagem da tabela, as linhas lidas e o rodapé do
+  próprio arquivo precisam bater, e o objeto guardado precisa ter o tamanho do arquivo. Essa
+  conferência pegou um defeito real no primeiro teste: o SDK da AWS envia o corpo em
+  "aws-chunked" por padrão, e o SeaweedFS guardava as marcações junto com o conteúdo. O envio
+  agora é corpo simples, como já era no XML fiscal.
+- **Registra em `archive.exports`** a chave, as linhas, os bytes e o SHA-256. Uma partição é
+  exportada uma vez só.
+
+Roda como owner, com `row_security` desligado na sessão. Um papel que não enxergue todos os
+tenants falha aqui, em vez de exportar só uma parte das linhas.
+
+**O descarte continua sendo de quem opera.** Por padrão a tabela fica no schema `archive`
+depois de exportada. Com `ArchiveExport:DropAfterExport`, ela sai do banco na mesma transação
+que registra a exportação, e só depois da conferência. Ligado em dev e no staging; desligado
+por padrão, porque sem object storage não há para onde mandar.
+
+Falta: as réplicas de leitura. Cobertura: `PartitionExportTests`.

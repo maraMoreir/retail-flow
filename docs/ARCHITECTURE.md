@@ -88,7 +88,8 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
   gravada na mesma transação do seu efeito.
 - **Saga de venda com compensação** (ADR-0016): parcial. A compensação que existe é a da
   loja: uma cobrança TEF sem venda registrada é estornada sozinha, e uma venda cujo
-  processo morreu depois da NFC-e é retomada pelo reenvio do caixa. Não há reserva de
+  processo morreu depois da NFC-e é retomada pelo reenvio do caixa. O estorno que a
+  adquirente recusa vira item com prazo na fila "Estornos devidos" do Admin. Não há reserva de
   estoque: na venda de balcão o produto está na mão do cliente (revisão de 2026-12-15).
   Cada consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente.
 - **Filas** (ADR-0008): quorum queues, replicadas por Raft, inclusive a de mensagens mortas.
@@ -177,7 +178,10 @@ PostgreSQL 16, um schema por módulo, atrás do PgBouncer em transaction pooling
 recursos de nível de sessão (o agente do Wolverine, migrations) usam conexão direta.
 Tabelas grandes têm partições mensais por `business_date` (ADR-0010). Um job na Api cria o
 mês corrente e os três seguintes e arquiva no schema `archive` o que passou da retenção (13
-meses; 60 para documentos fiscais), sem apagar.
+meses; 60 para documentos fiscais), sem apagar. Outro job exporta cada partição arquivada
+para Parquet no object storage, conferida, e só a descarta se `ArchiveExport:DropAfterExport`
+estiver ligado. O sync do ERP grava cada página no catálogo por COPY binário numa staging
+temporária e um único merge (ADR-0015).
 As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 ## Testes
@@ -257,6 +261,5 @@ Veja o [CRONOGRAMA.md](CRONOGRAMA.md). Em resumo:
   a inscrição estadual.
 - **Produção**: TLS e domínio no Gateway, backup fora da máquina, um cofre de segredos de
   verdade, Loki e Tempo no lugar do Seq.
-- **Pendências de ADRs parciais**: exportar para Parquet as partições arquivadas e
-  réplicas de leitura (ADR-0010), a fila de exceções de estorno no Admin (ADR-0016) e COPY
-  em staging no sync com o ERP (ADR-0015).
+- **Pendências de ADRs parciais**: réplicas de leitura (ADR-0010) e a compensação do passo 5
+  da saga (ADR-0016).

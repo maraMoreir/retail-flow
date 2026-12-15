@@ -6,7 +6,7 @@
 <header class="cabecalho">
     <div class="titulo">
         <h1>Estornos devidos</h1>
-        <p>Devoluções em que a operadora do cartão ou do Pix não confirmou o estorno no balcão. O cliente ainda tem esse dinheiro a receber: estorne pelo portal da adquirente (ou combine outro meio com ele) e registre aqui como foi feito.</p>
+        <p>Dinheiro que um cliente ainda tem a receber: estornos de devolução que a operadora não confirmou no balcão, e cobranças de cartão que ficaram sem venda e que a loja não conseguiu estornar sozinha. Estorne pelo portal da adquirente (ou combine outro meio com o cliente) e registre aqui como foi feito.</p>
     </div>
     <div class="acoes">
         <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
@@ -83,6 +83,81 @@ else if (_error is null)
     <p class="carregando">Lendo os estornos devidos…</p>
 }
 
+@if (_reversals is not null)
+{
+    <section class="painel" aria-labelledby="cobrancas-titulo">
+        <div class="painel-topo">
+            <div>
+                <h2 id="cobrancas-titulo">Cobranças sem venda que a loja não conseguiu estornar</h2>
+                <p class="suave">O cartão foi cobrado, a venda não aconteceu e a loja tenta devolver sozinha a cada minuto, mas a operadora recusou ou não respondeu. Prazo de @((int)PrazoEmDias) dias desde que a loja avisou. Ao concluir aqui, a loja para de tentar no próximo contato com a nuvem.</p>
+            </div>
+            <span class="suave">@Rotulos.Plural(_reversals.Count, "cobrança", "cobranças") · @_reversals.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)</span>
+        </div>
+        @if (_reversals.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma cobrança presa.</strong>
+                <p>Toda cobrança que ficou sem venda foi devolvida pela própria loja.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Cobrança</th><th>Loja</th><th>Meio</th><th class="numero-celula">Valor</th><th>Prazo</th><th>Como foi estornado</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _reversals)
+                        {
+                            var key = (r.DeviceId, r.ConcentratorId);
+                            var form = _reversalForms[key];
+                            var vencido = r.DueAt < DateTimeOffset.UtcNow;
+                            <tr>
+                                <td>
+                                    <strong>@r.AuthorizedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario">NSU <code>@r.AcquirerNsu</code>@(r.AuthorizationCode is { } a ? $" · aut. {a}" : "")</span>
+                                    @if (r.Problem is { } p)
+                                    {
+                                        <span class="secundario">@p</span>
+                                    }
+                                </td>
+                                <td>@NomeDaLoja(r.StoreId)</td>
+                                <td>@Meio(r.Method)</td>
+                                <td class="numero-celula">@r.Amount.ToString("C", Rotulos.PtBr)</td>
+                                <td>
+                                    @if (vencido)
+                                    {
+                                        <Etiqueta Rotulo="@(Rotulo.Urgente($"Vencido em {r.DueAt.ToLocalTime():dd/MM}"))" />
+                                    }
+                                    else
+                                    {
+                                        <span>até @r.DueAt.ToLocalTime().ToString("dd/MM HH:mm", Rotulos.PtBr)</span>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como a cobrança NSU @r.AcquirerNsu foi devolvida</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: estornado no portal da adquirente" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem devolveu</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ResolveAsync(key)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
 @code {
     private sealed class Conclusion
     {
@@ -91,7 +166,11 @@ else if (_error is null)
         public string? By { get; set; }
     }
 
+    private const double PrazoEmDias = 2;
+
     private IReadOnlyList<OwedRefundRow>? _refunds;
+    private IReadOnlyList<OwedReversalRow>? _reversals;
+    private readonly Dictionary<(Guid, string), Conclusion> _reversalForms = [];
     private Dictionary<Guid, StoreRow> _lojas = [];
     private readonly Dictionary<Guid, Conclusion> _forms = [];
     private string? _error;
@@ -106,6 +185,8 @@ else if (_error is null)
             _lojas = (await Gateway.StoresAsync()).Stores.ToDictionary(s => s.Id);
             _refunds = await Gateway.OwedRefundsAsync();
             foreach (var r in _refunds) _forms.TryAdd(r.TransactionId, new Conclusion());
+            _reversals = await Gateway.OwedReversalsAsync();
+            foreach (var r in _reversals) _reversalForms.TryAdd((r.DeviceId, r.ConcentratorId), new Conclusion());
         }
         catch (HttpRequestException ex)
         {
@@ -135,6 +216,30 @@ else if (_error is null)
         catch (HttpRequestException ex)
         {
             _error = $"O estorno não foi registrado ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private async Task ResolveAsync((Guid Device, string Concentrator) key)
+    {
+        var form = _reversalForms[key];
+        try
+        {
+            await Gateway.ResolveReversalAsync(key.Device, key.Concentrator, form.Resolution!, form.By!);
+            _reversalForms.Remove(key);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code switch
+            {
+                "payments.not_owed" => "Essa cobrança já foi devolvida pela loja ou concluída por outra pessoa. A lista foi atualizada.",
+                _ => ex.Message,
+            };
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"A devolução não foi registrada ({ex.Message}). Tente de novo.";
         }
     }
 

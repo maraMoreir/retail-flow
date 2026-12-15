@@ -131,6 +131,43 @@ public sealed class TefCompensationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AReversalThatFailed_IsListedAsOwed_UntilTheStoreGetsItBack()
+    {
+        var card = await ChargeAsync();
+        _time.Advance(Abandoned + TimeSpan.FromMinutes(1));
+        Assert.Empty(await _tef.OwedReversalsAsync()); // abandoned, but not tried yet
+
+        _concentrator.Down = true;
+        await _tef.ReverseAbandonedAsync(Abandoned);
+
+        var owed = Assert.Single(await _tef.OwedReversalsAsync());
+        Assert.Equal((card.ConcentratorTransactionId, card.AcquirerNsu, 18.90m), (owed.ConcentratorId, owed.AcquirerNsu, owed.Amount));
+        Assert.NotNull(owed.Problem);
+
+        _concentrator.Down = false;
+        await _tef.ReverseAbandonedAsync(Abandoned);
+        Assert.Empty(await _tef.OwedReversalsAsync()); // refunded by the store's own retry: off the queue
+    }
+
+    [Fact]
+    public async Task AReversalTheBackOfficeConcluded_IsNeverRetried_AndNoSaleCanUseTheCharge()
+    {
+        var card = await ChargeAsync();
+        _time.Advance(Abandoned + TimeSpan.FromMinutes(1));
+        _concentrator.Down = true;
+        await _tef.ReverseAbandonedAsync(Abandoned);
+
+        await _tef.StopReversalsAsync([card.ConcentratorTransactionId]);
+        _concentrator.Down = false;
+
+        Assert.Equal(new TefReversalPass(0, 0), await _tef.ReverseAbandonedAsync(Abandoned));
+        Assert.Empty(_concentrator.Refunded); // the customer got it back once, from the back office
+        Assert.Empty(await _tef.OwedReversalsAsync());
+        var late = await _checkout.RunAsync(SalePaidBy(card));
+        Assert.Equal((409, "payments.capture_reversed"), (late.Status, late.Title));
+    }
+
+    [Fact]
     public async Task ACardChargePayingASale_CannotPayASecond()
     {
         var card = await ChargeAsync();

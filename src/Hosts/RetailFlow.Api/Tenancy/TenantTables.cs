@@ -7,7 +7,7 @@ internal static class TenantTables
     [
         "cashier.closing_counts", "cashier.movements", "cashier.sessions",
         "customers.access_log", "customers.customers", "customers.erasures",
-        "device_management.devices", "device_management.enrollment_tokens",
+        "device_management.devices", "device_management.enrollment_tokens", "device_management.owed_reversals",
         "payments.transactions",
         "returns.return_items", "returns.return_refunds", "returns.returns",
         "sales.day_audits", "sales.sale_items", "sales.sales",

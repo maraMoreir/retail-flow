@@ -2,6 +2,7 @@ using RetailFlow.SharedKernel.Identity;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using NpgsqlTypes;
 using RetailFlow.Contracts.Catalog;
 
 namespace RetailFlow.StoreCatalog.Persistence;
@@ -35,14 +36,46 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(change);
         var now = time.GetUtcNow();
+        var readAt = change.ReadAt?.ToUniversalTime();
         await using var scoped = await db.For(TenantId.From(change.TenantId)).BeginAsync(cancellationToken);
         var (connection, tx) = (scoped.Connection, scoped.Transaction);
 
-        foreach (var p in change.Products)
+        // ADR-0015: the batch goes in by binary COPY to a staging table that lives only as long
+        // as this transaction (no WAL, nothing left behind if it dies), and one statement per
+        // table merges it - instead of a round trip per row. A code twice in one batch keeps
+        // the last, as the row-by-row upsert did; ON CONFLICT cannot touch a row twice.
+        var products = change.Products.GroupBy(p => p.Code, StringComparer.Ordinal).Select(g => g.Last()).ToList();
+        if (products.Count > 0)
         {
             await ExecAsync(connection, tx, """
+                create temp table products_import (
+                    code text not null, product_id uuid not null, description text not null, gtin text, ncm text, cest text,
+                    unit text not null, tax jsonb) on commit drop
+                """, cancellationToken);
+            await using (var copy = await connection.BeginBinaryImportAsync(
+                "copy products_import (code, product_id, description, gtin, ncm, cest, unit, tax) from stdin (format binary)", cancellationToken))
+            {
+                foreach (var p in products)
+                {
+                    await copy.StartRowAsync(cancellationToken);
+                    await copy.WriteAsync(p.Code, NpgsqlDbType.Text, cancellationToken);
+                    await copy.WriteAsync(p.ProductId, NpgsqlDbType.Uuid, cancellationToken);
+                    await copy.WriteAsync(p.Description, NpgsqlDbType.Text, cancellationToken);
+                    await WriteNullableAsync(copy, p.Gtin, cancellationToken);
+                    await WriteNullableAsync(copy, p.Ncm, cancellationToken);
+                    await WriteNullableAsync(copy, p.Cest, cancellationToken);
+                    await copy.WriteAsync(p.Unit, NpgsqlDbType.Text, cancellationToken);
+                    if (p.Tax is null) await copy.WriteNullAsync(cancellationToken);
+                    else await copy.WriteAsync(JsonSerializer.Serialize(p.Tax, Json), NpgsqlDbType.Jsonb, cancellationToken);
+                }
+
+                await copy.CompleteAsync(cancellationToken);
+            }
+
+            await ExecAsync(connection, tx, """
                 insert into store_catalog.products (tenant_id, code, product_id, description, gtin, ncm, cest, unit, tax, source, active, updated_at, change_seq, source_at)
-                values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, true, $11, nextval('store_catalog.change_seq'), $12)
+                select $1, i.code, i.product_id, i.description, i.gtin, i.ncm, i.cest, i.unit, i.tax, $2, true, $3, nextval('store_catalog.change_seq'), $4
+                from products_import i
                 on conflict (tenant_id, code) do update set
                     product_id = excluded.product_id, description = excluded.description, gtin = excluded.gtin, ncm = excluded.ncm,
                     cest = excluded.cest, unit = excluded.unit, tax = excluded.tax, source = excluded.source, active = true,
@@ -50,25 +83,53 @@ public sealed class CatalogReplica(StoreCatalogDataSource db, TimeProvider time)
                 where (products.source_at is null or excluded.source_at is null or excluded.source_at >= products.source_at)
                   and (products.product_id, products.description, products.gtin, products.ncm, products.cest, products.unit, products.tax, products.active)
                       is distinct from (excluded.product_id, excluded.description, excluded.gtin, excluded.ncm, excluded.cest, excluded.unit, excluded.tax, true)
-                """, cancellationToken, change.TenantId, p.Code, p.ProductId, p.Description, p.Gtin, p.Ncm, p.Cest, p.Unit,
-                p.Tax is null ? null : JsonSerializer.Serialize(p.Tax, Json), change.Source, now, change.ReadAt?.ToUniversalTime());
+                """, cancellationToken, change.TenantId, change.Source, now, readAt);
         }
 
-        foreach (var r in change.Prices)
+        var prices = change.Prices.GroupBy(r => r.RuleId, StringComparer.Ordinal).Select(g => g.Last()).ToList();
+        if (prices.Count > 0)
         {
             await ExecAsync(connection, tx, """
+                create temp table price_rules_import (
+                    id text not null, product_code text not null, price numeric not null, valid_from timestamptz not null, valid_to timestamptz) on commit drop
+                """, cancellationToken);
+            await using (var copy = await connection.BeginBinaryImportAsync(
+                "copy price_rules_import (id, product_code, price, valid_from, valid_to) from stdin (format binary)", cancellationToken))
+            {
+                foreach (var r in prices)
+                {
+                    await copy.StartRowAsync(cancellationToken);
+                    await copy.WriteAsync(r.RuleId, NpgsqlDbType.Text, cancellationToken);
+                    await copy.WriteAsync(r.Code, NpgsqlDbType.Text, cancellationToken);
+                    await copy.WriteAsync(r.UnitPrice, NpgsqlDbType.Numeric, cancellationToken);
+                    await copy.WriteAsync(r.ValidFrom.ToUniversalTime(), NpgsqlDbType.TimestampTz, cancellationToken);
+                    if (r.ValidTo is { } to) await copy.WriteAsync(to.ToUniversalTime(), NpgsqlDbType.TimestampTz, cancellationToken);
+                    else await copy.WriteNullAsync(cancellationToken);
+                }
+
+                await copy.CompleteAsync(cancellationToken);
+            }
+
+            await ExecAsync(connection, tx, """
                 insert into store_catalog.price_rules (tenant_id, id, product_code, kind, price, valid_from, valid_to, source, active, change_seq, source_at)
-                values ($1, $2, $3, 'list', $4, $5, $6, $7, true, nextval('store_catalog.change_seq'), $8)
+                select $1, i.id, i.product_code, 'list', i.price, i.valid_from, i.valid_to, $2, true, nextval('store_catalog.change_seq'), $3
+                from price_rules_import i
                 on conflict (tenant_id, id) do update set
                     product_code = excluded.product_code, price = excluded.price, valid_from = excluded.valid_from,
                     valid_to = excluded.valid_to, active = true, change_seq = excluded.change_seq, source_at = coalesce(excluded.source_at, price_rules.source_at)
                 where (price_rules.source_at is null or excluded.source_at is null or excluded.source_at >= price_rules.source_at)
                   and (price_rules.product_code, price_rules.price, price_rules.valid_from, price_rules.valid_to, price_rules.active)
                       is distinct from (excluded.product_code, excluded.price, excluded.valid_from, excluded.valid_to, true)
-                """, cancellationToken, change.TenantId, r.RuleId, r.Code, r.UnitPrice, r.ValidFrom.ToUniversalTime(), r.ValidTo?.ToUniversalTime(), change.Source, change.ReadAt?.ToUniversalTime());
+                """, cancellationToken, change.TenantId, change.Source, readAt);
         }
 
         await tx.CommitAsync(cancellationToken);
+    }
+
+    private static async Task WriteNullableAsync(NpgsqlBinaryImporter copy, string? value, CancellationToken cancellationToken)
+    {
+        if (value is null) await copy.WriteNullAsync(cancellationToken);
+        else await copy.WriteAsync(value, NpgsqlDbType.Text, cancellationToken);
     }
 
     /// <summary>A full snapshot finished: what that source did not touch since it started is gone from the ERP.</summary>

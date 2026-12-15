@@ -197,6 +197,9 @@ segredos gerenciado e Loki/Tempo no lugar do Seq.
 - [x] Quorum queues (ADR-0008): as filas de eventos dos hosts e a de mensagens mortas, com o procedimento para um broker que já tinha filas classic
 - [x] Job de partições (ADR-0010): o mês corrente e os três seguintes criados antes de precisar, linhas que caíram na DEFAULT movidas para o mês certo, o que passou da retenção arquivado no schema `archive`. Sem ele, a partir de 1º de janeiro de 2027 toda venda iria para a DEFAULT
 - [x] Reserva de estoque por TTL (ADR-0016): descartada na venda de balcão, em que o produto está na mão do cliente; os eventos de reserva, nunca usados, saíram do código
+- [x] Fila de exceções de estorno (ADR-0016): a cobrança TEF sem venda que a adquirente recusa chega ao Admin pelo check-in, com prazo de 2 dias; concluída no Admin, a loja para de tentar
+- [x] Exportação para Parquet (ADR-0010): cada partição arquivada vai para o object storage, conferida (contagem, rodapé do arquivo e tamanho do objeto) e registrada em `archive.exports`; o descarte é opcional
+- [x] COPY no sync do ERP (ADR-0015): cada página entra na réplica de catálogo por COPY binário numa staging temporária e um merge só, no lugar de um INSERT por linha
 
 ## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
 

@@ -152,3 +152,24 @@ A reserva volta a fazer sentido num canal remoto (encomenda, retirada na loja), 
 cliente compra um produto que não está na mão dele. Se esse canal existir, ganha uma ADR
 própria. Continuam faltando, do que este ADR decide: a fila de exceções no Admin para
 estorno recusado e a compensação do passo 5.
+
+## Revisão 2026-12-15 (2) — fila de exceções de estorno no Admin
+
+O estorno automático que a adquirente recusa ou não responde deixou de ser só um log. O
+check-in da frota leva à nuvem a lista de cobranças que a loja tentou e não conseguiu
+devolver, e a nuvem guarda cada uma em `device_management.owed_reversals`, sob RLS:
+
+- **Prazo de 2 dias** desde que a loja avisou. Na página "Estornos devidos" do Admin, as
+  vencidas ficam em vermelho, e a visão geral conta quantas existem e quantas passaram do
+  prazo.
+- **Sai sozinha** quando a loja para de informar, porque a nova tentativa da própria loja deu
+  certo.
+- **O financeiro conclui o resto à mão** (portal da adquirente, Pix), registrando quem fez e
+  como. A resposta do próximo check-in avisa a loja (`stopReversals`), que marca a cobrança
+  como resolvida e para de tentar: o cliente nunca recebe duas vezes. Uma venda que chegue com
+  essa cobrança continua recusada.
+- **Um Edge antigo**, que ainda não manda a lista, não diz nada, e nada do que ele devia é dado
+  como estornado.
+
+Falta, do que este ADR decide: a compensação do passo 5. Cobertura: `OwedReversalTests` e
+`TefCompensationTests`.

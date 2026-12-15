@@ -16,9 +16,14 @@ internal sealed record TokenRequest(Guid DeviceId, long At, string Nonce, string
 internal sealed record CertificateReport(string Thumbprint, DateTimeOffset NotAfter);
 
 internal sealed record CheckInRequest(
-    string Version, int Contract, string UpdateStatus, CertificateReport? Certificate, RetailFlow.Api.Stores.EdgeHealthReport? Health = null);
+    string Version, int Contract, string UpdateStatus, CertificateReport? Certificate, RetailFlow.Api.Stores.EdgeHealthReport? Health = null,
+    IReadOnlyList<OwedReversalReport>? OwedReversals = null);
 
-internal sealed record CheckInResponse(Release? Target, string? CertificateStage);
+/// <summary>
+/// <see cref="StopReversals"/>: card charges the store reported as owed that the back office has
+/// already given back another way - the store stops retrying them (ADR-0016).
+/// </summary>
+internal sealed record CheckInResponse(Release? Target, string? CertificateStage, IReadOnlyList<string>? StopReversals = null);
 
 /// <summary>
 /// The device's access token: short-lived, issued only against a proof of possession of
@@ -83,7 +88,8 @@ internal static class FleetEndpoints
 
         // --- the Edge reports in (device token, contract-checked under /edge) ------------
         app.MapPost("/edge/v1/check-in", async (
-            CheckInRequest body, HttpContext http, DeviceRegistry registry, RetailFlow.Api.Stores.NetworkHealth network, TimeProvider time, CancellationToken ct) =>
+            CheckInRequest body, HttpContext http, DeviceRegistry registry, RetailFlow.Api.Stores.NetworkHealth network, OwedReversals reversals,
+            TimeProvider time, CancellationToken ct) =>
         {
             if (!Guid.TryParse(http.User.FindFirstValue("sub"), out var id) || await registry.GetAsync(id, ct) is not { } d)
             {
@@ -100,6 +106,14 @@ internal static class FleetEndpoints
 
             if (body.Health is { } health) await network.ReportAsync(id, health, time.GetUtcNow(), ct);
 
+            // Only an Edge that sends the list says what it owes; an older one says nothing, and
+            // nothing it owed is taken as refunded.
+            IReadOnlyList<string>? stop = null;
+            if (body.OwedReversals is { } owed)
+            {
+                stop = await reversals.ReportAsync(TenantId.From(d.Tenant), id, d.Device.Store.Value, owed, time.GetUtcNow(), ct);
+            }
+
             string? stage = null;
             if (body.Certificate is { } c)
             {
@@ -108,7 +122,7 @@ internal static class FleetEndpoints
             }
 
             var target = await registry.TargetForAsync(d.Device.Ring, ct);
-            return Results.Ok(new CheckInResponse(target is not null && target.Version != body.Version ? target : null, stage));
+            return Results.Ok(new CheckInResponse(target is not null && target.Version != body.Version ? target : null, stage, stop is { Count: > 0 } ? stop : null));
         }).RequireAuthorization();
 
         // --- operations (Admin through the gateway) ----------------------------------------
