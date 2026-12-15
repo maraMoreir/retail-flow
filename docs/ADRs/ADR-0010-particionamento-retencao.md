@@ -160,4 +160,29 @@ depois de exportada. Com `ArchiveExport:DropAfterExport`, ela sai do banco na me
 que registra a exportação, e só depois da conferência. Ligado em dev e no staging; desligado
 por padrão, porque sem object storage não há para onde mandar.
 
-Falta: as réplicas de leitura. Cobertura: `PartitionExportTests`.
+Cobertura: `PartitionExportTests`.
+
+## Revisão 2026-12-15 (3) — réplica de leitura
+
+Existe uma réplica por streaming replication em dev e no staging (`postgres-replica`). O
+primário aceita conexões de replicação (um `pg_hba.conf` próprio, porque o "all" da imagem
+não cobre replicação) e guarda WAL para a réplica alcançar depois de uma pausa. A réplica se
+clona com `pg_basebackup` num volume vazio e roda como hot standby: só leitura, com os
+mesmos papéis e as mesmas políticas de RLS. O `SET LOCAL` do tenant funciona num standby.
+
+Na aplicação, `TenantDatabase.ForRead` abre as leituras do tenant em
+`ConnectionStrings:PostgresRead`. Sem essa string, lê do primário, então nada muda onde não
+houver réplica. **Vão para a réplica só as leituras que podem estar um instante atrasadas:**
+
+- **o feed de catálogo das lojas**, que todo Edge consulta a cada ciclo. Uma réplica
+  atrasada só adia a mudança para a consulta seguinte: a marca d'água sai das mesmas
+  leituras, então nada é pulado;
+- **a saúde da rede no Admin**, só leitura e atualizada pela própria tela.
+
+Ficam no primário as escritas e toda leitura que precisa ver a própria escrita, como as
+filas do Admin, que recarregam logo depois de uma conclusão. A listagem de catálogo do Admin
+também fica: é uma consulta EF cheia de filtros e não justifica a reescrita.
+
+Cobertura: `RowLevelSecurityTests.TheReadPath_GoesToTheReadConnection_UnderTheSamePolicies_AndFallsBackToTheAppOne`.
+A suíte da Api inteira roda com uma string de leitura própria, apontada para o banco do
+teste, nunca para a réplica de dev.

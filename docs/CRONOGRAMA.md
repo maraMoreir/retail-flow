@@ -200,6 +200,8 @@ segredos gerenciado e Loki/Tempo no lugar do Seq.
 - [x] Fila de exceções de estorno (ADR-0016): a cobrança TEF sem venda que a adquirente recusa chega ao Admin pelo check-in, com prazo de 2 dias; concluída no Admin, a loja para de tentar
 - [x] Exportação para Parquet (ADR-0010): cada partição arquivada vai para o object storage, conferida (contagem, rodapé do arquivo e tamanho do objeto) e registrada em `archive.exports`; o descarte é opcional
 - [x] COPY no sync do ERP (ADR-0015): cada página entra na réplica de catálogo por COPY binário numa staging temporária e um merge só, no lugar de um INSERT por linha
+- [x] Réplica de leitura (ADR-0010): streaming replication em dev e no staging; o feed de catálogo das lojas e a saúde da rede leem dela, e sem ela tudo lê do primário
+- [x] Compensação do passo 5 (ADR-0016): a devolução. A NFC-e cancelada é publicada pelo Fiscal e deixa a venda pendente no Admin até tudo voltar ou alguém concluir; a devolução de venda com nota cancelada não emite NF-e (antes, ficava girando na fila para sempre)
 
 ## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
 

@@ -498,7 +498,10 @@ estoque por TTL foi descartada na venda de balcão, em que o produto está na m�
 (ADR-0016). Em seguida, mais três: a cobrança de cartão que a loja não consegue estornar
 sozinha vira item com prazo na fila "Estornos devidos" do Admin (ADR-0016), as partições
 arquivadas vão para Parquet no object storage, conferidas (ADR-0010), e o sync do ERP grava
-cada página no catálogo por COPY binário (ADR-0015).
+cada página no catálogo por COPY binário (ADR-0015). Por fim, as duas últimas: uma réplica de
+leitura recebe o feed de catálogo das lojas e a saúde da rede (ADR-0010), e uma NFC-e cancelada
+sem devolução deixa a venda pendente no Admin, já que depois da nota a compensação é a
+devolução (ADR-0016).
 
 A fase 9 fechou o app do caixa: operadores vindos do Keycloak, com PIN definido no Admin e
 conferido pela loja sem internet, e a tela que bloqueia sozinha (ADR-0038); cupom impresso

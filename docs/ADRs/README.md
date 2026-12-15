@@ -64,7 +64,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0002](ADR-0002-quatro-deployables.md) | Poucos deployables; extrair sob pressão (sete na cloud + Edge) | Implementada |
 | [0005](ADR-0005-store-edge-operacao-offline.md) | Store Edge: a loja vende offline | Implementada |
 | [0006](ADR-0006-fiscal-contexto-isolado.md) | Fiscal dividido: NFC-e no Edge, NF-e na cloud | Implementada |
-| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Parcial: retomada pelo reenvio, estorno automático de cobrança TEF sem venda na loja e fila de exceções no Admin para o que a adquirente recusa; reserva por TTL descartada na venda de balcão; falta a compensação do passo 5 |
+| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Implementada com revisões: retomada pelo reenvio, estorno automático de cobrança TEF com fila de exceções no Admin, reserva por TTL descartada na venda de balcão, e a devolução como compensação do passo 5, com pendência no Admin para NFC-e cancelada sem devolução |
 | [0017](ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca como fluxos distintos | Implementada |
 | [0018](ADR-0018-sessao-de-caixa.md) | Sessão de caixa obrigatória, conferência cega | Implementada |
 | [0021](ADR-0021-erp-connector-anticorrupcao.md) | ERP Connector: anticorrupção com modelo canônico | Implementada |
@@ -94,7 +94,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | ADR | Decisão | Estado |
 |---|---|---|
 | [0007](ADR-0007-estoque-ledger-append-only.md) | Estoque como ledger append-only | Implementada |
-| [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Implementada: job cria os meses à frente, arquiva os antigos e exporta o arquivo para Parquet no object storage; réplicas de leitura ainda não |
+| [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Implementada: job cria os meses à frente, arquiva os antigos e exporta o arquivo para Parquet no object storage; réplica de leitura para o feed de catálogo e a saúde da rede |
 | [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 — revisado: etapa 1 do multi-tenant (tenant do token, RLS, quota por tenant) | Implementada |
 | [0015](ADR-0015-import-copy-staging.md) | COPY binário e staging no sync ERP→PDV | Parcial: cada página do ERP entra na réplica de catálogo por COPY binário em staging temporária e um merge só; o import de arquivo com rejeição por linha não existe |
 | [0031](ADR-0031-identidade-da-transacao.md) | Identidade da transação: data de movimento + sequência por caixa | Implementada |
