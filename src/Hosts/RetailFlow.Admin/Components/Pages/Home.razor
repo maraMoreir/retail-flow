@@ -98,12 +98,13 @@ else if (_erro is null)
             var divergences = Gateway.DivergencesAsync();
             var catalog = Gateway.CatalogAsync(pageSize: 1);
             var refunds = Gateway.OwedRefundsAsync();
-            await Task.WhenAll(devices, divergences, catalog, refunds);
+            var reversals = Gateway.OwedReversalsAsync();
+            await Task.WhenAll(devices, divergences, catalog, refunds, reversals);
 
             _catalogo = catalog.Result;
             _ativos = devices.Result.Count(d => d.Status == "Active");
             _divergencias = divergences.Result.Count;
-            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, refunds.Result, Time.GetUtcNow());
+            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, refunds.Result, reversals.Result, Time.GetUtcNow());
             _carregado = true;
             _atualizadoEm = Time.GetUtcNow();
         }
@@ -114,7 +115,8 @@ else if (_erro is null)
     }
 
     private static List<Pendencia> Montar(
-        IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, IReadOnlyList<OwedRefundRow> refunds, DateTimeOffset now)
+        IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, IReadOnlyList<OwedRefundRow> refunds,
+        IReadOnlyList<OwedReversalRow> reversals, DateTimeOffset now)
     {
         var fila = new List<Pendencia>();
         var ativos = devices.Where(d => d.Status == "Active").ToList();
@@ -158,6 +160,13 @@ else if (_erro is null)
         {
             fila.Add(new(Rotulo.Urgente("Estorno devido"), $"{Rotulos.Plural(refunds.Count, "cliente espera", "clientes esperam")} um estorno que a operadora não confirmou",
                 $"{refunds.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)} a devolver; o mais antigo é de {refunds.Min(r => r.RecordedAt).ToLocalTime():dd/MM}.", "estornos", "Concluir"));
+        }
+
+        if (reversals.Count > 0)
+        {
+            var atrasadas = reversals.Count(r => r.DueAt < now);
+            fila.Add(new(Rotulo.Urgente("Cobrança sem venda"), $"{Rotulos.Plural(reversals.Count, "cobrança de cartão ficou", "cobranças de cartão ficaram")} sem venda e a loja não conseguiu estornar",
+                $"{reversals.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)} a devolver" + (atrasadas > 0 ? $"; {Rotulos.Plural(atrasadas, "passou", "passaram")} do prazo." : "."), "estornos", "Concluir"));
         }
 
         var vencidas = divergences.Where(d => d.DueAt < now).ToList();
