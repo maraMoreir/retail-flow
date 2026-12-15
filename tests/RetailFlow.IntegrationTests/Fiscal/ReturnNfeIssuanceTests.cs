@@ -53,6 +53,8 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
 
     public IServiceProvider Services => _factory.Services;
 
+    public string RabbitMqUri => _rabbitMq.GetConnectionString();
+
     public HttpClient Client() => _factory.CreateClient();
 
     /// <summary>A client carrying the device token a Store Edge of <paramref name="store"/> would hold (ADR-0026).</summary>
@@ -242,6 +244,27 @@ public sealed class ReturnNfeIssuanceTests(FiscalHostFixture host) : IClassFixtu
         Assert.Equal("12345678909", (string)archived.Descendants(ns + "dest").Single().Element(ns + "CPF")!);
         Assert.True(NfeSigner.Verify(new XDocument(archived.Root.Element(ns + "NFe"))));
         Assert.Null(await ScalarAsync<string>("select pending_xml from fiscal.documents where tenant_id = @t and reference_id = @r", tenant, completed.ReturnId));
+    }
+
+    [Fact]
+    public async Task AReturnOfASaleWhoseNfceWasCancelled_NeedsNoReturnNfe_AndDoesNotWaitForever()
+    {
+        var tenant = TenantId.From(Guid.CreateVersion7());
+        var (sale, key) = await SoldAndArchivedAsync(tenant);
+        await using (var cancel = host.Db.CreateCommand("update fiscal.documents set status = 'cancelled', cancelled_at = now() where tenant_id = @t and access_key = @k"))
+        {
+            cancel.Parameters.AddWithValue("t", tenant.Value);
+            cancel.Parameters.AddWithValue("k", key.Value);
+            Assert.Equal(1, await cancel.ExecuteNonQueryAsync());
+        }
+
+        var completed = FiscalSamples.Returned(tenant.Value, sale);
+        var outcome = await Issuer().IssueAsync(completed); // before: "NFC-e not in the archive yet", retried without end
+
+        Assert.Equal(ReturnNfeOutcome.OriginalCancelled, outcome);
+        Assert.Equal(0, _sefaz.Authorizations);
+        Assert.Equal(0L, await NumbersTakenAsync(tenant)); // no number taken, so none to inutilise
+        Assert.Null(await ScalarAsync<string>("select status from fiscal.documents where tenant_id = @t and reference_id = @r", tenant, completed.ReturnId));
     }
 
     [Fact]

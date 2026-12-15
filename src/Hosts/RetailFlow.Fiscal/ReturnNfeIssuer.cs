@@ -103,6 +103,9 @@ public enum ReturnNfeOutcome
     Authorized,
     Rejected,
     NoConsumer,
+
+    /// <summary>The sale's NFC-e was cancelled: no return NF-e is due.</summary>
+    OriginalCancelled,
 }
 
 /// <summary>
@@ -148,6 +151,12 @@ public sealed partial class ReturnNfeIssuer(
         {
             case "authorized": return ReturnNfeOutcome.Authorized;
             case "rejected": return ReturnNfeOutcome.Rejected;
+            case null when await documents.SaleNfceCancelledAsync(tenant, completed.SaleId, cancellationToken):
+                // The sale's NFC-e was cancelled at SEFAZ: fiscally the goods never left, and a
+                // return NF-e cannot reference a cancelled note. The return still brings the stock
+                // back and refunds the customer - that is the compensation (ADR-0016, step 5).
+                LogOriginalCancelled(logger, completed.ReturnId, completed.SaleId);
+                return ReturnNfeOutcome.OriginalCancelled;
             case null when completed.Consumer is null:
                 // Recorded before the API required a consumer: there is no one to name on the NF-e.
                 LogNoConsumer(logger, completed.ReturnId);
@@ -240,6 +249,9 @@ public sealed partial class ReturnNfeIssuer(
         LogRejected(logger, document.Key.Value, answer.StatusCode, answer.Reason);
         return ReturnNfeOutcome.Rejected;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Return {ReturnId} is of sale {SaleId}, whose NFC-e was cancelled: no return NF-e is due")]
+    private static partial void LogOriginalCancelled(ILogger logger, Guid returnId, Guid saleId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Return {ReturnId} has no consumer: its NF-e cannot be issued")]
     private static partial void LogNoConsumer(ILogger logger, Guid returnId);
