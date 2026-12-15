@@ -88,9 +88,10 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
   gravada na mesma transação do seu efeito.
 - **Saga de venda com compensação** (ADR-0016): parcial. A compensação que existe é a da
   loja: uma cobrança TEF sem venda registrada é estornada sozinha, e uma venda cujo
-  processo morreu depois da NFC-e é retomada pelo reenvio do caixa. A reserva de estoque
-  por TTL ainda não existe; cada consumidor de `SaleCompletedV1` age por conta própria, de
-  forma idempotente.
+  processo morreu depois da NFC-e é retomada pelo reenvio do caixa. Não há reserva de
+  estoque: na venda de balcão o produto está na mão do cliente (revisão de 2026-12-15).
+  Cada consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente.
+- **Filas** (ADR-0008): quorum queues, replicadas por Raft, inclusive a de mensagens mortas.
 - **Identidade da transação** (ADR-0031): data de movimento e sequência por caixa, para que
   uma venda seja a mesma venda onde quer que seja reprocessada.
 - **Chamadas externas**: retry, circuit breaker e timeout (Polly) em todo cliente HTTP para
@@ -174,8 +175,9 @@ no staging; Loki e Tempo ficam para a produção.
 
 PostgreSQL 16, um schema por módulo, atrás do PgBouncer em transaction pooling (ADR-0011);
 recursos de nível de sessão (o agente do Wolverine, migrations) usam conexão direta.
-Tabelas grandes têm partições mensais por `business_date` (ADR-0010); o descarte de
-partições antigas ainda não é automatizado.
+Tabelas grandes têm partições mensais por `business_date` (ADR-0010). Um job na Api cria o
+mês corrente e os três seguintes e arquiva no schema `archive` o que passou da retenção (13
+meses; 60 para documentos fiscais), sem apagar.
 As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 ## Testes
@@ -255,6 +257,6 @@ Veja o [CRONOGRAMA.md](CRONOGRAMA.md). Em resumo:
   a inscrição estadual.
 - **Produção**: TLS e domínio no Gateway, backup fora da máquina, um cofre de segredos de
   verdade, Loki e Tempo no lugar do Seq.
-- **Pendências de ADRs parciais**: reserva de estoque por TTL (ADR-0016), descarte
-  automático de partições (ADR-0010), quorum queues (ADR-0008), COPY em staging no sync
-  com o ERP (ADR-0015).
+- **Pendências de ADRs parciais**: exportar para Parquet as partições arquivadas e
+  réplicas de leitura (ADR-0010), a fila de exceções de estorno no Admin (ADR-0016) e COPY
+  em staging no sync com o ERP (ADR-0015).

@@ -64,7 +64,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | [0002](ADR-0002-quatro-deployables.md) | Poucos deployables; extrair sob pressão (sete na cloud + Edge) | Implementada |
 | [0005](ADR-0005-store-edge-operacao-offline.md) | Store Edge: a loja vende offline | Implementada |
 | [0006](ADR-0006-fiscal-contexto-isolado.md) | Fiscal dividido: NFC-e no Edge, NF-e na cloud | Implementada |
-| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Parcial: retomada pelo reenvio e estorno automático de cobrança TEF sem venda na loja; reserva por TTL ainda não |
+| [0016](ADR-0016-saga-venda-compensacao.md) | Saga de venda com reserva por TTL e compensação | Parcial: retomada pelo reenvio e estorno automático de cobrança TEF sem venda na loja; reserva por TTL descartada na venda de balcão (revisão de 2026-12-15) |
 | [0017](ADR-0017-devolucao-troca-cancelamento.md) | Cancelamento, devolução e troca como fluxos distintos | Implementada |
 | [0018](ADR-0018-sessao-de-caixa.md) | Sessão de caixa obrigatória, conferência cega | Implementada |
 | [0021](ADR-0021-erp-connector-anticorrupcao.md) | ERP Connector: anticorrupção com modelo canônico | Implementada |
@@ -94,7 +94,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 | ADR | Decisão | Estado |
 |---|---|---|
 | [0007](ADR-0007-estoque-ledger-append-only.md) | Estoque como ledger append-only | Implementada |
-| [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Parcial: partições mensais por `business_date`; retenção de partições não automatizada |
+| [0010](ADR-0010-particionamento-retencao.md) | Particionamento temporal e retenção no PostgreSQL | Implementada: job cria os meses à frente e arquiva os antigos; exportação Parquet e réplicas de leitura ainda não |
 | [0014](ADR-0014-tenantid-dormente.md) | `TenantId` presente e dormente desde o dia 0 — revisado: etapa 1 do multi-tenant (tenant do token, RLS, quota por tenant) | Implementada |
 | [0015](ADR-0015-import-copy-staging.md) | COPY binário e staging no sync ERP→PDV | Não implementada |
 | [0031](ADR-0031-identidade-da-transacao.md) | Identidade da transação: data de movimento + sequência por caixa | Implementada |
@@ -104,7 +104,7 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 
 | ADR | Decisão | Estado |
 |---|---|---|
-| [0008](ADR-0008-rabbitmq-sem-kafka.md) | RabbitMQ com quorum queues; sem Kafka | Parcial: RabbitMQ em uso; quorum queues não declaradas |
+| [0008](ADR-0008-rabbitmq-sem-kafka.md) | RabbitMQ com quorum queues; sem Kafka | Implementada |
 | [0011](ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer e isolamento de pools por workload | Implementada |
 | [0013](ADR-0013-observabilidade-otlp.md) | Pipeline único de telemetria via OTLP; Seq só em dev | Parcial: métricas no Prometheus/Grafana com painel de SLIs e alertas (dev e staging); logs e traces ainda no Seq |
 | [0025](ADR-0025-atualizacao-frota-edge.md) | Estratégia de atualização da frota de Edges | Implementada |

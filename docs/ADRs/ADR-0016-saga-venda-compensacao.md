@@ -1,6 +1,6 @@
 # ADR-0016 — Saga de venda com reserva por TTL e compensação explícita
 
-**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-10
+**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 
 ## Contexto
 
@@ -133,3 +133,22 @@ Falta, do que este ADR decide: reserva de estoque por TTL (passo 2), a fila de e
 Admin para estorno recusado (hoje é log de aviso, que a telemetria da frota recebe) e a
 compensação do passo 5. Cobertura: `TefCompensationTests` e
 `TillApiTests.ASaleWhoseProcessDiedAfterTheNfce_*`.
+
+## Revisão 2026-12-15 — sem reserva de estoque na venda de balcão
+
+O passo 2 (reservar estoque no Redis com TTL) foi pensado para uma venda que passa pela
+nuvem. Não é o caso: a venda acontece no Store Edge, inclusive sem internet
+([ADR-0005](ADR-0005-store-edge-operacao-offline.md)), e o cliente está com o produto na mão.
+O produto físico é a reserva. Uma reserva na nuvem colocaria a internet de volta no caminho
+do fechamento, e uma reserva no Edge não protegeria nada, porque o Edge não guarda saldo de
+estoque.
+
+**Decisão:** na venda presencial não há passo 2. O estoque é baixado pelo movimento do
+ledger quando a venda chega à nuvem (passo 5), como já acontecia. Os eventos
+`InventoryReservedEvent` e `InventoryReleasedEvent`, que nunca foram publicados nem
+consumidos, saíram do código.
+
+A reserva volta a fazer sentido num canal remoto (encomenda, retirada na loja), em que o
+cliente compra um produto que não está na mão dele. Se esse canal existir, ganha uma ADR
+própria. Continuam faltando, do que este ADR decide: a fila de exceções no Admin para
+estorno recusado e a compensação do passo 5.

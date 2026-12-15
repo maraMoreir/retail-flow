@@ -100,7 +100,11 @@ public static class DependencyInjection
                 opts.Discovery.IncludeAssembly(assembly);
             }
 
-            var rabbit = opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision();
+            // Quorum queues (ADR-0008): replicated by Raft, so a confirmed message survives the
+            // loss of a broker node - the dead-letter queue included; only the per-process reply
+            // queues stay classic. A broker that already has a classic queue of the same name
+            // refuses the redeclaration: move its messages and delete it once (see the ADR).
+            var rabbit = opts.UseRabbitMq(new Uri(rabbitMq.Uri)).AutoProvision().UseQuorumQueues();
 
             // A host that consumes integration events names its own queue; it is bound to
             // the fanout exchange, so each consumer has its own queue, retries and dead

@@ -113,7 +113,7 @@ flowchart TB
 
         BOUNCE["PgBouncer<br/>[transaction pooling]"]
         PG[("PostgreSQL 17<br/>primary + réplicas de leitura<br/>schema por módulo, particionado")]
-        REDIS[("Redis<br/>Preço resolvido, catálogo quente,<br/>reserva de estoque")]
+        REDIS[("Redis<br/>Preço resolvido, catálogo quente")]
         MQ["RabbitMQ<br/>[quorum queues]<br/>DLX e fila de retry por consumidor"]
         OS[("OpenSearch<br/>Busca facetada de catálogo")]
         BLOB[("Object Storage<br/>XML fiscal 5 anos, arquivos de<br/>import, arquivamento Parquet")]
@@ -318,9 +318,9 @@ isso, um timeout vira venda duplicada, baixa de estoque duplicada e cupom duplic
 `inventory_movements` e `outbox_messages` num único `COMMIT`. Não existe janela entre
 persistir e publicar. → [ADR-0003](../ADRs/ADR-0003-outbox-inbox.md)
 
-**Sale Saga com compensação.** Reserva de estoque tem TTL; pagamento pode falhar depois
-dela; fiscal pode ser rejeitado depois do pagamento. Cada passo tem compensação explícita
-(liberar reserva, estornar TEF, gerar nota de devolução).
+**Sale Saga com compensação.** Pagamento pode falhar; fiscal pode ser rejeitado depois do
+pagamento. Cada passo tem compensação explícita (estornar TEF, gerar nota de devolução).
+Na venda de balcão não há reserva de estoque: o produto está na mão do cliente.
 → [ADR-0016](../ADRs/ADR-0016-saga-venda-compensacao.md)
 
 ---
