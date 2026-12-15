@@ -121,6 +121,37 @@ public sealed class CatalogFeedTests(SaleApiFixture api)
         Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code = '{code}' and price = 13.00"));
     }
 
+    [Fact]
+    public async Task AFullErpPage_GoesInByCopy_TheSameEventTwiceChangesNothing_AndACodeTwiceKeepsTheLast()
+    {
+        var tenant = Guid.Parse("0196a1d4-0000-7000-8000-000000000001");
+        var prefix = "CP-" + Guid.NewGuid().ToString("N")[..6] + "-";
+        var read = DateTimeOffset.UtcNow;
+        var tax = new CatalogChangedV1.Tax(0, "5102", "00", 18m, 2m, 0m, "01");
+        var products = Enumerable.Range(0, 500).Select(i => new CatalogChangedV1.Product(
+            Guid.CreateVersion7(), prefix + i, "PRODUTO " + i, i % 2 == 0 ? null : "789" + i.ToString("D10", System.Globalization.CultureInfo.InvariantCulture),
+            "09012100", null, "UN", i % 3 == 0 ? null : tax)).ToList();
+        products.Add(products[7] with { Description = "PRODUTO 7 CORRIGIDO" }); // the same code later in the page: the last one counts
+        var prices = products.Take(500).Select((p, i) => new CatalogChangedV1.Price($"SAP:{p.Code}:1", p.Code, 10m + i / 100m, read.AddDays(-1), i % 4 == 0 ? read.AddDays(30) : null)).ToList();
+        var page = new CatalogChangedV1(Guid.CreateVersion7(), tenant, "SAP", products, prices, read);
+        using var scope = api.Services.CreateScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IMessageBus>();
+
+        await bus.InvokeAsync(page);
+
+        Assert.Equal(500, await api.CountAsync($"select count(*) from store_catalog.products where code like '{prefix}%'"));
+        Assert.Equal(500, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code like '{prefix}%'"));
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.products where code = '{prefix}7' and description = 'PRODUTO 7 CORRIGIDO'"));
+        Assert.Equal(333, await api.CountAsync($"select count(*) from store_catalog.products where code like '{prefix}%' and tax->>'cfop' = '5102'"));
+        Assert.Equal(125, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code like '{prefix}%' and valid_to is not null"));
+        Assert.Equal(1, await api.CountAsync($"select count(*) from store_catalog.price_rules where product_code = '{prefix}499' and price = 14.99"));
+
+        var seq = await api.CountAsync($"select max(change_seq) from store_catalog.products where code like '{prefix}%'");
+        await bus.InvokeAsync(page with { EventId = Guid.CreateVersion7() }); // redelivered: no store downloads it again
+        Assert.Equal(seq, await api.CountAsync($"select max(change_seq) from store_catalog.products where code like '{prefix}%'"));
+        Assert.Equal(500, await api.CountAsync($"select count(distinct change_seq) from store_catalog.products where code like '{prefix}%'"));
+    }
+
     /// <summary>Where the event stopped, when it did not reach the feed.</summary>
     private async Task<string> DiagnoseAsync(string code, CatalogChangedV1 change)
     {
