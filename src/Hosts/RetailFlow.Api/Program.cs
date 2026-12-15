@@ -22,6 +22,7 @@ using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
 using RetailFlow.DeviceManagement.Contracts;
 using RetailFlow.Platform;
+using RetailFlow.Platform.Persistence;
 using RetailFlow.Platform.Tenancy;
 using Serilog;
 
@@ -170,6 +171,11 @@ try
         .AddPolicy("Customer", policy => policy.RequireRole("customer"))
         .AddPolicy("AdminOnly", policy => policy.RequireRole("admin"));
 
+    // ADR-0010: the next months' partitions made ahead, the old ones archived. Here because
+    // this host owns the migrations; --migrate runs it once too, so a deploy never leaves
+    // the coming month without its partition.
+    builder.Services.AddPartitionMaintenance(builder.Configuration);
+
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
 
@@ -199,6 +205,7 @@ try
 
     if (migrateOnly)
     {
+        await app.Services.GetRequiredService<RetailFlow.Platform.Persistence.PartitionMaintenance>().RunAsync();
         Log.Information("Database migrated; exiting (--migrate)");
         return;
     }

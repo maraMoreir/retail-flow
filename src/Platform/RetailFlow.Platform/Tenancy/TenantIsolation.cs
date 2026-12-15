@@ -101,17 +101,38 @@ public static class TenantIsolation
 
         foreach (var (schema, name) in targets)
         {
-            await Execute(connection, $"""
-                alter table "{schema}"."{name}" enable row level security;
-                alter table "{schema}"."{name}" force row level security;
-                drop policy if exists {Policy} on "{schema}"."{name}";
-                create policy {Policy} on "{schema}"."{name}"
-                    using (tenant_id = nullif(current_setting('{TenantDatabase.Setting}', true), '')::uuid)
-                    with check (tenant_id = nullif(current_setting('{TenantDatabase.Setting}', true), '')::uuid);
-                """, cancellationToken);
+            await ProtectAsync(connection, schema, name, cancellationToken);
         }
 
         await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Row-level security and the tenant policy on one table, as the owner. Also what a new
+    /// partition gets when the partition job creates it (ADR-0010): a partition read directly
+    /// is not covered by its parent's policy.
+    /// </summary>
+    public static async Task ProtectAsync(NpgsqlConnection connection, string schema, string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        Identifier(schema);
+        Identifier(name);
+        await Execute(connection, $"""
+            alter table "{schema}"."{name}" enable row level security;
+            alter table "{schema}"."{name}" force row level security;
+            drop policy if exists {Policy} on "{schema}"."{name}";
+            create policy {Policy} on "{schema}"."{name}"
+                using (tenant_id = nullif(current_setting('{TenantDatabase.Setting}', true), '')::uuid)
+                with check (tenant_id = nullif(current_setting('{TenantDatabase.Setting}', true), '')::uuid);
+            """, cancellationToken);
+    }
+
+    private static void Identifier(string value)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(value, "^[a-z_][a-z0-9_]*$"))
+        {
+            throw new ArgumentException($"'{value}' is not a plain lower-case identifier.", nameof(value));
+        }
     }
 
     private static (string Schema, string Name) Split(string table)
