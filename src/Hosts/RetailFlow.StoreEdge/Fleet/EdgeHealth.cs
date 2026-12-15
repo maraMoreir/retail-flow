@@ -19,3 +19,18 @@ internal interface IEdgeHealthSource
 {
     Task<EdgeHealth> ReadAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>A card charge the store owes back and could not refund by itself, as the check-in carries it (ADR-0016).</summary>
+internal sealed record OwedReversal(
+    string ConcentratorId, string AcquirerNsu, string? AuthorizationCode, string Method, decimal Amount, DateTimeOffset AuthorizedAt, string? Problem);
+
+/// <summary>
+/// The store's owed card reversals for the cloud's exception queue, and the ones the back office
+/// concluded, which the store must stop retrying. The composition root wires the TEF one.
+/// </summary>
+internal interface IOwedReversals
+{
+    Task<IReadOnlyList<OwedReversal>> OwedAsync(CancellationToken cancellationToken = default);
+
+    Task StopAsync(IReadOnlyCollection<string> concentratorIds, CancellationToken cancellationToken = default);
+}

@@ -64,6 +64,10 @@ internal sealed class TefCaptureUnavailableException(string code, string message
 /// <summary>One compensation pass: captures reversed now, and those still owed to the customer.</summary>
 internal sealed record TefReversalPass(int Reversed, int Owed);
 
+/// <summary>A charge no sale took that the acquirer has not let the store give back yet: owed to the customer.</summary>
+internal sealed record TefOwedReversal(
+    string ConcentratorId, string AcquirerNsu, string? AuthorizationCode, string Method, decimal Amount, DateTimeOffset AuthorizedAt, string? Problem);
+
 /// <summary>
 /// The acquirer's floor limit: the most a card may be accepted for while the concentrator
 /// cannot reach the acquirer. A rule of the acquirer contract, configured per store -
@@ -260,11 +264,57 @@ internal sealed class TefAdapter(ITefConcentrator concentrator, LocalDatabase da
         return new TefReversalPass(reversed, claimed.Count - reversed);
     }
 
+    /// <summary>
+    /// The charges the compensation job tried and failed to give back - what the cloud's exception
+    /// queue shows the back office (ADR-0016). Still retried every minute until they leave this list.
+    /// </summary>
+    public async Task<IReadOnlyList<TefOwedReversal>> OwedReversalsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var connection = await database.OpenAsync(cancellationToken);
+        await using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT concentrator_id, acquirer_nsu, authorization_code, method, amount, authorized_at, problem
+            FROM tef_captures WHERE status = 'reversing' AND problem IS NOT NULL ORDER BY authorized_at
+            """;
+        var owed = new List<TefOwedReversal>();
+        await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            owed.Add(new TefOwedReversal(reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3),
+                decimal.Parse(reader.GetString(4), CultureInfo.InvariantCulture),
+                DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
+        }
+
+        return owed;
+    }
+
+    /// <summary>
+    /// The back office gave these back another way (the acquirer's portal, a Pix): stop retrying,
+    /// or the customer would be refunded twice. A sale presenting one is still refused.
+    /// </summary>
+    public async Task StopReversalsAsync(IReadOnlyCollection<string> concentratorIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(concentratorIds);
+        await using var connection = await database.OpenAsync(cancellationToken);
+        foreach (var id in concentratorIds)
+        {
+            await using var stop = connection.CreateCommand();
+            stop.CommandText = """
+                UPDATE tef_captures SET status = 'resolved', reversed_at = $now, problem = 'given back by the back office'
+                WHERE concentrator_id = $id AND status = 'reversing'
+                """;
+            stop.Parameters.AddWithValue("$id", id);
+            stop.Parameters.AddWithValue("$now", Stamp(time.GetUtcNow()));
+            await stop.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private static void Refuse(string? status)
     {
         switch (status)
         {
-            case "reversing" or "reversed":
+            case "reversing" or "reversed" or "resolved":
                 throw new TefCaptureUnavailableException("payments.capture_reversed",
                     "This card charge was left without a sale for too long and was given back to the customer; charge the card again.");
             case "settled":
