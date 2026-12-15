@@ -218,6 +218,10 @@ services:
     environment:
       <<: *host-env
       Messaging__ListenQueue: api.events
+      # ADR-0010: archived partitions go to Parquet in the object storage (kept in the
+      # archive schema too; set ArchiveExport__DropAfterExport to discard them once verified).
+      ArchiveExport__Enabled: "true"
+      ArchiveExport__ServiceUrl: http://object-storage:8333
     secrets:
       - { source: pg_owner, target: ConnectionStrings__Postgres }
       - { source: pg_app, target: ConnectionStrings__PostgresApp }
