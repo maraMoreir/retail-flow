@@ -138,6 +138,9 @@ public sealed class SaleApiFixture : IAsyncLifetime
         await Probe.QueueBindAsync(ProbeQueue, RetailFlow.Platform.DependencyInjection.IntegrationEventsExchange, routingKey: string.Empty);
     }
 
+    /// <summary>A channel of its own on the test's broker connection; a refused declaration closes only it.</summary>
+    public Task<IChannel> NewChannelAsync() => _rabbit.CreateChannelAsync();
+
     public HttpClient Client()
     {
         var client = _factory.CreateClient();
