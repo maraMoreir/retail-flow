@@ -8,6 +8,9 @@ name: retailflow
 services:
   postgres:
     image: postgres:16-alpine
+    # Replication allowed (docker/postgres/pg_hba.conf) and enough WAL kept for the read
+    # replica to catch up after a pause (ADR-0010).
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "wal_keep_size=256MB"]
     environment:
       POSTGRES_USER: retailflow
       POSTGRES_PASSWORD: retailflow
@@ -16,11 +19,35 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Read replica (ADR-0010): the Api's reads that may be a moment behind - the stores'
+  # catalog feed, the network health - go here (ConnectionStrings:PostgresRead).
+  postgres-replica:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/replica.sh"]
+    environment:
+      PRIMARY_HOST: postgres
+      PGUSER: retailflow
+      PGPASSWORD: retailflow
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres-replica/replica.sh:/replica.sh:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   # Development safety net: dumps the database to the host every 10 minutes, outside
   # Docker's own disk, and restores the newest dump into an empty database on start.
@@ -177,6 +204,7 @@ services:
 
 volumes:
   postgres_data:
+  postgres_replica_data:
   rabbitmq_data:
   redis_data:
   seq_data:

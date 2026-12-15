@@ -40,6 +40,7 @@ init() {
   # it is on the private network, and the runtime image has no Kerberos library to try.
   put ConnectionStrings__Postgres "Host=postgres;Port=5432;Database=retailflow;Username=retailflow;Password=$(read_secret postgres_password);GSS Encryption Mode=Disable"
   put ConnectionStrings__PostgresApp "Host=postgres;Port=5432;Database=retailflow;Username=retailflow_app;Password=$(read_secret app_role_password);GSS Encryption Mode=Disable"
+  put ConnectionStrings__PostgresRead "Host=postgres-replica;Port=5432;Database=retailflow;Username=retailflow_app;Password=$(read_secret app_role_password);GSS Encryption Mode=Disable"
   put RabbitMq__Uri "amqp://retailflow:$(read_secret rabbitmq_password)@rabbitmq:5672"
   put Redis__ConnectionString "redis:6379,password=$(read_secret redis_password)"
   check
@@ -50,7 +51,7 @@ check() {
   local missing=0
   for name in postgres_password rabbitmq_password redis_password app_role_password keycloak_admin_password \
               grafana_admin_password DeviceTokens__SigningKey Customers__FingerprintKey Admin__ClientSecret \
-              Keycloak__DirectoryClientSecret ConnectionStrings__Postgres ConnectionStrings__PostgresApp \
+              Keycloak__DirectoryClientSecret ConnectionStrings__Postgres ConnectionStrings__PostgresApp ConnectionStrings__PostgresRead \
               RabbitMq__Uri Redis__ConnectionString; do
     if [[ -s "$dir/$name" ]]; then echo "  ok        $name"; else echo "  MISSING   $name"; missing=1; fi
   done
