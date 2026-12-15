@@ -87,6 +87,7 @@ try
     builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.NetworkHealth>();
     builder.Services.AddSingleton<RetailFlow.Api.Devices.OwedReversals>();
+    builder.Services.AddSingleton<RetailFlow.Api.Sales.CancelledReceipts>();
     var directory = builder.Configuration.GetSection("Keycloak").Get<RetailFlow.Api.Operators.OperatorDirectorySettings>() ?? new RetailFlow.Api.Operators.OperatorDirectorySettings();
     builder.Services.AddSingleton(directory);
     builder.Services.AddHttpClient(RetailFlow.Api.Operators.KeycloakOperatorSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
@@ -196,6 +197,7 @@ try
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.NetworkHealth>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<RetailFlow.Api.Devices.OwedReversals>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Sales.CancelledReceipts>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<RetailFlow.Api.Operators.OperatorPins>().EnsureSchemaAsync();
 
     // Row-level security on every tenant table this host owns (ADR-0014). Partitions are
@@ -237,6 +239,7 @@ try
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
     RetailFlow.Api.Returns.OwedRefundEndpoints.MapOwedRefundEndpoints(app);
     app.MapOwedReversalEndpoints();
+    RetailFlow.Api.Sales.CancelledReceiptEndpoints.MapCancelledReceiptEndpoints(app);
     RetailFlow.Api.Operators.OperatorEndpoints.MapOperatorEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
