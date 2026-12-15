@@ -53,7 +53,7 @@ try
 
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,
-        typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
+        typeof(RetailFlow.StockLedger.StockMovement).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly,
         typeof(RetailFlow.Api.Catalog.CatalogChangedHandler).Assembly);
 

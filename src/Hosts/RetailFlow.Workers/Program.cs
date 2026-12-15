@@ -34,7 +34,7 @@ try
     // via the assembly scan configured in RetailFlow.Platform.
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,
-        typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
+        typeof(RetailFlow.StockLedger.StockMovement).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
     var host = builder.Build();
