@@ -1,7 +1,6 @@
 # ADR-0008 — RabbitMQ com quorum queues; sem Kafka, sem Event Sourcing
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 ## Contexto
 
 "Um event bus" não é decisão: falta a topologia, que é exatamente onde sistemas de
@@ -116,3 +115,18 @@ responsável e aparece no Admin.
   agregado para descartar eventos fora de ordem.
 - Contratos versionados exigem disciplina. Sem teste de contrato
   (`tests/RetailFlow.ContractTests`), a regra de compatibilidade é só uma intenção.
+
+## Revisão 2026-12-15 — quorum queues declaradas
+
+A fila de eventos de integração de cada host e a fila de mensagens mortas do Wolverine são
+quorum queues (`UseQuorumQueues`). Só as filas de resposta de cada processo continuam
+classic, por serem efêmeras. `QuorumQueueTests` prova o tipo redeclarando a fila da Api:
+o RabbitMQ só aceita uma redeclaração do mesmo tipo.
+
+**Broker que já tem as filas classic.** O RabbitMQ recusa redeclarar uma fila com outro
+tipo, e o host não sobe (`PRECONDITION_FAILED - inequivalent arg 'x-queue-type'`). A troca é
+feita uma vez, com os hosts parados: tirar as mensagens pendentes de cada fila (pela API de
+gerenciamento), apagar a fila, recriá-la como quorum com o mesmo dead-letter exchange
+(`wolverine-dead-letter-queue`) e a ligação ao exchange de integração, e republicar as
+mensagens. Uma fila vazia pode só ser apagada: o host a recria ao subir. Foi o que se fez no
+ambiente de desenvolvimento, sem perder as duas mensagens que estavam em `fiscal.events`.

@@ -1,7 +1,6 @@
 # ADR-0010 — Particionamento temporal e retenção no PostgreSQL desde o schema inicial
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 ## Contexto
 
 A premissa P4 fala em "milhões de produtos", mas esse não é o problema. Uma tabela
@@ -111,3 +110,26 @@ historicamente — o que é a parte cara de adicionar depois.
   Precisa de disciplina e de detecção em revisão.
 - `pg_partman` é uma dependência de extensão a mais para instalar e versionar.
 - Arquivamento em Parquet é um pipeline novo para construir, testar e monitorar.
+
+## Revisão 2026-12-15 — o job de partições, sem pg_partman
+
+O `pg_partman` não vem na imagem oficial do PostgreSQL e exigiria uma imagem própria em
+todo ambiente. O mesmo trabalho é feito por `PartitionMaintenance`, na Api (o host dono das
+migrações), ao subir, a cada seis horas e no `--migrate` de cada deploy:
+
+- **Encontra as tabelas no catálogo**: toda tabela particionada por mês numa coluna de data.
+  Não há lista para manter em dia com as migrações.
+- **Cria o mês corrente e os três seguintes.** Linhas que já caíram na DEFAULT daquele mês
+  entram na partição nova na mesma transação, porque o PostgreSQL recusa anexar uma partição
+  cujo intervalo a DEFAULT ainda tem. A partição nova recebe a política de tenant quando a
+  tabela-mãe tem RLS ([ADR-0014](ADR-0014-tenantid-dormente.md)).
+- **Arquiva o que passou da retenção**: 13 meses, e 60 para `fiscal.documents`
+  (configurável em `Partitions`). A partição é desanexada e vai para o schema `archive`,
+  fora de toda consulta e do alcance do papel de aplicação. **Não é apagada**: exportar para
+  Parquet e descartar é decisão de quem opera.
+
+Uma transação por tabela, sob advisory lock de transação: réplicas não disputam, e o pool do
+PgBouncer não atrapalha. Antes do job, só novembro e dezembro de 2026 tinham partição: a
+partir de 1º de janeiro tudo iria para a DEFAULT.
+
+Fica de fora: a exportação para Parquet e o descarte do arquivo, e as réplicas de leitura.

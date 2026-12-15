@@ -1,6 +1,6 @@
 # Cronograma — do esqueleto ao PDV completo
 
-> Atualizado em 2026-12-11. Estimativas para **uma pessoa em tempo integral**; são ordens
+> Atualizado em 2026-12-15. Estimativas para **uma pessoa em tempo integral**; são ordens
 > de grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
 > destrava a seguinte.
 
@@ -191,6 +191,12 @@ o ambiente for um só ([ADR-0039](ADRs/ADR-0039-deploy-staging-e-segredos.md)).
 
 **Fica para a produção:** TLS e domínio no Gateway, backup fora da máquina, um cofre de
 segredos gerenciado e Loki/Tempo no lugar do Seq.
+
+## Pendências dos ADRs parciais · feito em 2026-12-15
+
+- [x] Quorum queues (ADR-0008): as filas de eventos dos hosts e a de mensagens mortas, com o procedimento para um broker que já tinha filas classic
+- [x] Job de partições (ADR-0010): o mês corrente e os três seguintes criados antes de precisar, linhas que caíram na DEFAULT movidas para o mês certo, o que passou da retenção arquivado no schema `archive`. Sem ele, a partir de 1º de janeiro de 2027 toda venda iria para a DEFAULT
+- [x] Reserva de estoque por TTL (ADR-0016): descartada na venda de balcão, em que o produto está na mão do cliente; os eventos de reserva, nunca usados, saíram do código
 
 ## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
 

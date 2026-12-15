@@ -491,6 +491,12 @@ um staging inteiro numa máquina com Docker, CD a partir da branch `staging` com
 como etapa e rollback automático, segredos em arquivo (e a chave do banco do Edge selada
 com DPAPI) e o painel de SLIs com alertas no Grafana (ADR-0039).
 
+Depois dela, três pendências de ADRs parciais: as filas do RabbitMQ viraram quorum queues
+(ADR-0008); um job cria as partições dos próximos meses e arquiva as antigas (ADR-0010) — sem
+ele, a partir de janeiro de 2027 toda venda iria para a partição DEFAULT; e a reserva de
+estoque por TTL foi descartada na venda de balcão, em que o produto está na mão do cliente
+(ADR-0016).
+
 A fase 9 fechou o app do caixa: operadores vindos do Keycloak, com PIN definido no Admin e
 conferido pela loja sem internet, e a tela que bloqueia sozinha (ADR-0038); cupom impresso
 na impressora térmica da loja, com o QR Code; itens cancelados chegando à nuvem com o motivo;
