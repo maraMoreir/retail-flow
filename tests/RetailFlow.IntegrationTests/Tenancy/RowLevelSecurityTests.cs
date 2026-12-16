@@ -80,6 +80,28 @@ public sealed class RowLevelSecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnOwnerThatDoesNotBypassRowSecurity_IsRefusedAtStartup_InsteadOfSystemJobsSeeingNothing()
+    {
+        // A managed Postgres whose owner role lacks BYPASSRLS (ADR-0040): its own database, its own tables.
+        foreach (var statement in new[] { "create role plain_owner login password 'owner-only-secret' createrole nosuperuser nobypassrls", "create database plain_owned owner plain_owner" })
+        {
+            await using var setup = _owner.CreateCommand(statement); // create database runs alone, outside any batch
+            await setup.ExecuteNonQueryAsync();
+        }
+
+        var plain = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString()) { Database = "plain_owned", Username = "plain_owner", Password = "owner-only-secret" }.ConnectionString;
+        await using var plainOwner = NpgsqlDataSource.Create(plain);
+        await using (var schema = plainOwner.CreateCommand("create schema s; create table s.rows (tenant_id uuid not null, n int not null)"))
+        {
+            await schema.ExecuteNonQueryAsync();
+        }
+
+        var app = new NpgsqlConnectionStringBuilder(plain) { Username = "plain_app", Password = "app-only-secret" }.ConnectionString;
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => TenantIsolation.EnsureAsync(plainOwner, app, ["s.rows"]));
+        Assert.Contains("BYPASSRLS", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task EachTenant_SeesOnlyItsOwnRows_WhateverTheQueryForgets()
     {
         // No "where tenant_id": the filter a developer forgets is the one RLS adds.

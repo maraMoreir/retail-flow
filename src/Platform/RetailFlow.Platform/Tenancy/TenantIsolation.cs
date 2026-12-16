@@ -51,7 +51,16 @@ public static class TenantIsolation
             await Execute(connection, (string)(await password.ExecuteScalarAsync(cancellationToken))!, cancellationToken);
         }
 
-        await Execute(connection, $"alter role {role} nosuperuser nobypassrls", cancellationToken);
+        // Only when someone gave it either: changing these attributes takes a superuser, which a
+        // managed Postgres's owner is not (ADR-0040).
+        await using (var elevated = new NpgsqlCommand("select rolsuper or rolbypassrls from pg_roles where rolname = @r", connection))
+        {
+            elevated.Parameters.AddWithValue("r", role);
+            if (await elevated.ExecuteScalarAsync(cancellationToken) is true)
+            {
+                await Execute(connection, $"alter role {role} nosuperuser nobypassrls", cancellationToken);
+            }
+        }
 
         // Data access on every application schema; never DDL.
         var schemas = new List<string>();
@@ -102,6 +111,28 @@ public static class TenantIsolation
         foreach (var (schema, name) in targets)
         {
             await ProtectAsync(connection, schema, name, cancellationToken);
+        }
+
+        // FORCE binds the owner too, unless it bypasses row security: the system jobs (archive,
+        // export, partitions) read every tenant as the owner. A managed Postgres (Neon, RDS)
+        // gives the owner that through its own roles - or not, and then those jobs would see
+        // nothing, silently. Asked of the database itself: row_security = off fails on a
+        // policy that still applies to this role.
+        if (targets.Count > 0)
+        {
+            var (probeSchema, probeName) = targets[0];
+            await Execute(connection, "savepoint owner_bypass_probe", cancellationToken);
+            try
+            {
+                await Execute(connection, $"""set local row_security = off; select 1 from "{probeSchema}"."{probeName}" where false""", cancellationToken);
+                await Execute(connection, "release savepoint owner_bypass_probe; set local row_security = on", cancellationToken);
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+                throw new InvalidOperationException(
+                    "The owner connection (ConnectionStrings:Postgres) does not bypass row-level security, so the system jobs would read no tenant's rows. "
+                    + "Give its role BYPASSRLS (on Neon: the project's owner role, member of neon_superuser) - see docs/DEPLOY-PRODUCTION.md.", e);
+            }
         }
 
         await transaction.CommitAsync(cancellationToken);
