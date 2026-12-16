@@ -1,4 +1,5 @@
 using RetailFlow.Telemetry;
+using RetailFlow.Admin;
 using RetailFlow.Admin.Components;
 using RetailFlow.Admin.Gateway;
 using Serilog;
@@ -15,6 +16,9 @@ builder.Host.UseSerilog((context, configuration) => configuration
 builder.AddRetailFlowTelemetry("RetailFlow.Admin");
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+
+// A Keycloak login with the admin role in front of every page (AdminLogin).
+var login = builder.AddAdminLogin();
 
 // Everything the Admin shows comes through the gateway, never from a module's database,
 // under its own Keycloak service account (client credentials, admin realm role).
@@ -37,9 +41,12 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
-app.MapStaticAssets();
-app.MapGet("/health/live", () => Results.Ok());
+app.MapStaticAssets().AllowAnonymous();
+app.MapGet("/health/live", () => Results.Ok()).AllowAnonymous();
+app.MapAdminLogin(login);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();
