@@ -290,6 +290,9 @@ services:
       <<: *host-env
       Admin__GatewayUrl: http://gateway:8080/
       Admin__TokenUrl: http://keycloak:8080/realms/retailflow/protocol/openid-connect/token
+      # Staging: the Admin listens on localhost only, behind the SSH tunnel, and Keycloak is not
+      # reachable by a browser here - so no login. Production turns it on (ADR-0040).
+      Admin__Login__Enabled: "false"
     secrets:
       - { source: admin_client_secret, target: Admin__ClientSecret }
     ports:
