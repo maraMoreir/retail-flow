@@ -85,4 +85,6 @@ e mais coisa para aprender antes do primeiro deploy.
 - Perder o arquivo da chave do Edge torna o banco da loja ilegível. O que já sincronizou está
   na nuvem; o que não sincronizou se perde. O backup da loja precisa levar a chave junto
   com o banco.
-- O ambiente de produção (TLS no Gateway, domínio, backup fora da máquina) ainda não existe.
+- O ambiente de produção (TLS no Gateway, domínio, backup fora da máquina) ficou para o
+  [ADR-0040](ADR-0040-producao-vm-sp-neon-r2.md): uma VM em São Paulo com este mesmo
+  procedimento, o banco no Neon e os objetos no R2.

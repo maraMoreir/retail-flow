@@ -160,7 +160,11 @@ dono e prazo, exibida no Admin.
 - **Dados pessoais** (ADR-0027): CPF nunca em logs ou URLs (`PersonalDataTests`); a réplica
   da cloud guarda só um HMAC dele; retenção por categoria de dado.
 - **Segredos**: nunca no repositório. Em desenvolvimento, `dotnet user-secrets`; no staging,
-  um arquivo por chave montado como Docker secret e lido como configuração (ADR-0039).
+  um arquivo por chave montado como Docker secret e lido como configuração (ADR-0039); na
+  produção, as senhas do Neon e a chave do R2 são escritas por uma pessoa (ADR-0040).
+- **Admin**: login OpenID Connect no Keycloak com o papel `admin` em todas as páginas,
+  inclusive no circuito do Blazor; sem o papel, "Sem acesso" (ADR-0040). Desligado só onde
+  o Admin é alcançável apenas por túnel SSH.
 
 ## Observabilidade
 
@@ -171,8 +175,8 @@ exporta através do Gateway com um buffer em disco limitado.
 
 As métricas vão do Collector para o Prometheus, com `service_name` e `store_id` como labels;
 o Grafana sobe com o painel *RetailFlow — SLIs da loja e da nuvem* e seis alertas
-provisionados (`docker/observability`). Logs e traces vão para o Seq, no desenvolvimento e
-no staging; Loki e Tempo ficam para a produção.
+provisionados (`docker/observability`). Logs e traces vão para o Seq no desenvolvimento e
+no staging, e para o Loki e o Tempo na produção, ligados pelo trace id no Grafana (ADR-0040).
 
 ## Dados
 
@@ -185,7 +189,10 @@ para Parquet no object storage, conferida, e só a descarta se `ArchiveExport:Dr
 estiver ligado. O sync do ERP grava cada página no catálogo por COPY binário numa staging
 temporária e um único merge (ADR-0015). Uma réplica por streaming replication recebe as
 leituras que podem estar um instante atrasadas, o feed de catálogo das lojas e a saúde da rede
-(`ConnectionStrings:PostgresRead`; sem ela, tudo lê do primário).
+(`ConnectionStrings:PostgresRead`; sem ela, tudo lê do primário). Na produção, o banco é o
+Neon em São Paulo: dono e sessão do Wolverine no endpoint direto, papel da aplicação no
+pooled, leituras na réplica nativa; o dono precisa de `BYPASSRLS`, e os hosts conferem
+isso ao subir (ADR-0040).
 As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 ## Testes
@@ -202,7 +209,11 @@ As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 Um Dockerfile (`docker/hosts/Dockerfile`) gera a imagem de cada host da nuvem. O staging
 roda numa máquina com Docker (`deploy/staging`), e cada merge na branch `staging` passa
-pelo CD: build e testes, imagens no GHCR e `deploy.sh` por SSH (ADR-0039).
+pelo CD: build e testes, imagens no GHCR e `deploy.sh` por SSH (ADR-0039). A produção
+(`deploy/production`, ADR-0040) usa as mesmas imagens e o mesmo procedimento numa VM em
+São Paulo, atrás do Caddy com HTTPS, com o banco no Neon e os objetos no R2. O deploy é
+manual, com uma tag que já passou pelo staging
+([DEPLOY-PRODUCTION.md](DEPLOY-PRODUCTION.md)).
 
 ```
 merge em staging ─► testes ─► imagens (GHCR) ─► deploy.sh <tag>

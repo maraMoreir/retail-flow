@@ -149,6 +149,7 @@ inclusive as ruins.
 | [0037](docs/ADRs/ADR-0037-niveis-de-degradacao.md) | Níveis de degradação da loja |
 | [0038](docs/ADRs/ADR-0038-operadores-do-caixa-offline.md) | Operadores do caixa: Keycloak como origem, PIN conferido na loja |
 | [0039](docs/ADRs/ADR-0039-deploy-staging-e-segredos.md) | Deploy: staging com Docker, migração como etapa, rollback e segredos em arquivo |
+| [0040](docs/ADRs/ADR-0040-producao-vm-sp-neon-r2.md) | Produção: VM em São Paulo, Postgres no Neon, objetos no R2, HTTPS pelo Caddy e login no Admin |
 | [006](docs/ADRs/006-messaging-and-mediator-library-choice.md) | Wolverine como biblioteca de mensageria e mediator |
 
 As notas de implementação antigas 001, 002 e 004 foram substituídas e removidas.
@@ -301,7 +302,9 @@ a matrícula. A impressora térmica é configurada em `Printer:Address` no Store
 
 Um realm já importado não é reimportado: depois de mudar o `realm-export.json`, recrie o
 Keycloak (`docker compose rm -sf keycloak && docker compose up -d keycloak`) ou aplique a
-mudança pelo console de administração.
+mudança pelo console de administração. É o caso do client `retailflow-admin-web`, do login do Admin
+(ADR-0040): num Keycloak de desenvolvimento anterior a ele, o Admin cai numa página de erro
+do Keycloak até o realm ser recriado.
 
 O compose de desenvolvimento também sobe a observabilidade:
 
@@ -347,6 +350,30 @@ deploy/staging/dc logs -f api
 - **O CD precisa**, em *Settings > Secrets and variables > Actions*, das variáveis
   `STAGING_HOST`, `STAGING_USER` e `STAGING_PATH` e dos segredos `STAGING_SSH_KEY` e
   `STAGING_KNOWN_HOSTS`. Sem `STAGING_HOST`, as imagens são publicadas e o deploy é pulado.
+
+## Produção
+
+A produção ([ADR-0040](docs/ADRs/ADR-0040-producao-vm-sp-neon-r2.md)) é o procedimento do
+staging com três diferenças:
+
+- **Onde roda**: uma VM em São Paulo para os hosts, o broker, o cache, o Keycloak e a
+  observabilidade; o Postgres no **Neon em São Paulo** (pooler, réplica de leitura e PITR);
+  o XML fiscal e o Parquet no **Cloudflare R2**.
+- **Acesso**: só o Caddy escuta na internet, com HTTPS automático para o Gateway, o Admin
+  e o login do Keycloak. O Admin pede login com o papel `admin`, e o realm de produção não
+  traz nenhuma pessoa de demonstração.
+- **Logs e traces** vão para o Loki e o Tempo, no Grafana, no lugar do Seq.
+
+O passo a passo, do projeto no Neon ao primeiro acesso, está em
+[docs/DEPLOY-PRODUCTION.md](docs/DEPLOY-PRODUCTION.md):
+
+```bash
+deploy/production/secrets.sh init     # depois de escrever as senhas do Neon e a chave do R2
+deploy/production/deploy.sh <tag>     # uma tag que já passou pelo staging
+```
+
+A NF-e de devolução continua em homologação até a Fase 15, porque só os endpoints de
+homologação da SEFAZ-SP estão configurados.
 
 <img src="docs/telas/grafana-slis.jpg" alt="Painel de SLIs no Grafana" width="800">
 
@@ -448,15 +475,17 @@ tests/
 deploy/
   build-images.sh                as imagens dos sete hosts (PUSH=1 publica)
   staging/                       compose do staging, deploy.sh, secrets.sh, dc (ADR-0039)
+  production/                    compose de produção, Caddyfile, deploy.sh, secrets.sh, realm.js (ADR-0040)
 docker/
   hosts/Dockerfile               um Dockerfile para todos os hosts da nuvem
-  keycloak/                      realm (segredos de client como placeholders)
+  keycloak/                      realms de dev e de produção (segredos de client como placeholders)
   otel/                          config do OTel Collector
-  observability/                 Prometheus, e o painel e os alertas do Grafana
+  observability/                 Prometheus, o painel e os alertas do Grafana; Loki e Tempo (production/)
 docker-compose.yml               Postgres, PgBouncer, RabbitMQ, Redis, Object Storage (S3),
                                  OTel Collector, Prometheus, Grafana, Seq, Keycloak
 docs/
   ARCHITECTURE.md
+  DEPLOY-PRODUCTION.md           runbook da produção (ADR-0040)
   ADRs/                          registros de decisão
   DesignDocs/                    modelo C4 + schema de referência
 ```

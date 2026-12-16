@@ -1,4 +1,5 @@
 using RetailFlow.Telemetry;
+using Amazon.Runtime;
 using Amazon.S3;
 using RetailFlow.Platform.Tenancy;
 using RetailFlow.Fiscal.Archive;
@@ -18,7 +19,7 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.Fiscal")
     .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+    .SeqIfConfigured(context.Configuration), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
 builder.AddRetailFlowTelemetry("RetailFlow.Fiscal");
 
@@ -39,7 +40,14 @@ builder.Services.AddSingleton<NumberRangeAllocator>();
 var storage = builder.Configuration.GetSection(ObjectStorageOptions.SectionName).Get<ObjectStorageOptions>() ?? new();
 builder.Services.AddSingleton(storage);
 builder.Services.AddSingleton<IAmazonS3>(_ => new AmazonS3Client(storage.AccessKey, storage.SecretKey,
-    new AmazonS3Config { ServiceURL = storage.ServiceUrl.ToString(), ForcePathStyle = true }));
+    new AmazonS3Config
+        {
+            ServiceURL = storage.ServiceUrl.ToString(),
+            ForcePathStyle = true,
+            // Checksums only where S3 requires them: what Cloudflare R2 and SeaweedFS both accept (ADR-0040).
+            RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+            ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+        }));
 builder.Services.AddSingleton<IXmlArchive, S3XmlArchive>();
 builder.Services.AddSingleton<FiscalDocumentStore>();
 builder.Services.AddSingleton<NfceArchiveIntake>();

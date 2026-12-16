@@ -1,6 +1,7 @@
 using System.Data;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Npgsql;
@@ -30,6 +31,12 @@ internal sealed class ArchiveExportSettings
     /// Off by default: ADR-0010 leaves discarding to whoever operates the database.
     /// </summary>
     public bool DropAfterExport { get; init; }
+
+    /// <summary>
+    /// Creates the bucket when it is missing. Off where the bucket is made by a person and the
+    /// key may only write into it (an R2 token scoped to one bucket, ADR-0040).
+    /// </summary>
+    public bool CreateBucket { get; init; } = true;
 
     public int RowGroupSize { get; init; } = 50_000;
 
@@ -87,7 +94,7 @@ internal sealed partial class PartitionExporter(
         try
         {
             if (pending.Count == 0) return [];
-            await EnsureBucketAsync(cancellationToken);
+            if (settings.CreateBucket) await EnsureBucketAsync(cancellationToken);
 
             var results = new List<PartitionExportResult>();
             foreach (var table in pending)
@@ -384,7 +391,14 @@ internal static class PartitionExportRegistration
 
         services.AddSingleton(sp => new PartitionExporter(
             sp.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
-            new AmazonS3Client(settings.AccessKey, settings.SecretKey, new AmazonS3Config { ServiceURL = settings.ServiceUrl.ToString(), ForcePathStyle = true }),
+            new AmazonS3Client(settings.AccessKey, settings.SecretKey, new AmazonS3Config
+            {
+                ServiceURL = settings.ServiceUrl.ToString(),
+                ForcePathStyle = true,
+                // Checksums only where S3 requires them: what Cloudflare R2 and SeaweedFS both accept (ADR-0040).
+                RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED,
+                ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED,
+            }),
             settings, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<PartitionExporter>>()));
         services.AddHostedService<PartitionExportWorker>();
         return services;

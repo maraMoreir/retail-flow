@@ -29,6 +29,11 @@
             </div>
         </nav>
 
+        <AuthorizeView>
+            <Authorized>
+                <p class="lateral-rodape">@context.User.Identity?.Name · <a href="sair">Sair</a></p>
+            </Authorized>
+        </AuthorizeView>
         <p class="lateral-rodape">Ambiente: @(Environment.IsDevelopment() ? "desenvolvimento" : Environment.EnvironmentName)</p>
     </aside>
 

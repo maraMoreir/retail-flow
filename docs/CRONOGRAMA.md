@@ -1,6 +1,6 @@
 # Cronograma — do esqueleto ao PDV completo
 
-> Atualizado em 2026-12-15. Estimativas para **uma pessoa em tempo integral**; são ordens
+> Atualizado em 2026-12-16. Estimativas para **uma pessoa em tempo integral**; são ordens
 > de grandeza para planejar, não compromisso. A ordem importa mais que as datas: cada fase
 > destrava a seguinte.
 
@@ -190,7 +190,8 @@ o ambiente for um só ([ADR-0039](ADRs/ADR-0039-deploy-staging-e-segredos.md)).
 - [x] Documentação: `ARCHITECTURE.md` no estado atual e a tabela de ADRs completa no README
 
 **Fica para a produção:** TLS e domínio no Gateway, backup fora da máquina, um cofre de
-segredos gerenciado e Loki/Tempo no lugar do Seq.
+segredos gerenciado e Loki/Tempo no lugar do Seq. Feito, menos o cofre, na preparação da
+produção abaixo.
 
 ## Pendências dos ADRs parciais · feito em 2026-12-15
 
@@ -202,6 +203,24 @@ segredos gerenciado e Loki/Tempo no lugar do Seq.
 - [x] COPY no sync do ERP (ADR-0015): cada página entra na réplica de catálogo por COPY binário numa staging temporária e um merge só, no lugar de um INSERT por linha
 - [x] Réplica de leitura (ADR-0010): streaming replication em dev e no staging; o feed de catálogo das lojas e a saúde da rede leem dela, e sem ela tudo lê do primário
 - [x] Compensação do passo 5 (ADR-0016): a devolução. A NFC-e cancelada é publicada pelo Fiscal e deixa a venda pendente no Admin até tudo voltar ou alguém concluir; a devolução de venda com nota cancelada não emite NF-e (antes, ficava girando na fila para sempre)
+
+## Preparação da produção · feito em 2026-12-16
+
+Uma VM em São Paulo, o Postgres no Neon (`aws-sa-east-1`) e os objetos no Cloudflare R2,
+escolhidos em vez de Render + Vercel, que não têm região no Brasil e não rodam o Admin
+([ADR-0040](ADRs/ADR-0040-producao-vm-sp-neon-r2.md)).
+
+- [x] `deploy/production`: o compose do staging sem Postgres nem object storage, com o Caddy como única porta e HTTPS automático para o Gateway, o Admin e o login do Keycloak
+- [x] Login no Admin: OpenID Connect com o papel `admin` em todas as páginas, "Sair" que encerra a sessão no Keycloak e chaves do cookie num volume
+- [x] Realm de produção sem pessoas de demonstração e com HTTPS exigido, gerado do de desenvolvimento e conferido por teste
+- [x] Neon: endpoints direto, pooled e de leitura nas connection strings; a configuração do RLS funciona com um dono que não é superusuário, e os hosts se recusam a subir se o dono não ignorar o RLS
+- [x] R2 para o XML fiscal e o Parquet (checksums compatíveis, bucket criado por uma pessoa)
+- [x] Loki e Tempo no lugar do Seq, ligados pelo trace id no Grafana
+- [x] `secrets.sh` e `deploy.sh` de produção, testes de arquitetura (só o Caddy na internet, login ligado, segredos conferidos) e o runbook [DEPLOY-PRODUCTION.md](DEPLOY-PRODUCTION.md)
+
+**Fica para quando o ambiente existir:** criar a VM, o DNS, o projeto no Neon e os buckets
+no R2 (o runbook diz o quê); os endpoints de produção da SEFAZ-SP, junto da Fase 15; e o
+CD até a produção, com um environment protegido e aprovação.
 
 ## Fase 15 — NFC-e autorizada de verdade · quando houver as credenciais
 

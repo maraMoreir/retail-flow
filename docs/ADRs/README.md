@@ -22,7 +22,7 @@ discussão) a partir de histórico de chat.
 |---|-------|--------|
 | [006](006-messaging-and-mediator-library-choice.md) | Escolha da biblioteca de mensageria e mediator (Wolverine) | Aceita, implementada |
 | 003 | Avaliação de Event Sourcing | Não escrita: a [ADR-0008](ADR-0008-rabbitmq-sem-kafka.md) descarta Event Sourcing no núcleo |
-| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md), [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md), [ADR-0038](ADR-0038-operadores-do-caixa-offline.md) e [ADR-0039](ADR-0039-deploy-staging-e-segredos.md) |
+| 005 | Estratégia de segurança | Respondida em parte pelas [ADR-0019](ADR-0019-ciclo-de-vida-certificado-a1.md), [ADR-0026](ADR-0026-identidade-do-edge.md), [ADR-0027](ADR-0027-dados-pessoais-e-retencao.md), [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md), [ADR-0038](ADR-0038-operadores-do-caixa-offline.md), [ADR-0039](ADR-0039-deploy-staging-e-segredos.md) e [ADR-0040](ADR-0040-producao-vm-sp-neon-r2.md) |
 
 ---
 
@@ -106,9 +106,10 @@ Comece pela **0020**: ela define o escopo dentro do qual todas as outras decisõ
 |---|---|---|
 | [0008](ADR-0008-rabbitmq-sem-kafka.md) | RabbitMQ com quorum queues; sem Kafka | Implementada |
 | [0011](ADR-0011-pgbouncer-isolamento-pools.md) | PgBouncer e isolamento de pools por workload | Implementada |
-| [0013](ADR-0013-observabilidade-otlp.md) | Pipeline único de telemetria via OTLP; Seq só em dev | Parcial: métricas no Prometheus/Grafana com painel de SLIs e alertas (dev e staging); logs e traces ainda no Seq |
+| [0013](ADR-0013-observabilidade-otlp.md) | Pipeline único de telemetria via OTLP; Seq só em dev | Implementada: métricas no Prometheus/Grafana; logs e traces no Seq (dev e staging) e no Loki/Tempo (produção) |
 | [0025](ADR-0025-atualizacao-frota-edge.md) | Estratégia de atualização da frota de Edges | Implementada |
 | [0039](ADR-0039-deploy-staging-e-segredos.md) | Deploy: staging numa máquina com Docker, migração como etapa, rollback e segredos em arquivo | Implementada |
+| [0040](ADR-0040-producao-vm-sp-neon-r2.md) | Produção: VM em São Paulo, Postgres no Neon, objetos no R2, HTTPS pelo Caddy e login no Admin | Implementada (sem ambiente no ar) |
 
 #### Arquiteto de Segurança da Informação
 

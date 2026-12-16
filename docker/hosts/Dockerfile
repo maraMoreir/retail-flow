@@ -46,6 +46,9 @@ LABEL org.opencontainers.image.source="https://github.com/maraMoreir/retail-flow
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.title="${ASSEMBLY}"
 EXPOSE 8080
+# Where a host keeps state that must outlive the container - the Admin's cookie keys - on a
+# volume; a new named volume takes this ownership, so the non-root user can write to it.
+RUN mkdir -p /keys && chown "$APP_UID" /keys
 USER $APP_UID
 
 # No curl or wget in the runtime image: bash's /dev/tcp is enough to ask /health/live.
