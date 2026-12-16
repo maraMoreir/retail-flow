@@ -102,6 +102,27 @@
       ]
     },
     {
+      "clientId": "retailflow-admin-web",
+      "name": "RetailFlow Admin (people signing in)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${RF_ADMIN_WEB_CLIENT_SECRET:retailflow-admin-web-dev-secret}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "${RF_ADMIN_URL:http://localhost:5200}/signin-oidc"
+      ],
+      "webOrigins": [
+        "${RF_ADMIN_URL:http://localhost:5200}"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${RF_ADMIN_URL:http://localhost:5200}/signout-callback-oidc"
+      }
+    },
+    {
       "clientId": "retailflow-directory",
       "name": "RetailFlow Api - operator directory (service account, read-only: view-users, view-realm)",
       "enabled": true,
