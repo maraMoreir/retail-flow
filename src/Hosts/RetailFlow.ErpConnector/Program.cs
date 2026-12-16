@@ -18,7 +18,7 @@ builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
     .Enrich.WithProperty("Application", "RetailFlow.ErpConnector")
     .WriteTo.Console()
-    .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+    .SeqIfConfigured(context.Configuration), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
 builder.AddRetailFlowTelemetry("RetailFlow.ErpConnector");
 

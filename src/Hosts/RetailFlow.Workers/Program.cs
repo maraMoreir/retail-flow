@@ -20,7 +20,7 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Workers")
         .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+        .SeqIfConfigured(builder.Configuration), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
     builder.AddRetailFlowTelemetry("RetailFlow.Workers");
 
