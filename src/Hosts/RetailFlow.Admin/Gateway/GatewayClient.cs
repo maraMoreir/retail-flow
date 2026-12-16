@@ -19,6 +19,11 @@ public sealed record OwedReversalRow(
     Guid DeviceId, Guid StoreId, string ConcentratorId, string AcquirerNsu, string? AuthorizationCode, string Method, decimal Amount,
     DateTimeOffset AuthorizedAt, string? Problem, DateTimeOffset FirstReportedAt, DateTimeOffset DueAt);
 
+/// <summary>A sale whose NFC-e was cancelled and that still counts until it is returned (ADR-0016, step 5).</summary>
+public sealed record CancelledReceiptRow(
+    Guid SaleId, Guid StoreId, DateOnly BusinessDate, string AccessKey, DateTimeOffset CancelledAt, string CancelledBy, string Reason,
+    bool SaleArrived, decimal Sold, decimal Returned);
+
 public sealed record DivergenceRow(Guid Id, string Kind, string Reference, string Detail, string Owner, DateTimeOffset DueAt);
 
 public sealed record CatalogProductRow(
@@ -335,6 +340,24 @@ public sealed class GatewayClient(HttpClient http, AdminSettings settings)
     {
         using var response = await http.PostAsJsonAsync(
             $"api/admin/v1/reversals/{device}/{Uri.EscapeDataString(concentratorId)}/resolve", new { resolution, onBehalfOf = concludedBy }, ct);
+        if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
+        {
+            var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);
+            throw new GatewayRefusalException(
+                problem.TryGetProperty("title", out var t) ? t.GetString() ?? "erro" : "erro",
+                problem.TryGetProperty("detail", out var d) ? d.GetString() : null);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<IReadOnlyList<CancelledReceiptRow>> CancelledReceiptsAsync(CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<CancelledReceiptRow>>("api/admin/v1/sales/cancelled-receipts/", ct) ?? [];
+
+    public async Task ConcludeCancelledReceiptAsync(string accessKey, string resolution, string concludedBy, CancellationToken ct = default)
+    {
+        using var response = await http.PostAsJsonAsync(
+            $"api/admin/v1/sales/cancelled-receipts/{Uri.EscapeDataString(accessKey)}/conclude", new { resolution, onBehalfOf = concludedBy }, ct);
         if (response.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict)
         {
             var problem = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(ct);

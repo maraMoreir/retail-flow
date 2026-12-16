@@ -172,6 +172,18 @@ public sealed class FiscalDocumentStore(TenantDatabase database)
     }
 
     /// <summary>Where the authorised NFC-e of a sale is archived, or null while the store has not sent it yet.</summary>
+    /// <summary>The sale's NFC-e was cancelled, and no other authorised one replaced it.</summary>
+    public async Task<bool> SaleNfceCancelledAsync(TenantId tenant, Guid saleId, CancellationToken cancellationToken = default)
+    {
+        await using var command = database.For(tenant).CreateCommand("""
+            select coalesce(bool_or(status = 'cancelled') and not bool_or(status = 'authorized'), false) from fiscal.documents
+            where tenant_id = @t and reference_kind = 'sale' and reference_id = @sale and model = 65
+            """);
+        command.Parameters.AddWithValue("t", tenant.Value);
+        command.Parameters.AddWithValue("sale", saleId);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
     public async Task<string?> AuthorizedNfceOfSaleAsync(TenantId tenant, Guid saleId, CancellationToken cancellationToken = default)
     {
         await using var command = database.For(tenant).CreateCommand("""

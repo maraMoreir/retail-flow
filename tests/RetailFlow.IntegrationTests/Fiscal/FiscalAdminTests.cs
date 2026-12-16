@@ -141,6 +141,47 @@ public sealed class FiscalAdminTests(FiscalHostFixture host) : IClassFixture<Fis
     }
 
     [Fact]
+    public async Task CancellingASalesNfce_TellsTheApiThroughTheOutbox_ThatTheSaleStillCounts()
+    {
+        var (id, key) = await ArchivedNfceAsync();
+        Guid sale;
+        await using (var reference = host.Db.CreateCommand("select reference_id from fiscal.documents where tenant_id = @t and id = @id"))
+        {
+            reference.Parameters.AddWithValue("t", Tenant.Value);
+            reference.Parameters.AddWithValue("id", id);
+            sale = (Guid)(await reference.ExecuteScalarAsync())!;
+        }
+
+        var factory = new RabbitMQ.Client.ConnectionFactory { Uri = new Uri(host.RabbitMqUri) };
+        await using var connection = await factory.CreateConnectionAsync();
+        await using var channel = await connection.CreateChannelAsync();
+        var probe = (await channel.QueueDeclareAsync(string.Empty, durable: false, exclusive: true, autoDelete: true)).QueueName;
+        await channel.ExchangeDeclareAsync("retailflow.integration-events", "fanout", durable: true, autoDelete: false);
+        await channel.QueueBindAsync(probe, "retailflow.integration-events", string.Empty);
+
+        var result = await Administration(FiscalSamples.SoldAt.AddMinutes(12), new ScriptedSefaz()).CancelAsync(Tenant, id, "Valor digitado errado no caixa", "backoffice.test");
+        Assert.Equal(AdminVerdict.Done, result.Verdict);
+
+        JsonElement? published = null;
+        for (var i = 0; i < 40 && published is null; i++)
+        {
+            var message = await channel.BasicGetAsync(probe, autoAck: true);
+            if (message is null)
+            {
+                await Task.Delay(250);
+                continue;
+            }
+
+            var body = JsonDocument.Parse(message.Body).RootElement.Clone();
+            if (body.TryGetProperty("accessKey", out var k) && k.GetString() == key.Value) published = body;
+        }
+
+        Assert.NotNull(published);
+        Assert.Equal((sale, Tenant.Value, "backoffice.test"),
+            (published.Value.GetProperty("saleId").GetGuid(), published.Value.GetProperty("tenantId").GetGuid(), published.Value.GetProperty("cancelledBy").GetString()));
+    }
+
+    [Fact]
     public async Task WhatTheRulesOrSefazRefuse_LeavesTheDocumentAuthorised()
     {
         var (id, _) = await ArchivedNfceAsync();

@@ -144,7 +144,7 @@ public static class DependencyInjection
             .MigrationsHistoryTable(MigrationsHistoryTable, StoreCatalogDbContext.Schema)));
         services.AddSingleton(sp => new StoreCatalogDataSource(sp.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>()));
         services.AddSingleton<CatalogReplica>();
-        services.AddScoped<CatalogFeedReader>();
+        services.AddSingleton<CatalogFeedReader>();
         return services;
     }
 }

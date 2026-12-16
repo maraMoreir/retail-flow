@@ -78,6 +78,7 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
 | `CatalogChangedV1`, `CatalogSnapshotCompletedV1` | ErpConnector | Réplica de catálogo |
 | `PriceSnapshotCompletedV1` | ErpConnector | Desativar preços que sumiram do ERP |
 | `CustomersChangedV1` | ErpConnector | Réplica de clientes |
+| `NfceCancelledV1` | Fiscal | Venda com NFC-e cancelada fica pendente de devolução no Admin |
 
 ## Confiabilidade
 
@@ -86,11 +87,12 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
   PostgreSQL.
 - **Idempotência** (ADR-0004): toda escrita vinda da loja traz uma `Idempotency-Key`,
   gravada na mesma transação do seu efeito.
-- **Saga de venda com compensação** (ADR-0016): parcial. A compensação que existe é a da
-  loja: uma cobrança TEF sem venda registrada é estornada sozinha, e uma venda cujo
+- **Saga de venda com compensação** (ADR-0016): uma cobrança TEF sem venda registrada é
+  estornada sozinha na loja, e uma venda cujo
   processo morreu depois da NFC-e é retomada pelo reenvio do caixa. O estorno que a
   adquirente recusa vira item com prazo na fila "Estornos devidos" do Admin. Não há reserva de
-  estoque: na venda de balcão o produto está na mão do cliente (revisão de 2026-12-15).
+  estoque: na venda de balcão o produto está na mão do cliente. Depois da NFC-e, a compensação
+  é a devolução; uma NFC-e cancelada sem devolução fica pendente no Admin.
   Cada consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente.
 - **Filas** (ADR-0008): quorum queues, replicadas por Raft, inclusive a de mensagens mortas.
 - **Identidade da transação** (ADR-0031): data de movimento e sequência por caixa, para que
@@ -181,7 +183,9 @@ mês corrente e os três seguintes e arquiva no schema `archive` o que passou da
 meses; 60 para documentos fiscais), sem apagar. Outro job exporta cada partição arquivada
 para Parquet no object storage, conferida, e só a descarta se `ArchiveExport:DropAfterExport`
 estiver ligado. O sync do ERP grava cada página no catálogo por COPY binário numa staging
-temporária e um único merge (ADR-0015).
+temporária e um único merge (ADR-0015). Uma réplica por streaming replication recebe as
+leituras que podem estar um instante atrasadas, o feed de catálogo das lojas e a saúde da rede
+(`ConnectionStrings:PostgresRead`; sem ela, tudo lê do primário).
 As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 ## Testes
@@ -261,5 +265,3 @@ Veja o [CRONOGRAMA.md](CRONOGRAMA.md). Em resumo:
   a inscrição estadual.
 - **Produção**: TLS e domínio no Gateway, backup fora da máquina, um cofre de segredos de
   verdade, Loki e Tempo no lugar do Seq.
-- **Pendências de ADRs parciais**: réplicas de leitura (ADR-0010) e a compensação do passo 5
-  da saga (ADR-0016).

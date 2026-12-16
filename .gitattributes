@@ -1,3 +1,4 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
 deploy/staging/dc text eol=lf
+docker/postgres/pg_hba.conf text eol=lf

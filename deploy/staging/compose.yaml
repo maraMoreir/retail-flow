@@ -49,6 +49,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "wal_keep_size=1GB"]
     environment:
       POSTGRES_USER: retailflow
       POSTGRES_DB: retailflow
@@ -57,6 +58,30 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-keycloak.sql:ro
+      - ../../docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  # Read replica (ADR-0010): a hot standby streaming from the primary; the Api's
+  # moment-behind reads go here (ConnectionStrings__PostgresRead).
+  postgres-replica:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/replica.sh"]
+    environment:
+      PRIMARY_HOST: postgres
+      PGUSER: retailflow
+      PGDATA: /var/lib/postgresql/data
+    secrets: [postgres_password]
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ../../docker/postgres-replica/replica.sh:/replica.sh:ro
+    depends_on:
+      postgres: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
       interval: 10s
@@ -225,6 +250,7 @@ services:
     secrets:
       - { source: pg_owner, target: ConnectionStrings__Postgres }
       - { source: pg_app, target: ConnectionStrings__PostgresApp }
+      - { source: pg_app_read, target: ConnectionStrings__PostgresRead }
       - { source: rabbitmq_uri, target: RabbitMq__Uri }
       - { source: redis_connection, target: Redis__ConnectionString }
       - { source: device_signing_key, target: DeviceTokens__SigningKey }
@@ -288,6 +314,7 @@ secrets:
   postgres_password: { file: "${SECRETS_DIR:?SECRETS_DIR}/postgres_password" }
   pg_owner: { file: "${SECRETS_DIR}/ConnectionStrings__Postgres" }
   pg_app: { file: "${SECRETS_DIR}/ConnectionStrings__PostgresApp" }
+  pg_app_read: { file: "${SECRETS_DIR}/ConnectionStrings__PostgresRead" }
   rabbitmq_password: { file: "${SECRETS_DIR}/rabbitmq_password" }
   rabbitmq_uri: { file: "${SECRETS_DIR}/RabbitMq__Uri" }
   redis_password: { file: "${SECRETS_DIR}/redis_password" }
@@ -301,6 +328,7 @@ secrets:
 
 volumes:
   postgres_data:
+  postgres_replica_data:
   rabbitmq_data:
   redis_data:
   object_storage_data:

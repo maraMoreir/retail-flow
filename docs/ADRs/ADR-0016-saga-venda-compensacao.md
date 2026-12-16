@@ -1,6 +1,6 @@
 # ADR-0016 — Saga de venda com reserva por TTL e compensação explícita
 
-**Status:** Parcialmente implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
+**Status:** Implementado, com as revisões abaixo · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 
 ## Contexto
 
@@ -173,3 +173,29 @@ devolver, e a nuvem guarda cada uma em `device_management.owed_reversals`, sob R
 
 Falta, do que este ADR decide: a compensação do passo 5. Cobertura: `OwedReversalTests` e
 `TefCompensationTests`.
+
+## Revisão 2026-12-15 (3) — a compensação do passo 5 é a devolução
+
+Depois da NFC-e (o ponto de não retorno) nenhuma máquina reverte a venda. A compensação do
+passo 5 é a **devolução** ([ADR-0017](ADR-0017-devolucao-troca-cancelamento.md)): ela traz o estoque de
+volta com o seu movimento no ledger, devolve o dinheiro e avisa o ERP. Isso já existia. O que
+faltava era o caso em que a NFC-e é cancelada na SEFAZ e ninguém faz a devolução: a venda
+continuava contando no estoque, no caixa e no ERP, sem ninguém saber.
+
+- **O Fiscal publica `NfceCancelledV1`** pelo outbox, na mesma transação que marca a nota
+  como cancelada (a transação Npgsql alistada no outbox do Wolverine).
+- **A Api guarda o cancelamento** e mantém a venda na lista "Vendas com NFC-e cancelada, à
+  espera de devolução" do Admin enquanto o que foi vendido não tiver voltado todo. Isso vale
+  também para uma venda que ainda não chegou à nuvem. Quem resolve de outro jeito (uma nova
+  NFC-e para a mesma venda, por exemplo) conclui à mão, dizendo por quê.
+- **Uma devolução de venda com NFC-e cancelada não emite NF-e de devolução.** A nota já foi
+  anulada, e a SEFAZ não aceita uma devolução que referencie nota cancelada. Antes desta
+  revisão, o emissor procurava só a NFC-e autorizada, não achava e tentava de novo **para
+  sempre**: essa devolução ficaria girando na fila do Fiscal.
+
+Com isso, todos os passos têm a sua compensação: o 2 deixou de existir na venda de balcão, o 3
+é o estorno automático com a fila de exceções, o 4 é o cancelamento dentro da janela, e o 5 é a
+devolução com a pendência no Admin. A orquestração ficou no formato das revisões anteriores, o
+reenvio idempotente do caixa, e não numa tabela `saga_state`. Cobertura:
+`RecordReturnTests.ASaleWhoseNfceWasCancelled_*`, `FiscalAdminTests.CancellingASalesNfce_*`
+e `ReturnNfeIssuanceTests.AReturnOfASaleWhoseNfceWasCancelled_*`.

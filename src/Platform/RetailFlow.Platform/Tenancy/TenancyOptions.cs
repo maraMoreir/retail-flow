@@ -60,7 +60,8 @@ public static class TenancyRegistration
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, options);
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, _ => new TenantDatabase(
             configuration.GetConnectionString("Postgres") ?? throw new InvalidOperationException("Missing required configuration: ConnectionStrings:Postgres."),
-            configuration.GetConnectionString(TenantDatabase.AppConnectionName)));
+            configuration.GetConnectionString(TenantDatabase.AppConnectionName),
+            configuration.GetConnectionString(TenantDatabase.ReadConnectionName)));
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<TenantScope>(services);
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<TenantTransactionInterceptor>(services);
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<TenantCommandInterceptor>(services);

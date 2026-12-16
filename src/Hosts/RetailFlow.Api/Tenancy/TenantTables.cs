@@ -10,7 +10,7 @@ internal static class TenantTables
         "device_management.devices", "device_management.enrollment_tokens", "device_management.owed_reversals",
         "payments.transactions",
         "returns.return_items", "returns.return_refunds", "returns.returns",
-        "sales.day_audits", "sales.sale_items", "sales.sales",
+        "sales.cancelled_receipts", "sales.day_audits", "sales.sale_items", "sales.sales",
         "shared.idempotency_keys", "shared.operator_pins", "shared.stores",
         "stock_ledger.movements",
         "store_catalog.price_rules", "store_catalog.products",

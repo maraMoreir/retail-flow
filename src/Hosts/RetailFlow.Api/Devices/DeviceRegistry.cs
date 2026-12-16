@@ -19,6 +19,9 @@ internal sealed class DeviceDataSource(RetailFlow.Platform.Tenancy.TenantDatabas
 
     /// <summary>A tenant's view, row-level security bound (ADR-0014): the back office's reads and writes.</summary>
     public RetailFlow.Platform.Tenancy.TenantSource For(TenantId tenant) => database.For(tenant);
+
+    /// <summary>Back-office reads that may be a moment behind: on the read replica when there is one (ADR-0010).</summary>
+    public RetailFlow.Platform.Tenancy.TenantSource ForRead(TenantId tenant) => database.ForRead(tenant);
 }
 
 internal sealed record DeviceView(

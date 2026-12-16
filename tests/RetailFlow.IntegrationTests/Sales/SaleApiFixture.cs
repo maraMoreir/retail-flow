@@ -108,10 +108,14 @@ public sealed class SaleApiFixture : IAsyncLifetime
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Postgres", PooledConnectionString);
             builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName, AppConnectionString);
+            // The read path (ADR-0010) on the same database, told apart by its name: never the dev replica of appsettings.Development.
+            builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.Tenancy.TenantDatabase.ReadConnectionName,
+                new Npgsql.NpgsqlConnectionStringBuilder(AppConnectionString) { ApplicationName = "rf-read" }.ConnectionString);
             builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.DependencyInjection.SessionConnectionName, _postgres.GetConnectionString());
             builder.UseSetting("RabbitMq:Uri", _rabbitMq.GetConnectionString());
             builder.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
             builder.UseSetting("Database:MigrateOnStartup", "true");
+            builder.UseSetting("ArchiveExport:Enabled", "false"); // appsettings.Development points it at the dev object storage
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<RetailFlow.Api.Operators.IOperatorSource>(Operators);

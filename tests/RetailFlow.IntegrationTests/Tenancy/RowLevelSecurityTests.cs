@@ -93,6 +93,34 @@ public sealed class RowLevelSecurityTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheReadPath_GoesToTheReadConnection_UnderTheSamePolicies_AndFallsBackToTheAppOne()
+    {
+        // The read connection stands in for a replica: the same role, told apart by its application name.
+        var read = new NpgsqlConnectionStringBuilder(_app) { ApplicationName = "rf-read-replica", MaxPoolSize = 1 }.ConnectionString;
+        await using var withReplica = new TenantDatabase(_postgres.GetConnectionString(), _app, read);
+        Assert.True(withReplica.ReadsFromReplica);
+
+        await using (var command = withReplica.ForRead(A).CreateCommand("select count(*) || ':' || current_setting('application_name') from t.items"))
+        {
+            Assert.Equal("2:rf-read-replica", await command.ExecuteScalarAsync()); // A's rows only, on the read connection
+        }
+
+        await using (var command = withReplica.ForRead(B).CreateCommand("select count(*) from t.items"))
+        {
+            Assert.Equal(1L, await command.ExecuteScalarAsync()); // the same pooled connection, B's scope: nothing left behind
+        }
+
+        await using (var command = withReplica.For(A).CreateCommand("select current_setting('application_name')"))
+        {
+            Assert.NotEqual("rf-read-replica", await command.ExecuteScalarAsync()); // writes and fresh reads stay on the primary
+        }
+
+        Assert.False(_database.ReadsFromReplica); // none configured: reads go where everything else goes
+        await using var fallback = _database.ForRead(A).CreateCommand("select count(*) from t.items");
+        Assert.Equal(2L, await fallback.ExecuteScalarAsync());
+    }
+
+    [Fact]
     public async Task TenantA_CannotWriteIntoTenantB_NorChangeOrDeleteItsRows()
     {
         var insert = await Assert.ThrowsAsync<PostgresException>(() => Insert(A, 99, "smuggled", owner: B));
