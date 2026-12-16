@@ -1,0 +1,29 @@
+# The only door into production (ADR-0040): HTTPS with Let's Encrypt certificates, which
+# Caddy gets and renews by itself once the three names point at this VM.
+{
+	email {$ACME_EMAIL}
+}
+
+# Stores (Store Edge), devices and integrations: the Gateway, which authenticates and rate-limits.
+{$GATEWAY_HOST} {
+	encode zstd gzip
+	reverse_proxy gateway:8080
+}
+
+# The back office, behind its own Keycloak login. Blazor Server keeps a WebSocket open.
+{$ADMIN_HOST} {
+	encode zstd gzip
+	reverse_proxy admin:8080
+}
+
+# Keycloak: only what a browser and the services need - the realm's login, tokens and keys.
+# The admin console is not on the internet; reach it through the SSH tunnel (runbook).
+{$AUTH_HOST} {
+	@public path /realms/retailflow/* /resources/*
+	handle @public {
+		reverse_proxy keycloak:8080
+	}
+	handle {
+		respond 404
+	}
+}

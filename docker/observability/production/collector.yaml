@@ -1,0 +1,52 @@
+# OTel Collector in production (ADR-0040): the same pipelines as docker/otel/collector.yaml,
+# but logs go to Loki and traces to Tempo instead of Seq - both kept on the VM's disk,
+# read in Grafana next to the metrics. Metrics are unchanged: Prometheus scrapes :8889.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+  # ADR-0013: every error and every slow request kept; a sample of the happy path.
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - name: errors
+        type: status_code
+        status_code: { status_codes: [ERROR] }
+      - name: slow
+        type: latency
+        latency: { threshold_ms: 2000 }
+      - name: happy-path
+        type: probabilistic
+        probabilistic: { sampling_percentage: 10 }
+
+exporters:
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp # Loki 3 takes OTLP natively
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true } # the private compose network
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/loki]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]

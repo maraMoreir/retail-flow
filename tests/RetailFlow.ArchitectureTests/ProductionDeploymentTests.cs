@@ -37,6 +37,64 @@ public sealed class ProductionDeploymentTests
         Assert.True(JsonNode.DeepEquals(development, production), "realm-production.json is out of date: run node deploy/production/realm.js");
     }
 
+    private static string[] ProductionCompose() =>
+        File.ReadAllLines(Path.Combine(RepoRoot, "deploy", "production", "compose.yaml"));
+
+    /// <summary>Each service's lines, by the two-space indentation under <c>services:</c>.</summary>
+    private static Dictionary<string, List<string>> Services(string[] compose)
+    {
+        var services = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        List<string>? current = null;
+        var inServices = false;
+        foreach (var line in compose)
+        {
+            if (!line.StartsWith(' ') && line.Length > 0 && !line.StartsWith('#')) inServices = line == "services:";
+            if (!inServices) continue;
+            var service = System.Text.RegularExpressions.Regex.Match(line, "^  ([a-z][a-z0-9-]*):\\s*$");
+            if (service.Success) services[service.Groups[1].Value] = current = [];
+            else current?.Add(line);
+        }
+
+        return services;
+    }
+
+    [Fact]
+    public void InProduction_OnlyCaddy_ListensOnTheInternet()
+    {
+        foreach (var (service, lines) in Services(ProductionCompose()))
+        {
+            var published = lines.Select(l => System.Text.RegularExpressions.Regex.Match(l, "^\\s+- \"(.+)\"$"))
+                .Where(m => m.Success && m.Groups[1].Value.Contains(':', StringComparison.Ordinal)).Select(m => m.Groups[1].Value);
+            if (service == "caddy") continue;
+            Assert.All(published, port => Assert.StartsWith("127.0.0.1:", port, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void InProduction_TheAdminAsksForALogin_AndNoHostLogsToSeq()
+    {
+        var text = string.Join('\n', ProductionCompose());
+        Assert.Contains("Admin__Login__Enabled: \"true\"", text, StringComparison.Ordinal);
+        Assert.Contains("Seq__ServerUrl: \"\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("datalust/seq", text, StringComparison.Ordinal);
+        Assert.Contains("realm-production.json", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("realm-export.json:/", text.Replace("realm-production.json:/opt/keycloak/data/import/realm-export.json", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EverySecretFileTheProductionComposeMounts_IsOneSecretsShChecks()
+    {
+        var files = ProductionCompose()
+            .Select(l => System.Text.RegularExpressions.Regex.Match(l, "SECRETS_DIR[^}]*}/([A-Za-z0-9_]+)\""))
+            .Where(m => m.Success).Select(m => m.Groups[1].Value).ToArray();
+        var script = File.ReadAllText(Path.Combine(RepoRoot, "deploy", "production", "secrets.sh"));
+        var checkedNames = System.Text.RegularExpressions.Regex.Match(script, "for name in (.+?); do", System.Text.RegularExpressions.RegexOptions.Singleline)
+            .Groups[1].Value.Split([' ', '\\', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => Assert.Contains(file, checkedNames));
+    }
+
     private static string RepoRoot { get; } = FindRepoRoot();
 
     private static string FindRepoRoot()
