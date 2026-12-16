@@ -56,6 +56,7 @@ internal static class AdminLogin
 
         if (!settings.Enabled)
         {
+            builder.Services.AddAuthentication(); // no scheme: everyone is anonymous, and no page asks
             builder.Services.AddAuthorization();
             builder.Services.AddCascadingAuthenticationState();
             return settings;
