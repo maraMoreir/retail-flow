@@ -31,6 +31,9 @@ internal sealed record PricingRequest(string UnitPriceRuleId, IReadOnlyList<Appl
 
 internal sealed record SaleLineRequest(string Product, decimal Quantity, decimal UnitPrice, decimal Discount = 0m, PricingRequest? Pricing = null);
 
+/// <summary>An item taken off the cart at the till, with its reason: recorded as a cancelled line, for audit.</summary>
+internal sealed record VoidedLineRequest(string Product, decimal Quantity, decimal UnitPrice, string Reason);
+
 internal sealed record SalePaymentRequest(
     string Method, decimal Amount, string? AcquirerNsu = null, string? TefTransactionId = null, string? AuthorizationCode = null);
 
@@ -45,7 +48,8 @@ internal sealed record RecordSaleRequest(
     long Sequence,
     IReadOnlyList<SaleLineRequest> Lines,
     IReadOnlyList<SalePaymentRequest> Payments,
-    decimal Discount = 0m);
+    decimal Discount = 0m,
+    IReadOnlyList<VoidedLineRequest>? Voids = null);
 
 internal sealed record SaleRecordedResponse(Guid SaleId, string TransactionKey, decimal Total, decimal Change, string Currency);
 
@@ -222,6 +226,14 @@ internal sealed class SaleRecorder(
                 var added = sale.AddLine(new ProductCode(line.Product), Quantity.Of(line.Quantity),
                     UnitPrice.Of(line.UnitPrice, currency), new Money(line.Discount, currency), pricing);
                 if (added.IsFailure) return Result.Failure<Sale>(added.Error);
+            }
+
+            foreach (var voided in body.Voids ?? [])
+            {
+                var line = sale.AddLine(new ProductCode(voided.Product), Quantity.Of(voided.Quantity), UnitPrice.Of(voided.UnitPrice, currency));
+                if (line.IsFailure) return Result.Failure<Sale>(line.Error);
+                var cancelled = sale.CancelLine(line.Value.Number, voided.Reason);
+                if (cancelled.IsFailure) return Result.Failure<Sale>(cancelled.Error);
             }
 
             if (body.Discount > 0m)

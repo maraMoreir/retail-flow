@@ -1,6 +1,6 @@
 # Arquitetura do RetailFlow
 
-O mapa do sistema como ele existe em `dev`. O raciocínio por trás de cada escolha está nos
+O mapa do sistema como ele está hoje (dezembro de 2026, fases 1 a 12 e 14 concluídas). O raciocínio por trás de cada escolha está nos
 [ADRs](ADRs/README.md); a ordem do trabalho, no [CRONOGRAMA.md](CRONOGRAMA.md).
 
 ## Forma do sistema
@@ -20,6 +20,8 @@ lugar de execução diferente.
 │              └─► SEFAZ (NFC-e assinada   │     │  Admin (Blazor) ─► Gateway            │
 │                  e enviada pela loja)    │     │  Workers, OutboxRelay                 │
 │                                          │     │  ErpConnector ─► ERP do cliente       │
+│                                          │     │  OTel Collector ─► Prometheus/Grafana │
+│                                          │     │                 └► Seq                │
 └──────────────────────────────────────────┘     └───────────────────────────────────────┘
 ```
 
@@ -76,6 +78,7 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
 | `CatalogChangedV1`, `CatalogSnapshotCompletedV1` | ErpConnector | Réplica de catálogo |
 | `PriceSnapshotCompletedV1` | ErpConnector | Desativar preços que sumiram do ERP |
 | `CustomersChangedV1` | ErpConnector | Réplica de clientes |
+| `NfceCancelledV1` | Fiscal | Venda com NFC-e cancelada fica pendente de devolução no Admin |
 
 ## Confiabilidade
 
@@ -84,9 +87,14 @@ exchange fanout do RabbitMQ; cada host liga a sua própria fila.
   PostgreSQL.
 - **Idempotência** (ADR-0004): toda escrita vinda da loja traz uma `Idempotency-Key`,
   gravada na mesma transação do seu efeito.
-- **Saga de venda com compensação** (ADR-0016): decidida, ainda não construída. Hoje cada
-  consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente; só existem
-  os eventos de reserva de estoque.
+- **Saga de venda com compensação** (ADR-0016): uma cobrança TEF sem venda registrada é
+  estornada sozinha na loja, e uma venda cujo
+  processo morreu depois da NFC-e é retomada pelo reenvio do caixa. O estorno que a
+  adquirente recusa vira item com prazo na fila "Estornos devidos" do Admin. Não há reserva de
+  estoque: na venda de balcão o produto está na mão do cliente. Depois da NFC-e, a compensação
+  é a devolução; uma NFC-e cancelada sem devolução fica pendente no Admin.
+  Cada consumidor de `SaleCompletedV1` age por conta própria, de forma idempotente.
+- **Filas** (ADR-0008): quorum queues, replicadas por Raft, inclusive a de mensagens mortas.
 - **Identidade da transação** (ADR-0031): data de movimento e sequência por caixa, para que
   uma venda seja a mesma venda onde quer que seja reprocessada.
 - **Chamadas externas**: retry, circuit breaker e timeout (Polly) em todo cliente HTTP para
@@ -109,6 +117,13 @@ Suas fronteiras internas espelham os módulos da cloud, um prefixo de tabela cad
 - **Identidade** (ADR-0026): uma chave P-256 nascida no dispositivo no registro; a cloud só
   vê a metade pública e provas assinadas. `--reenroll` recupera um Edge que a cloud não
   conhece mais, mantendo os dados.
+- **Confere o operador sem internet** (ADR-0038): a lista de operadores vem do Keycloak
+  pela nuvem, com o hash do PIN; matrícula e PIN são conferidos na loja, com trava após
+  cinco erros e tela bloqueada após cinco minutos parada.
+- **Imprime na impressora da loja**: o cupom é montado a partir do XML assinado e enviado em
+  ESC/POS por TCP, abrindo a gaveta quando entrou dinheiro.
+- **Guarda a própria chave** (ADR-0039): a chave do SQLCipher é gerada no primeiro start e
+  selada com DPAPI ao lado do banco.
 - **Degrada em níveis** (ADR-0037): cloud fora e SEFAZ fora são situações diferentes, com
   comportamentos diferentes.
 - **Contrato** (ADR-0023): versionado pelo header `X-RetailFlow-Contract`; um Edge fora da
@@ -136,26 +151,48 @@ dono e prazo, exibida no Admin.
 
 - **Pessoas e o Admin**: Keycloak (OIDC), validado no Gateway (ADR-0036). O Admin usa sua
   própria conta de serviço; a política de admin nunca aceita token de dispositivo.
+- **Operadores do caixa** (ADR-0038): papel `operator` ou `manager` e matrícula no Keycloak;
+  o PIN é definido no Admin e só o hash PBKDF2 sai da nuvem.
+- **Tenant** (ADR-0014): vem do token; o PostgreSQL isola as linhas por Row-Level Security,
+  com um papel de aplicação sem `BYPASSRLS`.
 - **Dispositivos**: tokens de acesso de 15 minutos obtidos por prova de posse com nonce; a
   revogação vale no próximo check-in e na próxima sincronização.
 - **Dados pessoais** (ADR-0027): CPF nunca em logs ou URLs (`PersonalDataTests`); a réplica
   da cloud guarda só um HMAC dele; retenção por categoria de dado.
-- **Segredos**: nunca no repositório. Em desenvolvimento, `dotnet user-secrets`.
+- **Segredos**: nunca no repositório. Em desenvolvimento, `dotnet user-secrets`; no staging,
+  um arquivo por chave montado como Docker secret e lido como configuração (ADR-0039); na
+  produção, as senhas do Neon e a chave do R2 são escritas por uma pessoa (ADR-0040).
+- **Admin**: login OpenID Connect no Keycloak com o papel `admin` em todas as páginas,
+  inclusive no circuito do Blazor; sem o papel, "Sem acesso" (ADR-0040). Desligado só onde
+  o Admin é alcançável apenas por túnel SSH.
 
 ## Observabilidade
 
 Um único pipeline OpenTelemetry (OTLP) para logs, métricas e traces (ADR-0013), passando
 por um Collector com tail sampling. SLIs de negócio: fechamento de venda p50/p95/p99, taxa
 de contingência, backlog do outbox, idade do preço, última sincronização por loja. O Edge
-exporta através do Gateway com um buffer em disco limitado. O Seq recebe os logs em
-desenvolvimento.
+exporta através do Gateway com um buffer em disco limitado.
+
+As métricas vão do Collector para o Prometheus, com `service_name` e `store_id` como labels;
+o Grafana sobe com o painel *RetailFlow — SLIs da loja e da nuvem* e seis alertas
+provisionados (`docker/observability`). Logs e traces vão para o Seq no desenvolvimento e
+no staging, e para o Loki e o Tempo na produção, ligados pelo trace id no Grafana (ADR-0040).
 
 ## Dados
 
 PostgreSQL 16, um schema por módulo, atrás do PgBouncer em transaction pooling (ADR-0011);
 recursos de nível de sessão (o agente do Wolverine, migrations) usam conexão direta.
-Tabelas grandes têm partições mensais por `business_date` (ADR-0010); o descarte de
-partições antigas ainda não é automatizado.
+Tabelas grandes têm partições mensais por `business_date` (ADR-0010). Um job na Api cria o
+mês corrente e os três seguintes e arquiva no schema `archive` o que passou da retenção (13
+meses; 60 para documentos fiscais), sem apagar. Outro job exporta cada partição arquivada
+para Parquet no object storage, conferida, e só a descarta se `ArchiveExport:DropAfterExport`
+estiver ligado. O sync do ERP grava cada página no catálogo por COPY binário numa staging
+temporária e um único merge (ADR-0015). Uma réplica por streaming replication recebe as
+leituras que podem estar um instante atrasadas, o feed de catálogo das lojas e a saúde da rede
+(`ConnectionStrings:PostgresRead`; sem ela, tudo lê do primário). Na produção, o banco é o
+Neon em São Paulo: dono e sessão do Wolverine no endpoint direto, papel da aplicação no
+pooled, leituras na réplica nativa; o dono precisa de `BYPASSRLS`, e os hosts conferem
+isso ao subir (ADR-0040).
 As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 
 ## Testes
@@ -167,6 +204,27 @@ As versões dos pacotes são fixadas num só lugar, `Directory.Packages.props`.
 | Arquitetura | Grafo de módulos, um host por container, fronteiras do Edge, dados pessoais |
 | Caos | Sockets quebrados, banco travado, cloud fora vs. SEFAZ fora |
 | Performance | BenchmarkDotNet |
+
+## Implantação
+
+Um Dockerfile (`docker/hosts/Dockerfile`) gera a imagem de cada host da nuvem. O staging
+roda numa máquina com Docker (`deploy/staging`), e cada merge na branch `staging` passa
+pelo CD: build e testes, imagens no GHCR e `deploy.sh` por SSH (ADR-0039). A produção
+(`deploy/production`, ADR-0040) usa as mesmas imagens e o mesmo procedimento numa VM em
+São Paulo, atrás do Caddy com HTTPS, com o banco no Neon e os objetos no R2. O deploy é
+manual, com uma tag que já passou pelo staging
+([DEPLOY-PRODUCTION.md](DEPLOY-PRODUCTION.md)).
+
+```
+merge em staging ─► testes ─► imagens (GHCR) ─► deploy.sh <tag>
+                                                   ├─ infraestrutura saudável
+                                                   ├─ pg_dump
+                                                   ├─ api --migrate (uma vez, só expansão)
+                                                   ├─ hosts na tag nova, esperando os health checks
+                                                   └─ se não ficarem saudáveis: hosts de volta à tag anterior
+```
+
+O Store Edge não está no staging: ele roda na loja, atualizado pela frota (ADR-0025).
 
 ## Desenvolvimento local
 
@@ -202,12 +260,19 @@ mais recente num banco vazio (ver o README).
 
 | Ferramenta | Endereço |
 |---|---|
-| Seq (logs) | http://localhost:8081 |
+| Grafana (SLIs e alertas) | http://localhost:3000 |
+| Prometheus | http://localhost:9090 |
+| Seq (logs e traces) | http://localhost:8081 |
 | RabbitMQ management | http://localhost:15672 |
 | Keycloak | http://localhost:8080 |
 
 ## O que ainda não foi construído
 
-Veja o [CRONOGRAMA.md](CRONOGRAMA.md), fases 8 a 15. Em resumo: o app do caixa, o restante
-do Admin, os testes de caos que faltam, a implantação e uma autorização real de NFC-e, que
-exige o certificado A1 do contribuinte, o CSC e a inscrição estadual.
+Veja o [CRONOGRAMA.md](CRONOGRAMA.md). Em resumo:
+
+- **SAP em condição de cliente** (fase 13): NCM nos materiais, o serviço que recebe as
+  vendas e um usuário técnico mínimo, que dependem do time SAP.
+- **NFC-e autorizada de verdade** (fase 15): exige o certificado A1 do contribuinte, o CSC e
+  a inscrição estadual.
+- **Produção**: TLS e domínio no Gateway, backup fora da máquina, um cofre de segredos de
+  verdade, Loki e Tempo no lugar do Seq.

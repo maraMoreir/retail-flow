@@ -9,3 +9,6 @@ tests/
 *.md
 docker-compose.yml
 docker/
+.backups/
+deploy/
+**/wwwroot/lib/**/*.map

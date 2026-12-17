@@ -61,20 +61,25 @@ public sealed class ConfiguredCertificateVault(IConfiguration configuration) : I
 /// <summary>SEFAZ per state (ADR-0006: one circuit per state, never global), with mutual TLS under the issuer's A1.</summary>
 public interface ISefazClients
 {
-    ISefazClient For(int stateCode, X509Certificate2 a1);
+    /// <summary>The web services of <paramref name="stateCode"/> for <paramref name="model"/>: NFC-e (65) and NF-e (55) have their own.</summary>
+    ISefazClient For(int stateCode, X509Certificate2 a1, int model);
 }
 
 public sealed class SoapSefazClients(ReturnNfeOptions options) : ISefazClients, IDisposable
 {
-    private static readonly Dictionary<int, SefazEndpoints> Endpoints = new() { [35] = SefazEndpoints.SaoPauloNfeHomologation };
+    private static readonly Dictionary<(int State, int Model), SefazEndpoints> Endpoints = new()
+    {
+        [(35, 55)] = SefazEndpoints.SaoPauloNfeHomologation,
+        [(35, 65)] = SefazEndpoints.SaoPauloNfceHomologation,
+    };
 
     private readonly ConcurrentDictionary<string, HttpClient> _clients = new(StringComparer.Ordinal);
 
-    public ISefazClient For(int stateCode, X509Certificate2 a1)
+    public ISefazClient For(int stateCode, X509Certificate2 a1, int model)
     {
         ArgumentNullException.ThrowIfNull(a1);
-        var endpoints = Endpoints.GetValueOrDefault(stateCode)
-            ?? throw new InvalidOperationException($"No NF-e endpoints configured for state {stateCode}.");
+        var endpoints = Endpoints.GetValueOrDefault((stateCode, model))
+            ?? throw new InvalidOperationException($"No model {model} endpoints configured for state {stateCode}.");
         var http = _clients.GetOrAdd($"{stateCode}:{a1.Thumbprint}", _ =>
         {
             var handler = new SocketsHttpHandler();
@@ -98,6 +103,9 @@ public enum ReturnNfeOutcome
     Authorized,
     Rejected,
     NoConsumer,
+
+    /// <summary>The sale's NFC-e was cancelled: no return NF-e is due.</summary>
+    OriginalCancelled,
 }
 
 /// <summary>
@@ -143,6 +151,12 @@ public sealed partial class ReturnNfeIssuer(
         {
             case "authorized": return ReturnNfeOutcome.Authorized;
             case "rejected": return ReturnNfeOutcome.Rejected;
+            case null when await documents.SaleNfceCancelledAsync(tenant, completed.SaleId, cancellationToken):
+                // The sale's NFC-e was cancelled at SEFAZ: fiscally the goods never left, and a
+                // return NF-e cannot reference a cancelled note. The return still brings the stock
+                // back and refunds the customer - that is the compensation (ADR-0016, step 5).
+                LogOriginalCancelled(logger, completed.ReturnId, completed.SaleId);
+                return ReturnNfeOutcome.OriginalCancelled;
             case null when completed.Consumer is null:
                 // Recorded before the API required a consumer: there is no one to name on the NF-e.
                 LogNoConsumer(logger, completed.ReturnId);
@@ -185,7 +199,7 @@ public sealed partial class ReturnNfeIssuer(
     private async Task<ReturnNfeOutcome> TransmitAsync(TenantId tenant, ReturnDocument document, CancellationToken cancellationToken)
     {
         var a1 = vault.For(document.Key.Cnpj) ?? throw new ReturnNfeNotReadyException($"The vault has no A1 for CNPJ {document.Key.Cnpj}.");
-        var client = sefaz.For(document.Key.StateCode, a1);
+        var client = sefaz.For(document.Key.StateCode, a1, 55);
         var signed = document.PendingXml ?? throw new InvalidOperationException($"Return NF-e {document.Key} is {document.Status} with no XML to send.");
 
         if (document.Status == "indeterminate")
@@ -235,6 +249,9 @@ public sealed partial class ReturnNfeIssuer(
         LogRejected(logger, document.Key.Value, answer.StatusCode, answer.Reason);
         return ReturnNfeOutcome.Rejected;
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Return {ReturnId} is of sale {SaleId}, whose NFC-e was cancelled: no return NF-e is due")]
+    private static partial void LogOriginalCancelled(ILogger logger, Guid returnId, Guid saleId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Return {ReturnId} has no consumer: its NF-e cannot be issued")]
     private static partial void LogNoConsumer(ILogger logger, Guid returnId);

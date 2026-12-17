@@ -53,17 +53,19 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
 
     public IServiceProvider Services => _factory.Services;
 
+    public string RabbitMqUri => _rabbitMq.GetConnectionString();
+
     public HttpClient Client() => _factory.CreateClient();
 
     /// <summary>A client carrying the device token a Store Edge of <paramref name="store"/> would hold (ADR-0026).</summary>
-    public HttpClient DeviceClient(Guid device, Guid store)
+    public HttpClient DeviceClient(Guid device, Guid store, Guid? tenant = null)
     {
         var client = _factory.CreateClient();
         var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
         {
             Issuer = DeviceAuthentication.Issuer,
             Audience = DeviceAuthentication.Issuer,
-            Claims = new Dictionary<string, object> { ["sub"] = device.ToString(), [DeviceAuthentication.StoreClaim] = store.ToString(), ["tenant"] = Tenant.ToString(), ["typ"] = "device" },
+            Claims = new Dictionary<string, object> { ["sub"] = device.ToString(), [DeviceAuthentication.StoreClaim] = store.ToString(), ["tenant"] = (tenant ?? Tenant).ToString(), ["typ"] = "device" },
             Expires = DateTime.UtcNow.AddMinutes(15),
             SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
                 new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(DeviceSigningKey)),
@@ -74,6 +76,36 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
     }
 
     public const string DeviceSigningKey = "integration-only-device-token-signing-key-0001";
+
+    private const string AdminSigningKey = "integration-only-keycloak-stand-in-signing-key-0001";
+
+    /// <summary>A client with a Keycloak-shaped token carrying <paramref name="roles"/> in realm_access (signed by a stand-in key the host trusts in tests).</summary>
+    public HttpClient AdminClient(params string[] roles) => AdminClientOf(null, roles);
+
+    /// <summary>As <see cref="AdminClient"/>, the token naming <paramref name="tenant"/> (ADR-0014); null leaves the claim out.</summary>
+    public HttpClient AdminClientOf(Guid? tenant, params string[] roles)
+    {
+        var client = _factory.CreateClient();
+        var claims = new Dictionary<string, object>
+        {
+            ["sub"] = Guid.NewGuid().ToString(),
+            ["preferred_username"] = "backoffice.test",
+            ["realm_access"] = new Dictionary<string, object> { ["roles"] = roles },
+        };
+        if (tenant is { } t) claims["tenant"] = t.ToString();
+        var token = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+        {
+            Issuer = "test-keycloak",
+            Audience = "retailflow-api",
+            Claims = claims,
+            Expires = DateTime.UtcNow.AddMinutes(15),
+            SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
+                new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(AdminSigningKey)),
+                Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256),
+        });
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
 
     public async Task InitializeAsync()
     {
@@ -98,6 +130,20 @@ public sealed class FiscalHostFixture : IAsyncLifetime, IDisposable
             {
                 services.AddSingleton<ICertificateVault>(Vault);
                 services.AddSingleton<ISefazClients>(Sefaz);
+
+                // Keycloak stands in as a symmetric key: no realm to fetch metadata from.
+                services.PostConfigure<Microsoft.AspNetCore.Authentication.JwtBearer.JwtBearerOptions>(AdminAuthentication.Scheme, o =>
+                {
+                    o.Authority = null;
+                    o.ConfigurationManager = null;
+                    o.Configuration = new Microsoft.IdentityModel.Protocols.OpenIdConnect.OpenIdConnectConfiguration();
+                    o.TokenValidationParameters = new Microsoft.IdentityModel.Tokens.TokenValidationParameters
+                    {
+                        ValidIssuer = "test-keycloak",
+                        ValidAudience = "retailflow-api",
+                        IssuerSigningKey = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(AdminSigningKey)),
+                    };
+                });
             });
         });
         _ = _factory.Server; // boot: schemas, Wolverine, the queue binding
@@ -198,6 +244,27 @@ public sealed class ReturnNfeIssuanceTests(FiscalHostFixture host) : IClassFixtu
         Assert.Equal("12345678909", (string)archived.Descendants(ns + "dest").Single().Element(ns + "CPF")!);
         Assert.True(NfeSigner.Verify(new XDocument(archived.Root.Element(ns + "NFe"))));
         Assert.Null(await ScalarAsync<string>("select pending_xml from fiscal.documents where tenant_id = @t and reference_id = @r", tenant, completed.ReturnId));
+    }
+
+    [Fact]
+    public async Task AReturnOfASaleWhoseNfceWasCancelled_NeedsNoReturnNfe_AndDoesNotWaitForever()
+    {
+        var tenant = TenantId.From(Guid.CreateVersion7());
+        var (sale, key) = await SoldAndArchivedAsync(tenant);
+        await using (var cancel = host.Db.CreateCommand("update fiscal.documents set status = 'cancelled', cancelled_at = now() where tenant_id = @t and access_key = @k"))
+        {
+            cancel.Parameters.AddWithValue("t", tenant.Value);
+            cancel.Parameters.AddWithValue("k", key.Value);
+            Assert.Equal(1, await cancel.ExecuteNonQueryAsync());
+        }
+
+        var completed = FiscalSamples.Returned(tenant.Value, sale);
+        var outcome = await Issuer().IssueAsync(completed); // before: "NFC-e not in the archive yet", retried without end
+
+        Assert.Equal(ReturnNfeOutcome.OriginalCancelled, outcome);
+        Assert.Equal(0, _sefaz.Authorizations);
+        Assert.Equal(0L, await NumbersTakenAsync(tenant)); // no number taken, so none to inutilise
+        Assert.Null(await ScalarAsync<string>("select status from fiscal.documents where tenant_id = @t and reference_id = @r", tenant, completed.ReturnId));
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 # ADR-0036 — Identidade de pessoas e back-office: Keycloak validado no Gateway
 
-**Status:** Proposto · **Data:** 2026-12-04
+**Status:** Implementado · **Data:** 2026-12-04 · **Revisão:** 2026-12-10
 **Complementa:** [ADR-0026](ADR-0026-identidade-do-edge.md)
 
 ## Contexto
@@ -41,3 +41,10 @@ evita usuários duplicados entre hosts.
   devolução acima de um valor) **ainda não existe**: `authorized_by` em devolução e
   movimento de caixa continua sendo um uuid sem modelo. Deve ser regra de domínio, com
   escopo hierárquico ([ADR-0032](ADR-0032-hierarquia-de-parametro.md)).
+
+## Revisão 2026-12-10 — o operador do caixa
+
+O [ADR-0038](ADR-0038-operadores-do-caixa-offline.md) estende esta decisão ao balcão: o papel
+`operator` e o atributo `matricula` vêm do Keycloak, o PIN do caixa é definido no Admin e
+conferido pelo Store Edge sem internet. `authorized_by` em devolução e movimento de caixa
+agora aponta para uma pessoa do Keycloak. Permissões finas por valor continuam pendentes.

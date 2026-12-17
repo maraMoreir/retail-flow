@@ -1,6 +1,6 @@
 # ADR-0016 — Saga de venda com reserva por TTL e compensação explícita
 
-**Status:** Proposto · **Data:** 2026-09-30
+**Status:** Implementado, com as revisões abaixo · **Data:** 2026-09-30 · **Revisão:** 2026-12-15
 
 ## Contexto
 
@@ -105,3 +105,97 @@ resto tenha falhado catastroficamente.
   que a operação entenda que dali em diante o caminho é devolução, não cancelamento.
 - Testar todos os caminhos de falha é caro. É o principal alvo dos
   `tests/RetailFlow.ChaosTests`.
+
+## Revisão 2026-12-10 — compensação do passo 3 na loja
+
+A venda acontece no Store Edge, não na cloud, então a primeira compensação implementada é
+a do passo 3, lá. Não há `sales.saga_state`: o estado de cada cobrança fica em
+`tef_captures`, no SQLite da loja, que é onde o efeito externo nasce.
+
+- **Toda captura TEF online nasce aberta** (`open`), na mesma transação que a guarda.
+- **A venda (ou troca) que usa a captura a fecha** (`settled`) na transação que grava a
+  venda. Venda e captura fechada são confirmadas juntas, ou nenhuma das duas.
+- **Retomada.** Um processo que morre depois da NFC-e e antes de gravar a venda é retomado
+  pelo reenvio do caixa com a mesma venda e a mesma chave TEF. A cobrança acontece uma vez
+  e a nota mantém o número.
+- **Job de recuperação** (`TefCompensationWorker`). Estorna a captura que ficou aberta por
+  30 minutos desde a última vez que uma venda a apresentou. O estorno usa uma chave fixa
+  por captura, então repetir é idempotente. Estorno que o adquirente não confirma fica
+  `reversing` (devido ao cliente) e é tentado de novo a cada minuto. O job espera uma
+  janela inteira depois de subir, para não se adiantar a um caixa que reenvia após o
+  reinício do Edge.
+- **Venda que chega depois do estorno** é recusada com `payments.capture_reversed`
+  antes da NFC-e: nunca uma venda paga com dinheiro já devolvido.
+- Capturas anteriores a esta tabela e capturas aceitas offline sob o floor limit nunca
+  entram no estorno.
+
+Falta, do que este ADR decide: reserva de estoque por TTL (passo 2), a fila de exceções no
+Admin para estorno recusado (hoje é log de aviso, que a telemetria da frota recebe) e a
+compensação do passo 5. Cobertura: `TefCompensationTests` e
+`TillApiTests.ASaleWhoseProcessDiedAfterTheNfce_*`.
+
+## Revisão 2026-12-15 — sem reserva de estoque na venda de balcão
+
+O passo 2 (reservar estoque no Redis com TTL) foi pensado para uma venda que passa pela
+nuvem. Não é o caso: a venda acontece no Store Edge, inclusive sem internet
+([ADR-0005](ADR-0005-store-edge-operacao-offline.md)), e o cliente está com o produto na mão.
+O produto físico é a reserva. Uma reserva na nuvem colocaria a internet de volta no caminho
+do fechamento, e uma reserva no Edge não protegeria nada, porque o Edge não guarda saldo de
+estoque.
+
+**Decisão:** na venda presencial não há passo 2. O estoque é baixado pelo movimento do
+ledger quando a venda chega à nuvem (passo 5), como já acontecia. Os eventos
+`InventoryReservedEvent` e `InventoryReleasedEvent`, que nunca foram publicados nem
+consumidos, saíram do código.
+
+A reserva volta a fazer sentido num canal remoto (encomenda, retirada na loja), em que o
+cliente compra um produto que não está na mão dele. Se esse canal existir, ganha uma ADR
+própria. Continuam faltando, do que este ADR decide: a fila de exceções no Admin para
+estorno recusado e a compensação do passo 5.
+
+## Revisão 2026-12-15 (2) — fila de exceções de estorno no Admin
+
+O estorno automático que a adquirente recusa ou não responde deixou de ser só um log. O
+check-in da frota leva à nuvem a lista de cobranças que a loja tentou e não conseguiu
+devolver, e a nuvem guarda cada uma em `device_management.owed_reversals`, sob RLS:
+
+- **Prazo de 2 dias** desde que a loja avisou. Na página "Estornos devidos" do Admin, as
+  vencidas ficam em vermelho, e a visão geral conta quantas existem e quantas passaram do
+  prazo.
+- **Sai sozinha** quando a loja para de informar, porque a nova tentativa da própria loja deu
+  certo.
+- **O financeiro conclui o resto à mão** (portal da adquirente, Pix), registrando quem fez e
+  como. A resposta do próximo check-in avisa a loja (`stopReversals`), que marca a cobrança
+  como resolvida e para de tentar: o cliente nunca recebe duas vezes. Uma venda que chegue com
+  essa cobrança continua recusada.
+- **Um Edge antigo**, que ainda não manda a lista, não diz nada, e nada do que ele devia é dado
+  como estornado.
+
+Falta, do que este ADR decide: a compensação do passo 5. Cobertura: `OwedReversalTests` e
+`TefCompensationTests`.
+
+## Revisão 2026-12-15 (3) — a compensação do passo 5 é a devolução
+
+Depois da NFC-e (o ponto de não retorno) nenhuma máquina reverte a venda. A compensação do
+passo 5 é a **devolução** ([ADR-0017](ADR-0017-devolucao-troca-cancelamento.md)): ela traz o estoque de
+volta com o seu movimento no ledger, devolve o dinheiro e avisa o ERP. Isso já existia. O que
+faltava era o caso em que a NFC-e é cancelada na SEFAZ e ninguém faz a devolução: a venda
+continuava contando no estoque, no caixa e no ERP, sem ninguém saber.
+
+- **O Fiscal publica `NfceCancelledV1`** pelo outbox, na mesma transação que marca a nota
+  como cancelada (a transação Npgsql alistada no outbox do Wolverine).
+- **A Api guarda o cancelamento** e mantém a venda na lista "Vendas com NFC-e cancelada, à
+  espera de devolução" do Admin enquanto o que foi vendido não tiver voltado todo. Isso vale
+  também para uma venda que ainda não chegou à nuvem. Quem resolve de outro jeito (uma nova
+  NFC-e para a mesma venda, por exemplo) conclui à mão, dizendo por quê.
+- **Uma devolução de venda com NFC-e cancelada não emite NF-e de devolução.** A nota já foi
+  anulada, e a SEFAZ não aceita uma devolução que referencie nota cancelada. Antes desta
+  revisão, o emissor procurava só a NFC-e autorizada, não achava e tentava de novo **para
+  sempre**: essa devolução ficaria girando na fila do Fiscal.
+
+Com isso, todos os passos têm a sua compensação: o 2 deixou de existir na venda de balcão, o 3
+é o estorno automático com a fila de exceções, o 4 é o cancelamento dentro da janela, e o 5 é a
+devolução com a pendência no Admin. A orquestração ficou no formato das revisões anteriores, o
+reenvio idempotente do caixa, e não numa tabela `saga_state`. Cobertura:
+`RecordReturnTests.ASaleWhoseNfceWasCancelled_*`, `FiscalAdminTests.CancellingASalesNfce_*`
+e `ReturnNfeIssuanceTests.AReturnOfASaleWhoseNfceWasCancelled_*`.

@@ -10,10 +10,14 @@ internal sealed class EdgeOptions
     public string DatabasePath { get; init; } = "retailflow-edge.db";
 
     /// <summary>
-    /// SQLCipher key. In a store it comes from the OS-protected secret store (DPAPI on
-    /// Windows), never from appsettings; the configuration value exists for development.
+    /// SQLCipher key. In a store it is empty here: the key lives in <see cref="DatabaseKeyPath"/>,
+    /// sealed with DPAPI on Windows (ADR-0039). A value here is for development, or a
+    /// container that mounts it as a secret file.
     /// </summary>
     public string DatabaseKey { get; init; } = string.Empty;
+
+    /// <summary>Where the sealed key lives; empty means next to the database, as <c>&lt;database&gt;.key</c>.</summary>
+    public string DatabaseKeyPath { get; init; } = string.Empty;
 
     /// <summary>The cloud's API Gateway. The edge talks to nothing else in the cloud.</summary>
     public Uri GatewayUrl { get; init; } = new("http://localhost:5100/");
@@ -50,6 +54,13 @@ internal sealed class EdgeOptions
     /// above it a justification is required and stays on record (ADR-0018).
     /// </summary>
     public decimal CashTolerance { get; init; } = 5m;
+
+    /// <summary>
+    /// A till from a past business day open this long is closed automatically, without a
+    /// count (ADR-0018). Long enough for a shift that runs past midnight; short enough that
+    /// the next morning's shift and the day's manifest are not held up.
+    /// </summary>
+    public int AutoCloseAfterHours { get; init; } = 20;
 
     /// <summary>How long a till waits on the cloud to identify a customer before falling back to the cache.</summary>
     public TimeSpan CustomerLookupTimeout { get; init; } = TimeSpan.FromSeconds(2);

@@ -18,12 +18,14 @@ public static class BusinessMetrics
     public const string MeterName = "RetailFlow.Business";
     public const string ActivitySourceName = "RetailFlow";
 
+    public const string SaleCloseInstrument = "retailflow.sale.close.duration";
+
     public static readonly ActivitySource Activities = new(ActivitySourceName);
 
     private static readonly Meter Meter = new(MeterName, "1.0");
 
     private static readonly Histogram<double> SaleClose = Meter.CreateHistogram(
-        "retailflow.sale.close.duration", unit: "s",
+        SaleCloseInstrument, unit: "s",
         description: "From the till asking to close the sale to the receipt being ready - the SLI the operator feels (p50/p95/p99).",
         advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.1, 0.25, 0.5, 1, 2, 3, 5, 8, 13, 20, 30] });
 
@@ -63,6 +65,10 @@ public static class BusinessMetrics
     public static void OutboxBacklog(long pending) => OutboxPending.Record(pending);
 
     public static void CatalogApplied(DateTimeOffset at) => Interlocked.Exchange(ref _catalogAppliedAt, at.ToUnixTimeMilliseconds());
+
+    /// <summary>When this process last applied a catalog/price delta; null before the first one.</summary>
+    public static DateTimeOffset? CatalogAppliedAt =>
+        Interlocked.Read(ref _catalogAppliedAt) is var ms and > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
 
     // --- cloud ------------------------------------------------------------------------
 

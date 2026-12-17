@@ -28,6 +28,7 @@
 
   <ItemGroup>
     <None Include="Erp/Recorded/**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fiscal/Schemas/**/*.xsd" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

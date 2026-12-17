@@ -34,6 +34,11 @@ internal sealed class ReturnsSchema : IEdgeSchema
             id        TEXT PRIMARY KEY,
             response  TEXT NOT NULL
         );
+        -- When retention first saw each return or exchange (ADR-0027): never earlier than it happened.
+        CREATE TABLE IF NOT EXISTS returns_recorded (
+            id          TEXT PRIMARY KEY,
+            recorded_at TEXT NOT NULL
+        );
         """;
 }
 

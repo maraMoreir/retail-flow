@@ -78,7 +78,24 @@ public sealed class ScriptedSefaz : ISefazClients, ISefazClient
 
     public int Consultations => _consultations;
 
-    public ISefazClient For(int stateCode, X509Certificate2 a1) => this;
+    public System.Collections.Concurrent.ConcurrentQueue<string> Events { get; } = new();
+
+    public System.Collections.Concurrent.ConcurrentQueue<string> Inutilizations { get; } = new();
+
+    public int? LastModel { get; private set; }
+
+    public SefazAnswer EventAnswer { get; set; } = new(true, SefazStatus.EventRegistered, "Evento registrado e vinculado a NF-e", "135260000077777", RawXml:
+        "<retEnvEvento xmlns=\"http://www.portalfiscal.inf.br/nfe\" versao=\"1.00\"><cStat>128</cStat>" +
+        "<retEvento versao=\"1.00\"><infEvento><cStat>135</cStat><nProt>135260000077777</nProt></infEvento></retEvento></retEnvEvento>");
+
+    public SefazAnswer InutilizeAnswer { get; set; } = new(true, SefazStatus.Inutilized, "Inutilizacao de numero homologado", "135260000088888", RawXml:
+        "<retInutNFe xmlns=\"http://www.portalfiscal.inf.br/nfe\" versao=\"4.00\"><infInut><cStat>102</cStat><nProt>135260000088888</nProt></infInut></retInutNFe>");
+
+    public ISefazClient For(int stateCode, X509Certificate2 a1, int model)
+    {
+        LastModel = model;
+        return this;
+    }
 
     public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default)
     {
@@ -94,7 +111,15 @@ public sealed class ScriptedSefaz : ISefazClients, ISefazClient
 
     public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-    public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default)
+    {
+        Events.Enqueue(signedEventXml);
+        return Task.FromResult(EventAnswer);
+    }
 
-    public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default)
+    {
+        Inutilizations.Enqueue(signedInutilizationXml);
+        return Task.FromResult(InutilizeAnswer);
+    }
 }

@@ -1,0 +1,212 @@
+@page "/inutilizacao"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
+
+<PageTitle>Inutilização de números · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Inutilização de números</h1>
+        <p>Números de NFC-e ou NF-e que foram pulados e nunca serão usados precisam ser inutilizados na SEFAZ, para a numeração não ter buraco sem explicação numa auditoria.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="() => GoToAsync(1)"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_notice is not null)
+{
+    <div class="sucesso" role="status"><div><span>@_notice</span></div></div>
+}
+
+<section class="painel" aria-labelledby="pedido-titulo">
+    <div class="painel-topo">
+        <h2 id="pedido-titulo">Pedir inutilização</h2>
+        <span class="suave">prazo: até o dia @Prazo.ToString("dd/MM", Rotulos.PtBr) para números pulados em @Mes</span>
+    </div>
+    <div class="painel-corpo">
+        <div class="grade-form">
+            <label class="campo largo">
+                Loja (CNPJ e UF vêm do cadastro)
+                <select @bind="_form.Store">
+                    <option value="@Guid.Empty">Escolha a loja</option>
+                    @foreach (var s in _stores)
+                    {
+                        <option value="@s.Id">@s.Code · @s.Name · @Rotulos.Documento(s.Document) / @s.StateCode</option>
+                    }
+                </select>
+            </label>
+            <label class="campo">
+                Modelo
+                <select @bind="_form.Model">
+                    <option value="65">NFC-e (65)</option>
+                    <option value="55">NF-e (55)</option>
+                </select>
+            </label>
+            <label class="campo">
+                Série
+                <input type="number" min="0" max="999" @bind="_form.Series" />
+            </label>
+            <label class="campo">
+                Do número
+                <input type="number" min="1" @bind="_form.First" />
+            </label>
+            <label class="campo">
+                Até o número
+                <input type="number" min="1" @bind="_form.Last" placeholder="o mesmo, se for um só" />
+            </label>
+            <label class="campo largo">
+                Justificativa (de 15 a 255 caracteres; vai para a SEFAZ)
+                <textarea rows="2" maxlength="255" @bind="_form.Reason" @bind:event="oninput"></textarea>
+            </label>
+        </div>
+        <p class="aviso-texto">Números que já têm nota emitida são recusados aqui, antes de chegar à SEFAZ. Inutilização não tem volta: confira a faixa.</p>
+        @if (_confirming)
+        {
+            <span class="confirmar">
+                <span>Inutilizar @Faixa na SEFAZ?</span>
+                <button class="perigo" disabled="@_busy" @onclick="InutilizeAsync">@(_busy ? "Enviando…" : "Sim, inutilizar")</button>
+                <button class="secundario" disabled="@_busy" @onclick="() => _confirming = false">Voltar</button>
+            </span>
+        }
+        else
+        {
+            <button class="perigo" disabled="@(!Pronto)" @onclick="() => _confirming = true">Inutilizar…</button>
+        }
+    </div>
+</section>
+
+<section class="painel" aria-labelledby="feitas-titulo">
+    <div class="painel-topo">
+        <h2 id="feitas-titulo">Inutilizações feitas</h2>
+    </div>
+    @if (_page is null)
+    {
+        @if (_error is null)
+        {
+            <p class="carregando">Lendo as inutilizações…</p>
+        }
+    }
+    else if (_page.Items.Count == 0)
+    {
+        <div class="vazio"><strong>Nenhuma inutilização ainda.</strong></div>
+    }
+    else
+    {
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Quando</th><th>CNPJ / UF</th><th>Modelo</th><th>Série</th><th>Números</th><th>Justificativa</th><th>Protocolo</th><th>Por</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var i in _page.Items)
+                    {
+                        <tr>
+                            <td>@i.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</td>
+                            <td>@Rotulos.Documento(i.Cnpj) / @i.StateCode</td>
+                            <td>@Rotulos.Modelo(i.Model)</td>
+                            <td>@i.Series</td>
+                            <td>@(i.First == i.Last ? $"{i.First}" : $"{i.First} a {i.Last}")</td>
+                            <td>@i.Reason</td>
+                            <td>@i.Protocol</td>
+                            <td>@i.RequestedBy</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <Paginacao Pagina="_pageNumber" PorPagina="_pageSize" Total="_page.Total" Itens="inutilizações, as mais recentes primeiro"
+                   Rotulo="Páginas das inutilizações" PaginaChanged="GoToAsync" PorPaginaChanged="ResizeAsync" />
+    }
+</section>
+
+@code {
+    private IReadOnlyList<StoreRow> _stores = [];
+    private InutilizationPage? _page;
+    private InutilizationForm _form = new();
+    private int _pageNumber = 1;
+    private int _pageSize = 20;
+    private bool _confirming;
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+
+    // A number skipped this month is due by the 10th of the next one.
+    private DateOnly Prazo => DateOnly.FromDateTime(Time.GetLocalNow().Date).AddDays(1 - Time.GetLocalNow().Day).AddMonths(1).AddDays(9);
+
+    private string Mes => Time.GetLocalNow().ToString("MMMM", Rotulos.PtBr);
+
+    private bool Pronto => _form.Store != Guid.Empty && _form.First is > 0 && (_form.Last ?? _form.First) >= _form.First && _form.Reason.Trim().Length >= 15;
+
+    private string Faixa => _form.Last is null || _form.Last == _form.First
+        ? $"o número {_form.First} (série {_form.Series}, {Rotulos.Modelo(_form.Model)})"
+        : $"os números {_form.First} a {_form.Last} (série {_form.Series}, {Rotulos.Modelo(_form.Model)})";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Guard(async () => _stores = (await Gateway.StoresAsync()).Stores.Where(s => s.Active).ToList());
+        await GoToAsync(1);
+    }
+
+    private async Task GoToAsync(int page)
+    {
+        _pageNumber = page;
+        await Guard(async () => _page = await Gateway.InutilizationsAsync(page, _pageSize));
+    }
+
+    private Task ResizeAsync(int size)
+    {
+        _pageSize = size;
+        return GoToAsync(1);
+    }
+
+    private async Task InutilizeAsync()
+    {
+        var store = _stores.FirstOrDefault(s => s.Id == _form.Store);
+        if (store is null) return;
+        _busy = true;
+        _notice = null;
+        try
+        {
+            await Guard(async () =>
+            {
+                try
+                {
+                    var result = await Gateway.InutilizeAsync(store, _form);
+                    _notice = $"Inutilização homologada pela SEFAZ, protocolo {result.Protocol}.";
+                    _form = new InutilizationForm { Store = _form.Store, Model = _form.Model, Series = _form.Series };
+                }
+                catch (GatewayRefusalException ex)
+                {
+                    _error = ex.Message;
+                }
+
+                _confirming = false;
+                _page = await Gateway.InutilizationsAsync(1, _pageSize);
+                _pageNumber = 1;
+            });
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway ou o serviço Fiscal não respondeu ({ex.Message}). Confira se estão no ar nas portas 5100 e 5150.";
+        }
+    }
+}

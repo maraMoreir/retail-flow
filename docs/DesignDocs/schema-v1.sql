@@ -833,7 +833,7 @@ comment on table fiscal.certificates is
 -- 10. PAYMENTS
 -- =============================================================================
 
-create table payments.transactions (   -- espelha a migração InitialPayments
+create table payments.transactions (   -- espelha as migrações InitialPayments e OwedRefundResolution
     tenant_id          uuid           not null,
     id                 uuid           not null default gen_random_uuid(),
     business_date      date           not null,
@@ -851,7 +851,10 @@ create table payments.transactions (   -- espelha a migração InitialPayments
     acquirer_nsu       text,                         -- identificador do adquirente
     tef_transaction_id text,                         -- id do CONCENTRADOR TEF: é contra ele que se estorna
     authorization_code text,
+    resolved_by        varchar(120),                 -- quem na retaguarda concluiu um estorno que ficou devido no balcão
+    resolution         varchar(500),                 -- como: portal do adquirente, Pix ao cliente...
     primary key (tenant_id, id, business_date),
+    constraint transactions_resolution_ck check ((resolved_by is null) = (resolution is null)),
     constraint transactions_reference_ck check ((sale_id is not null) <> (return_id is not null)),
     -- Cartão e voucher trazem os dois ids do TEF, ou nenhum.
     constraint transactions_tef_pair_ck check ((acquirer_nsu is null) = (tef_transaction_id is null))

@@ -1,3 +1,4 @@
+using RetailFlow.SharedKernel.Identity;
 using System.Text.Json;
 using Npgsql;
 using RetailFlow.Contracts.Customers;
@@ -5,9 +6,10 @@ using RetailFlow.Contracts.Customers;
 namespace RetailFlow.Customers.Persistence;
 
 /// <summary>The schema's own connection pool - a singleton, so the store on it is too.</summary>
-public sealed class CustomersDataSource(NpgsqlDataSource source)
+public sealed class CustomersDataSource(RetailFlow.Platform.Tenancy.TenantDatabase database)
 {
-    public NpgsqlDataSource Source { get; } = source;
+    /// <summary>A tenant's transactions: <c>SET LOCAL app.tenant_id</c> first, so row-level security binds (ADR-0014).</summary>
+    public RetailFlow.Platform.Tenancy.TenantSource For(TenantId tenant) => database.For(tenant);
 }
 
 /// <summary>Who is asking, from where - what every access to personal data is recorded with.</summary>
@@ -35,8 +37,8 @@ public sealed class CustomerStore(CustomersDataSource db, DocumentFingerprint fi
         ArgumentNullException.ThrowIfNull(change);
         var now = time.GetUtcNow();
         var written = 0;
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(change.TenantId)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
         foreach (var c in change.Customers)
         {
             if (fingerprints.Of(c.Document) is not { } fingerprint) continue;
@@ -61,8 +63,8 @@ public sealed class CustomerStore(CustomersDataSource db, DocumentFingerprint fi
         ArgumentNullException.ThrowIfNull(accessor);
         if (fingerprints.Of(document) is not { } fingerprint) return null;
 
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(tenant)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
         CustomerCard? card = null;
         await using (var command = new NpgsqlCommand("""
             select customer_id, code, name from customers.customers
@@ -89,8 +91,8 @@ public sealed class CustomerStore(CustomersDataSource db, DocumentFingerprint fi
         ArgumentNullException.ThrowIfNull(accessor);
         if (fingerprints.Of(document) is not { } fingerprint) return null;
 
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(tenant)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
 
         await using (var existing = new NpgsqlCommand("select answer::text from customers.erasures where tenant_id = $1 and fingerprint = $2", connection, tx))
         {
@@ -122,8 +124,8 @@ public sealed class CustomerStore(CustomersDataSource db, DocumentFingerprint fi
         ArgumentNullException.ThrowIfNull(accessor);
         if (fingerprints.Of(document) is not { } fingerprint) return null;
 
-        await using var connection = await db.Source.OpenConnectionAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
+        await using var scoped = await db.For(TenantId.From(tenant)).BeginAsync(cancellationToken);
+        var (connection, tx) = (scoped.Connection, scoped.Transaction);
         var accesses = new List<CustomerAccess>();
         await using (var command = new NpgsqlCommand("""
             select id, customer_id, actor, store_id, purpose, found, at from customers.access_log

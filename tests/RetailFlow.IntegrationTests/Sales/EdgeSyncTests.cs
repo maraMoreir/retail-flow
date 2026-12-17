@@ -164,6 +164,33 @@ public sealed class EdgeSyncTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task AForgottenTill_ClosedAutomaticallyAtTheStore_IsRecordedAsAutomatic_WithoutACount()
+    {
+        using var client = api.Client();
+        var (sessionId, saleId) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        var register = "C" + Random.Shared.Next(100, 999);
+        var batch = Batch(sessionId, saleId, register).Append(new
+        {
+            id = 3L, aggregateId = Guid.CreateVersion7(), type = "cash_session.closed.v1",
+            payload = JsonSerializer.Serialize(new
+            {
+                sessionId, registerId = register, businessDate = "2026-11-14",
+                movements = Array.Empty<object>(),
+                declared = new Dictionary<string, decimal>(),
+                countedAt = (DateTimeOffset?)null, closedAt = DateTimeOffset.UtcNow,
+                justification = (string?)null,
+                autoClosed = true,
+            }, Web),
+        }).ToArray();
+
+        var response = await client.SendAsync(Sync(batch));
+
+        Assert.Equal([201, 201, 201], (await response.Content.ReadFromJsonAsync<Verdicts>(Web))!.Results.Select(v => v.Status));
+        Assert.Equal(1, await api.CountAsync("select count(*) from cashier.sessions where id = @id and status = 'closed' and auto_closed", ("id", sessionId)));
+        Assert.Equal(0, await api.CountAsync("select count(*) from cashier.closing_counts where session_id = @id", ("id", sessionId)));
+    }
+
+    [Fact]
     public async Task TheDaysManifest_FindsTheSaleTheCloudNeverRecorded()
     {
         using var client = api.Client();

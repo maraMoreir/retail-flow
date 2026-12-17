@@ -1,9 +1,8 @@
 # OTel Collector (C4 "OTel Collector"): receives traces, logs and metrics from every
 # container - and from the Store Edge telemetry buffer - over OTLP.
 #
-# Production ships to the Grafana stack. In local dev the only backend is Seq, which
-# ingests OTLP logs and traces; metrics go to the debug exporter until a Grafana
-# stack is part of the compose file.
+# Logs and traces go to Seq; metrics are exposed on :8889 for Prometheus, which feeds
+# the Grafana dashboards and alerts (docker/observability). Same file in dev and staging.
 receivers:
   otlp:
     protocols:
@@ -32,8 +31,12 @@ processors:
 exporters:
   otlphttp/seq:
     endpoint: http://seq:5341/ingest/otlp
-  debug:
-    verbosity: basic
+  # Resource attributes (service.name, store.id, device.id) become labels, so a panel can
+  # split by store. store.id is bounded by the number of stores; sale ids never get here.
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    resource_to_telemetry_conversion:
+      enabled: true
 
 service:
   pipelines:
@@ -48,4 +51,4 @@ service:
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [debug]
+      exporters: [prometheus]

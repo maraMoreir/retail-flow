@@ -7,6 +7,7 @@ using RetailFlow.StoreEdge.Outbox;
 using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
+using RetailFlow.StoreEdge.Tef;
 using RetailFlow.Telemetry;
 
 namespace RetailFlow.StoreEdge.LocalApi;
@@ -110,6 +111,7 @@ internal sealed class ExchangeDesk(
         {
             await using var connection = await db.OpenAsync(ct);
             await using var tx = connection.BeginTransaction();
+            await checkout.SettleTefAsync(sold, tx, ct);
             await sessions.SaveAsync(loaded.Session, loaded.Version, tx, ct);
             await sales.AddAsync(sold.Sale, sold.Response, tx, ct);
             await returns.AddAsync(completed, JsonSerializer.Serialize(returnResponse, Json), tx, ct);
@@ -120,6 +122,10 @@ internal sealed class ExchangeDesk(
         catch (EdgeConcurrencyException)
         {
             return LocalOutcome.Fail(StatusCodes.Status409Conflict, "cashier.concurrent_update", "The cash session changed meanwhile; retry the same exchange.");
+        }
+        catch (TefCaptureUnavailableException ex)
+        {
+            return LocalOutcome.Fail(StatusCodes.Status409Conflict, ex.Code, ex.Message);
         }
 
         BusinessMetrics.SaleClosed(time.GetElapsedTime(started), sold.Receipt.Emission);

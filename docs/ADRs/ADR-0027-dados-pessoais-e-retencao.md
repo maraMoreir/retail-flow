@@ -1,7 +1,6 @@
 # ADR-0027 — Dados pessoais, retenção e ciclo de vida do SQLite
 
-**Status:** Proposto · **Data:** 2026-09-30
-
+**Status:** Implementado · **Data:** 2026-09-30 · **Revisão:** 2026-12-11
 ## Contexto
 
 Há dado pessoal circulando por uma frota de máquinas instaladas em loja, e isso precisa de
@@ -154,3 +153,12 @@ que não podia, ou não se apaga nada.
   (`PersonalDataTests`), não só em revisão de código.
 - Auditoria de acesso a dado pessoal na cloud é mais uma tabela de alto volume, com seu
   próprio problema de retenção.
+
+## Revisão 2026-12-11 — de onde vem a chave do SQLCipher
+
+A chave do banco da loja deixou de vir da configuração ([ADR-0039](ADR-0039-deploy-staging-e-segredos.md)).
+No primeiro start o Edge gera 256 bits aleatórios e os guarda ao lado do banco, selados com
+DPAPI para a conta do serviço no Windows; nos outros sistemas, num arquivo que só o dono lê.
+Copiar o banco e o arquivo da chave para outra máquina Windows não abre nada. Um banco cujo
+arquivo de chave sumiu é recusado na hora, em vez de ganhar uma chave nova que nunca o
+abriria. O backup da loja precisa levar o banco e a chave juntos.

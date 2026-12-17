@@ -1,0 +1,154 @@
+@* The DANFE as the consumer or the carrier would see it, drawn from the archived XML only.
+   NFC-e in the narrow receipt layout; NF-e in a simplified page. Homologation, contingency
+   and cancellation are stamped on it, as the layout asks. *@
+
+<article class="danfe @(Nota.Model == 65 ? "nfce" : "nfe") @(Cancelada ? "cancelada" : null)" aria-label="DANFE da nota @Nota.Number">
+    @if (Cancelada)
+    {
+        <div class="carimbo" aria-hidden="true">CANCELADA</div>
+    }
+
+    <header class="danfe-emitente">
+        <strong>@Nota.Emitter.Name</strong>
+        <span>CNPJ @Rotulos.Documento(Nota.Emitter.Document)@(Nota.Emitter.StateRegistration is { } ie ? $" · IE {ie}" : null)</span>
+        @if (Nota.Emitter.Address is { } endereco)
+        {
+            <span>@endereco</span>
+        }
+    </header>
+
+    <p class="danfe-titulo">
+        @if (Nota.Model == 65)
+        {
+            <text>DANFE NFC-e — Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica</text>
+        }
+        else
+        {
+            <text>DANFE — Documento Auxiliar da Nota Fiscal Eletrônica · @Nota.NatureOfOperation</text>
+        }
+    </p>
+
+    @if (Nota.IsHomologation)
+    {
+        <p class="danfe-alerta">EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO — SEM VALOR FISCAL</p>
+    }
+    @if (Nota.IssuedInContingency)
+    {
+        <p class="danfe-alerta">EMITIDA EM CONTINGÊNCIA</p>
+    }
+
+    @if (Nota.Model == 65)
+    {
+        @* As the receipt prints it: code and description, then quantity × unit price = total. *@
+        <ol class="danfe-cupom">
+            @foreach (var item in Nota.Items)
+            {
+                <li>
+                    <span>@item.Number.ToString("000", Rotulos.PtBr) @item.Code @item.Description</span>
+                    <span class="linha-valor">
+                        <span>@item.Quantity.ToString("0.####", Rotulos.PtBr) @item.Unit × @item.UnitPrice.ToString("N2", Rotulos.PtBr)</span>
+                        <span>@item.Total.ToString("N2", Rotulos.PtBr)</span>
+                    </span>
+                </li>
+            }
+        </ol>
+    }
+    else
+    {
+        <div class="tabela">
+        <table class="danfe-itens">
+            <thead>
+                <tr><th>#</th><th>Código</th><th>Descrição</th><th class="num">Qtd</th><th>Un</th><th class="num">Unit.</th><th class="num">Total</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Nota.Items)
+                {
+                    <tr>
+                        <td>@item.Number</td>
+                        <td>@item.Code</td>
+                        <td>@item.Description</td>
+                        <td class="num">@item.Quantity.ToString("0.####", Rotulos.PtBr)</td>
+                        <td>@item.Unit</td>
+                        <td class="num">@item.UnitPrice.ToString("N2", Rotulos.PtBr)</td>
+                        <td class="num">@item.Total.ToString("N2", Rotulos.PtBr)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+            </div>
+    }
+
+    <dl class="danfe-totais">
+        <dt>Qtd. total de itens</dt><dd>@Nota.Items.Count</dd>
+        <dt>Valor total</dt><dd>@Rotulos.Dinheiro(Nota.Totals.Products)</dd>
+        @if (Nota.Totals.Discount > 0)
+        {
+            <dt>Descontos</dt><dd>- @Rotulos.Dinheiro(Nota.Totals.Discount)</dd>
+        }
+        <dt class="forte">Valor a pagar</dt><dd class="forte">@Rotulos.Dinheiro(Nota.Totals.Total)</dd>
+        @foreach (var p in Nota.Payments)
+        {
+            <dt>@p.Description</dt><dd>@Rotulos.Dinheiro(p.Amount)</dd>
+        }
+        @if (Nota.Change > 0)
+        {
+            <dt>Troco</dt><dd>@Rotulos.Dinheiro(Nota.Change)</dd>
+        }
+    </dl>
+
+    <p class="danfe-tributos">
+        Tributos totais incidentes (Lei 12.741/2012): @Rotulos.Dinheiro(Nota.Totals.ApproximateTaxes)
+        @if (Nota.Totals.Ibs is not null || Nota.Totals.Cbs is not null)
+        {
+            <br /><span>IBS @Rotulos.Dinheiro(Nota.Totals.Ibs ?? 0) · CBS @Rotulos.Dinheiro(Nota.Totals.Cbs ?? 0)</span>
+        }
+    </p>
+
+    @if (Nota.Recipient is { } dest)
+    {
+        <p class="danfe-consumidor">
+            @(Nota.Model == 65 ? "CONSUMIDOR" : "DESTINATÁRIO"): @dest.Name · @Rotulos.Documento(dest.Document)
+            @if (dest.Address is { } end)
+            {
+                <br /><span>@end</span>
+            }
+        </p>
+    }
+    else if (Nota.Model == 65)
+    {
+        <p class="danfe-consumidor">CONSUMIDOR NÃO IDENTIFICADO</p>
+    }
+
+    @if (Nota.References.Count > 0)
+    {
+        <p class="danfe-consumidor">Nota referenciada: <span class="chave">@string.Join(", ", Nota.References)</span></p>
+    }
+
+    <footer class="danfe-rodape">
+        <span>@Rotulos.Modelo(Nota.Model) nº @Nota.Number.ToString("000000000", Rotulos.PtBr) · Série @Nota.Series.ToString("000", Rotulos.PtBr) · Emissão @Nota.IssuedAt.ToString("dd/MM/yyyy HH:mm:ss", Rotulos.PtBr)</span>
+        @if (Nota.ConsultationUrl is { } url)
+        {
+            <span>Consulte pela chave de acesso em <span class="chave">@url</span></span>
+        }
+        <span class="chave">@Nota.FormattedKey</span>
+        @if (Nota.Protocol is { } prot)
+        {
+            <span>Protocolo de autorização @prot@(Nota.AuthorizedAt is { } at ? $" · {at.ToString("dd/MM/yyyy HH:mm:ss", Rotulos.PtBr)}" : null)</span>
+        }
+        else
+        {
+            <span>Sem protocolo de autorização no XML arquivado.</span>
+        }
+        <QrCode Conteudo="@Nota.QrCode" Descricao="QR code de consulta da NFC-e" />
+        @if (Nota.AdditionalInfo is { } info)
+        {
+            <span class="danfe-info">@info</span>
+        }
+    </footer>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public DanfeView Nota { get; set; } = null!;
+
+    [Parameter] public bool Cancelada { get; set; }
+}

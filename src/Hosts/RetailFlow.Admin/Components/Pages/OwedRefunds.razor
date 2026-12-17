@@ -1,0 +1,355 @@
+@page "/estornos"
+@inject GatewayClient Gateway
+
+<PageTitle>Estornos devidos · RetailFlow Admin</PageTitle>
+
+<header class="cabecalho">
+    <div class="titulo">
+        <h1>Estornos devidos</h1>
+        <p>Dinheiro que um cliente ainda tem a receber: estornos de devolução que a operadora não confirmou no balcão, e cobranças de cartão que ficaram sem venda e que a loja não conseguiu estornar sozinha. Estorne pelo portal da adquirente (ou combine outro meio com o cliente) e registre aqui como foi feito.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_refunds is not null)
+{
+    <section class="painel" aria-labelledby="devidos-titulo">
+        <div class="painel-topo">
+            <h2 id="devidos-titulo">A devolver ao cliente</h2>
+            <span class="suave">@Rotulos.Plural(_refunds.Count, "estorno", "estornos") · @_refunds.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)</span>
+        </div>
+
+        @if (_refunds.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhum estorno devido.</strong>
+                <p>Todo estorno de cartão e Pix das devoluções foi confirmado pela operadora.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Devolução</th><th>Loja</th><th>Meio</th><th class="numero-celula">Valor</th><th>Como foi estornado</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _refunds)
+                        {
+                            var form = _forms[r.TransactionId];
+                            <tr>
+                                <td>
+                                    <strong>@r.RecordedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario"><code>@Rotulos.Curto(r.ReturnId)</code></span>
+                                </td>
+                                <td>@NomeDaLoja(r.StoreId)</td>
+                                <td>@Meio(r.Method)</td>
+                                <td class="numero-celula">@r.Amount.ToString("C", Rotulos.PtBr)</td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como o estorno da devolução @Rotulos.Curto(r.ReturnId) foi feito</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: estornado no portal da adquirente" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">NSU do estorno no portal</span>
+                                            <input @bind="form.Nsu" @bind:event="oninput" placeholder="NSU (se houver)" size="12" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem fez o estorno</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ConcludeAsync(r.TransactionId)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+else if (_error is null)
+{
+    <p class="carregando">Lendo os estornos devidos…</p>
+}
+
+@if (_reversals is not null)
+{
+    <section class="painel" aria-labelledby="cobrancas-titulo">
+        <div class="painel-topo">
+            <div>
+                <h2 id="cobrancas-titulo">Cobranças sem venda que a loja não conseguiu estornar</h2>
+                <p class="suave">O cartão foi cobrado, a venda não aconteceu e a loja tenta devolver sozinha a cada minuto, mas a operadora recusou ou não respondeu. Prazo de @((int)PrazoEmDias) dias desde que a loja avisou. Ao concluir aqui, a loja para de tentar no próximo contato com a nuvem.</p>
+            </div>
+            <span class="suave">@Rotulos.Plural(_reversals.Count, "cobrança", "cobranças") · @_reversals.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)</span>
+        </div>
+        @if (_reversals.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma cobrança presa.</strong>
+                <p>Toda cobrança que ficou sem venda foi devolvida pela própria loja.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>Cobrança</th><th>Loja</th><th>Meio</th><th class="numero-celula">Valor</th><th>Prazo</th><th>Como foi estornado</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _reversals)
+                        {
+                            var key = (r.DeviceId, r.ConcentratorId);
+                            var form = _reversalForms[key];
+                            var vencido = r.DueAt < DateTimeOffset.UtcNow;
+                            <tr>
+                                <td>
+                                    <strong>@r.AuthorizedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario">NSU <code>@r.AcquirerNsu</code>@(r.AuthorizationCode is { } a ? $" · aut. {a}" : "")</span>
+                                    @if (r.Problem is { } p)
+                                    {
+                                        <span class="secundario">@p</span>
+                                    }
+                                </td>
+                                <td>@NomeDaLoja(r.StoreId)</td>
+                                <td>@Meio(r.Method)</td>
+                                <td class="numero-celula">@r.Amount.ToString("C", Rotulos.PtBr)</td>
+                                <td>
+                                    @if (vencido)
+                                    {
+                                        <Etiqueta Rotulo="@(Rotulo.Urgente($"Vencido em {r.DueAt.ToLocalTime():dd/MM}"))" />
+                                    }
+                                    else
+                                    {
+                                        <span>até @r.DueAt.ToLocalTime().ToString("dd/MM HH:mm", Rotulos.PtBr)</span>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Como a cobrança NSU @r.AcquirerNsu foi devolvida</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: estornado no portal da adquirente" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem devolveu</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ResolveAsync(key)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@if (_cancelled is not null)
+{
+    <section class="painel" aria-labelledby="canceladas-titulo">
+        <div class="painel-topo">
+            <div>
+                <h2 id="canceladas-titulo">Vendas com NFC-e cancelada, à espera de devolução</h2>
+                <p class="suave">Cancelar a NFC-e na SEFAZ não desfaz a venda: o estoque, o caixa e o ERP continuam contando com ela. Registre a devolução da venda no caixa (ela devolve o dinheiro ao cliente e o produto ao estoque) ou, se a venda continua valendo com outra nota, conclua aqui dizendo por quê.</p>
+            </div>
+            <span class="suave">@Rotulos.Plural(_cancelled.Count, "venda", "vendas")</span>
+        </div>
+        @if (_cancelled.Count == 0)
+        {
+            <div class="vazio">
+                <strong>Nenhuma venda pendente.</strong>
+                <p>Toda NFC-e cancelada já teve a venda devolvida ou concluída.</p>
+            </div>
+        }
+        else
+        {
+            <div class="tabela">
+                <table>
+                    <thead>
+                        <tr><th>NFC-e cancelada</th><th>Loja</th><th>Situação da venda</th><th>Como foi resolvido</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in _cancelled)
+                        {
+                            var form = _cancelledForms[c.AccessKey];
+                            <tr>
+                                <td>
+                                    <strong>@c.CancelledAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</strong>
+                                    <span class="secundario">por @c.CancelledBy · venda de @c.BusinessDate.ToString("dd/MM/yyyy", Rotulos.PtBr)</span>
+                                    <span class="secundario">@c.Reason</span>
+                                </td>
+                                <td>@NomeDaLoja(c.StoreId)</td>
+                                <td>
+                                    @if (!c.SaleArrived)
+                                    {
+                                        <Etiqueta Rotulo="@(Rotulo.Atencao("Venda ainda na loja"))" />
+                                    }
+                                    else if (c.Returned > 0)
+                                    {
+                                        <span>@Quantidade(c.Returned) de @Quantidade(c.Sold) itens devolvidos</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Nada devolvido (@Quantidade(c.Sold) @(c.Sold == 1 ? "item" : "itens"))</span>
+                                    }
+                                </td>
+                                <td>
+                                    <div class="acoes">
+                                        <label>
+                                            <span class="sr-only">Por que a venda da NFC-e cancelada não precisa de devolução</span>
+                                            <input @bind="form.Resolution" @bind:event="oninput" placeholder="Ex.: nova NFC-e emitida para a mesma venda" />
+                                        </label>
+                                        <label>
+                                            <span class="sr-only">Quem concluiu</span>
+                                            <input @bind="form.By" @bind:event="oninput" placeholder="Seu nome" size="12" />
+                                        </label>
+                                        <button @onclick="() => ConcludeCancelledAsync(c.AccessKey)"
+                                                disabled="@(string.IsNullOrWhiteSpace(form.Resolution) || string.IsNullOrWhiteSpace(form.By))">Concluir</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private sealed class Conclusion
+    {
+        public string? Resolution { get; set; }
+        public string? Nsu { get; set; }
+        public string? By { get; set; }
+    }
+
+    private const double PrazoEmDias = 2;
+
+    private IReadOnlyList<OwedRefundRow>? _refunds;
+    private IReadOnlyList<OwedReversalRow>? _reversals;
+    private IReadOnlyList<CancelledReceiptRow>? _cancelled;
+    private readonly Dictionary<string, Conclusion> _cancelledForms = [];
+    private readonly Dictionary<(Guid, string), Conclusion> _reversalForms = [];
+    private Dictionary<Guid, StoreRow> _lojas = [];
+    private readonly Dictionary<Guid, Conclusion> _forms = [];
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _error = null;
+            _lojas = (await Gateway.StoresAsync()).Stores.ToDictionary(s => s.Id);
+            _refunds = await Gateway.OwedRefundsAsync();
+            foreach (var r in _refunds) _forms.TryAdd(r.TransactionId, new Conclusion());
+            _reversals = await Gateway.OwedReversalsAsync();
+            foreach (var r in _reversals) _reversalForms.TryAdd((r.DeviceId, r.ConcentratorId), new Conclusion());
+            _cancelled = await Gateway.CancelledReceiptsAsync();
+            foreach (var c in _cancelled) _cancelledForms.TryAdd(c.AccessKey, new Conclusion());
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway não respondeu ou recusou a chamada ({ex.Message}). Confira se ele está no ar na porta 5100.";
+        }
+    }
+
+    private async Task ConcludeAsync(Guid id)
+    {
+        var form = _forms[id];
+        try
+        {
+            await Gateway.ConcludeRefundAsync(id, form.Resolution!, form.By!, form.Nsu);
+            _forms.Remove(id);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code switch
+            {
+                "payments.not_owed" => "Esse estorno já foi concluído por outra pessoa. A lista foi atualizada.",
+                "payments.tef_reference_taken" => "Esse NSU já está registrado em outro pagamento. Confira o número no portal.",
+                _ => ex.Message,
+            };
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O estorno não foi registrado ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private async Task ResolveAsync((Guid Device, string Concentrator) key)
+    {
+        var form = _reversalForms[key];
+        try
+        {
+            await Gateway.ResolveReversalAsync(key.Device, key.Concentrator, form.Resolution!, form.By!);
+            _reversalForms.Remove(key);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code switch
+            {
+                "payments.not_owed" => "Essa cobrança já foi devolvida pela loja ou concluída por outra pessoa. A lista foi atualizada.",
+                _ => ex.Message,
+            };
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"A devolução não foi registrada ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private async Task ConcludeCancelledAsync(string accessKey)
+    {
+        var form = _cancelledForms[accessKey];
+        try
+        {
+            await Gateway.ConcludeCancelledReceiptAsync(accessKey, form.Resolution!, form.By!);
+            _cancelledForms.Remove(accessKey);
+            await LoadAsync();
+        }
+        catch (GatewayRefusalException ex)
+        {
+            _error = ex.Code == "sales.not_pending" ? "Essa venda já foi concluída por outra pessoa. A lista foi atualizada." : ex.Message;
+            await LoadAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"A conclusão não foi registrada ({ex.Message}). Tente de novo.";
+        }
+    }
+
+    private static string Quantidade(decimal q) => q.ToString("0.###", Rotulos.PtBr);
+
+    private string NomeDaLoja(Guid? id) =>
+        id is { } s && _lojas.TryGetValue(s, out var loja) ? $"{loja.Code} · {loja.Name}" : id is { } x ? $"loja {Rotulos.Curto(x)}" : "—";
+
+    private static string Meio(string method) => method switch
+    {
+        "credit" => "Cartão de crédito",
+        "debit" => "Cartão de débito",
+        "pix" => "Pix",
+        "voucher" => "Vale",
+        _ => method,
+    };
+}

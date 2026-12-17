@@ -31,7 +31,8 @@ internal sealed record ReturnRequest(
     IReadOnlyList<ReturnItemRequest> Items,
     IReadOnlyList<RefundResultRequest>? Refunds = null,
     Guid? ApprovedBy = null,
-    Counterparty? Consumer = null);
+    Counterparty? Consumer = null,
+    string? ApproverPin = null);
 
 internal sealed record ReturnRefundResponse(string Method, decimal Amount, string Status);
 
@@ -59,7 +60,8 @@ internal sealed class ReturnDesk(
     LocalDatabase db,
     ReturnSettings settings,
     IOptions<EdgeOptions> options,
-    TimeProvider time)
+    TimeProvider time,
+    OperatorRoster? operators = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -131,6 +133,13 @@ internal sealed class ReturnDesk(
         ReturnRequest body, Guid? exchangeId, DateTimeOffset now, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(body);
+
+        // Above the limit a manager authorizes, with their own PIN, checked here and not at the till (ADR-0038).
+        if (operators is not null && body.ApprovedBy is { } approver
+            && OperatorRefusal.Of(await operators.VerifyAsync(approver, body.ApproverPin, "manager", ct)) is { } refused)
+        {
+            return (null, refused);
+        }
 
         // Only sales made at this Edge are here. One older than the store's database, or
         // made at another store, is returned through the cloud.

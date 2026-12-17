@@ -625,8 +625,8 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
         var saleId = Guid.CreateVersion7();
         await _checkout.RunAsync(Cart(saleId, "040"));
         var tomorrow = new DateTimeOffset(DateOnly.FromDateTime(DateTime.Today).AddDays(1), new TimeOnly(12, 0), TimeSpan.Zero);
-        var endOfDay = new EndOfDay(new EdgeSales(_db), new EdgeCashSessions(_db), _outbox, _db, _options, new FixedClock(tomorrow),
-            NullLogger<EndOfDay>.Instance);
+        // An hour after opening, as far as the forgotten-till rule is concerned: nowhere near its limit.
+        var endOfDay = EndOfDayAt(tomorrow, sinceOpening: TimeSpan.FromHours(1));
 
         // Past midnight with the till still open: the day is not over.
         Assert.Equal(0, await endOfDay.RunOnceAsync());
@@ -645,6 +645,37 @@ public sealed class StoreOfflineAcceptanceTests : IAsyncLifetime, IDisposable
 
         // Behind every message of the day: the cloud audits after it has everything.
         Assert.Equal(EndOfDay.DayClosedType, (await _outbox.PendingAsync(50))[^1].Type);
+    }
+
+    [Fact]
+    public async Task AForgottenTill_IsClosedWithoutACount_SoItsDayCanClose()
+    {
+        var sessionId = await OpenSessionAsync("041");
+        await _checkout.RunAsync(Cart(Guid.CreateVersion7(), "041"));
+        var tomorrow = new DateTimeOffset(DateOnly.FromDateTime(DateTime.Today).AddDays(1), new TimeOnly(12, 0), TimeSpan.Zero);
+
+        // Nobody closed it, and the limit (20 h by default) has passed: closed, flagged as automatic, and the day goes.
+        Assert.Equal(1, await EndOfDayAt(tomorrow, sinceOpening: TimeSpan.FromHours(21)).RunOnceAsync());
+
+        var loaded = await new EdgeCashSessions(_db).GetAsync(RetailFlow.Cashier.CashSessionId.From(sessionId));
+        Assert.Equal((RetailFlow.Cashier.CashSessionStatus.Closed, true), (loaded!.Session.Status, loaded.Session.AutoClosed));
+
+        var closed = Assert.Single(await _outbox.PendingAsync(50), m => m.Type == LocalApiEndpoints.SessionClosedType);
+        using var payload = JsonDocument.Parse(closed.Payload);
+        Assert.True(payload.RootElement.GetProperty("autoClosed").GetBoolean());
+        Assert.Empty(payload.RootElement.GetProperty("declared").EnumerateObject());
+
+        // The close went to the cloud before the manifest of its day.
+        var types = (await _outbox.PendingAsync(50)).Select(m => m.Type).ToList();
+        Assert.True(types.IndexOf(LocalApiEndpoints.SessionClosedType) < types.IndexOf(EndOfDay.DayClosedType));
+    }
+
+    // The day is judged at <paramref name="now"/>; the forgotten-till rule sees <paramref name="sinceOpening"/> since the till opened.
+    private EndOfDay EndOfDayAt(DateTimeOffset now, TimeSpan sinceOpening)
+    {
+        var tills = new ForgottenTills(new EdgeCashSessions(_db), _outbox, _db, _options, new FixedClock(DateTimeOffset.UtcNow + sinceOpening),
+            NullLogger<ForgottenTills>.Instance);
+        return new EndOfDay(new EdgeSales(_db), new EdgeCashSessions(_db), _outbox, _db, tills, _options, new FixedClock(now), NullLogger<EndOfDay>.Instance);
     }
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider

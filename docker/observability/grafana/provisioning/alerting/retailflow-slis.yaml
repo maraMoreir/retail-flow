@@ -1,0 +1,194 @@
+# Alerts from the business SLIs (ADR-0013), evaluated by Grafana every minute. Each one
+# names the store (store_id) when it is about a store. Notifications go to the default
+# contact point; point it at e-mail, Teams or a webhook in Alerting > Contact points.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: Loja
+    folder: RetailFlow
+    interval: 1m
+    rules:
+      - uid: rf-sale-close-slow
+        title: Fechamento de venda lento
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, team: retailflow }
+        annotations:
+          summary: "Venda levando mais de 3 s para fechar (p95) na loja {{ $labels.store_id }}"
+          description: "O operador sente: do pedido de fechamento ao cupom pronto. Veja a SEFAZ, o TEF e o disco do Edge."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "2"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "histogram_quantile(0.95, sum by (le, store_id) (rate(retailflow_sale_close_duration_seconds_bucket[10m])))"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+      - uid: rf-contingency-high
+        title: Contingência alta
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, team: retailflow }
+        annotations:
+          summary: "Mais de 20% das NFC-e em contingência na loja {{ $labels.store_id }}"
+          description: "A SEFAZ ou a internet da loja está fora. A venda continua; as notas serão transmitidas quando voltar."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "3"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "sum by (store_id) (rate(retailflow_fiscal_documents_total{fiscal_emission=\"contingency\"}[15m])) / sum by (store_id) (rate(retailflow_fiscal_documents_total[15m]))"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.2] }
+      - uid: rf-price-stale
+        title: Preço desatualizado na loja
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: warning, team: retailflow }
+        annotations:
+          summary: "A loja {{ $labels.store_id }} não aplica catálogo há mais de 1 h"
+          description: "O preço na gôndola pode estar diferente do ERP. Veja a conexão da loja e o ERP Connector."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "7"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "max by (store_id) (retailflow_edge_price_age_seconds)"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [3600] }
+  - orgId: 1
+    name: Sincronização
+    folder: RetailFlow
+    interval: 1m
+    rules:
+      - uid: rf-store-behind
+        title: Loja sem sincronizar
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical, team: retailflow }
+        annotations:
+          summary: "A loja {{ $labels.store_id }} não sincroniza há mais de 15 min"
+          description: "A loja vende offline, mas vendas, estoque e notas não chegam à nuvem. Veja a internet da loja e o Edge."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "5"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "(time() - max by (store_id) (retailflow_edge_sync_last_seconds)) / 60"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [15] }
+      - uid: rf-outbox-backlog
+        title: Outbox do Edge acumulando
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical, team: retailflow }
+        annotations:
+          summary: "Mais de 500 mensagens esperando na loja {{ $labels.store_id }}"
+          description: "Com a loja online, o backlog crescendo é sync travado: veja os recusados em Divergências e os logs do Edge."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "6"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "max by (store_id) (retailflow_edge_outbox_pending)"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [500] }
+  - orgId: 1
+    name: Nuvem
+    folder: RetailFlow
+    interval: 1m
+    rules:
+      - uid: rf-cloud-5xx
+        title: Erros 5xx na nuvem
+        condition: C
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels: { severity: critical, team: retailflow }
+        annotations:
+          summary: "Mais de 2% de erros 5xx em {{ $labels.service_name }}"
+          description: "Veja os logs e traces do serviço no Seq."
+          __dashboardUid__: retailflow-slis
+          __panelId__: "10"
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              range: false
+              expr: "sum by (service_name) (rate(http_server_request_duration_seconds_count{http_response_status_code=~\"5..\"}[10m])) / sum by (service_name) (rate(http_server_request_duration_seconds_count[10m]))"
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.02] }

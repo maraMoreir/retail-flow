@@ -4,7 +4,7 @@ using RetailFlow.StoreEdge.Fiscal;
 
 namespace RetailFlow.StoreEdge.Fleet;
 
-internal sealed record CheckInAnswer(Release? Target, string? CertificateStage);
+internal sealed record CheckInAnswer(Release? Target, string? CertificateStage, IReadOnlyList<string>? StopReversals = null);
 
 /// <summary>
 /// The Edge's half of the fleet conversation (ADR-0025/0026): every cycle it tells the
@@ -21,7 +21,9 @@ internal sealed partial class FleetAgent(
     IHttpClientFactory clients,
     FleetSettings settings,
     TimeProvider time,
-    ILogger<FleetAgent> logger) : BackgroundService
+    ILogger<FleetAgent> logger,
+    IEdgeHealthSource? health = null,
+    IOwedReversals? reversals = null) : BackgroundService
 {
     public const string CheckInPath = "edge/v1/check-in";
 
@@ -54,10 +56,18 @@ internal sealed partial class FleetAgent(
             contract = settings.ContractVersion,
             updateStatus = updates.Status.ToString(),
             certificate = CertificateReport(),
+            health = health is null ? null : await health.ReadAsync(ct),
+            owedReversals = reversals is null ? null : await reversals.OwedAsync(ct),
         }, ct);
         response.EnsureSuccessStatusCode();
         var answer = await response.Content.ReadFromJsonAsync<CheckInAnswer>(ct);
         if (answer is null) return null;
+
+        if (answer.StopReversals is { Count: > 0 } stop && reversals is not null)
+        {
+            await reversals.StopAsync(stop, ct); // concluded by the back office: retrying would refund twice
+            LogStopped(logger, stop.Count);
+        }
 
         if (answer.CertificateStage is { } stage && stage != nameof(CertificateStage.Valid))
         {
@@ -87,6 +97,9 @@ internal sealed partial class FleetAgent(
             ? hour >= settings.WindowStartHour && hour < settings.WindowEndHour
             : hour >= settings.WindowStartHour || hour < settings.WindowEndHour;
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} owed card reversal(s) concluded by the back office; no longer retried")]
+    private static partial void LogStopped(ILogger logger, int count);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Fleet check-in skipped: cloud unreachable")]
     private static partial void LogOffline(ILogger logger);

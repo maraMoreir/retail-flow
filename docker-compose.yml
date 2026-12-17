@@ -3,12 +3,14 @@ name: retailflow
 # Local development dependencies only (the C4 infrastructure: Postgres, PgBouncer,
 # RabbitMQ, Redis, Object Storage, OTel Collector; plus Seq and Keycloak for dev).
 # The RetailFlow hosts are NOT containerized here on purpose - `dotnet run` against these gives a much
-# faster inner loop than rebuilding images on every change. Containerizing the
-# hosts themselves is a Phase 9 (deployment) concern; see src/RetailFlow.Api/Dockerfile
-# and src/RetailFlow.Worker/Dockerfile, written but unused by this file for now.
+# faster inner loop than rebuilding images on every change. The images (docker/hosts/Dockerfile)
+# run in staging, with deploy/staging/compose.yaml (ADR-0039).
 services:
   postgres:
     image: postgres:16-alpine
+    # Replication allowed (docker/postgres/pg_hba.conf) and enough WAL kept for the read
+    # replica to catch up after a pause (ADR-0010).
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf", "-c", "wal_keep_size=256MB"]
     environment:
       POSTGRES_USER: retailflow
       POSTGRES_PASSWORD: retailflow
@@ -17,11 +19,35 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # Read replica (ADR-0010): the Api's reads that may be a moment behind - the stores'
+  # catalog feed, the network health - go here (ConnectionStrings:PostgresRead).
+  postgres-replica:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/replica.sh"]
+    environment:
+      PRIMARY_HOST: postgres
+      PGUSER: retailflow
+      PGPASSWORD: retailflow
+      PGDATA: /var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres-replica/replica.sh:/replica.sh:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retailflow -d retailflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   # Development safety net: dumps the database to the host every 10 minutes, outside
   # Docker's own disk, and restores the newest dump into an empty database on start.
@@ -148,10 +174,41 @@ services:
     depends_on:
       - seq
 
+  # Metrics and alerts (ADR-0013): the Collector exposes metrics on :8889, Prometheus keeps
+  # them, Grafana shows the SLI dashboard and evaluates the alerts - the same files staging uses.
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./docker/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090" # http://localhost:9090
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin # dev only
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./docker/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000" # http://localhost:3000
+    depends_on:
+      - prometheus
+
 volumes:
   postgres_data:
+  postgres_replica_data:
   rabbitmq_data:
   redis_data:
   seq_data:
   keycloak_data:
   object_storage_data:
+  prometheus_data:
+  grafana_data:

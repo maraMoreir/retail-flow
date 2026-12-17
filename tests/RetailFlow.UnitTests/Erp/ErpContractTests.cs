@@ -201,6 +201,21 @@ public class ErpContractTests
         Assert.StartsWith("2026-11-14T22:10:00", page.Watermark, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Protheus_Customers_ArePeopleWithAValidCpf_AskedForByField()
+    {
+        HttpRequestMessage? asked = null;
+        var protheus = new ProtheusAdapter(Http(new Replay(r => { asked = r; return Json(Recorded("protheus-customers.json")); })));
+
+        var page = await protheus.GetCustomersAsync(null);
+
+        // A company (J), a CPF with wrong check digits and a nameless record never leave the connector.
+        Assert.Equal([("C00010-01", "52998224725", "ANA PEREIRA")], page.Items.Select(c => (c.ErpCode, c.Document, c.Name)));
+        Assert.Contains("fields=A1_COD,A1_LOJA,A1_NOME,A1_CGC,A1_PESSOA", asked!.RequestUri!.Query, StringComparison.Ordinal);
+        Assert.StartsWith("2026-11-20T09:30:00", page.Watermark, StringComparison.Ordinal);
+        Assert.Equal(RetailFlow.ErpIntegration.Capabilities.SyncMode.Delta, protheus.Capabilities.Customers);
+    }
+
     // --- Sankhya ---------------------------------------------------------------------
 
     [Fact]
@@ -223,6 +238,28 @@ public class ErpContractTests
             Assert.Equal(18m, catalog.Items[0].Tax!.IcmsRate);
             Assert.True(again.Accepted);
             Assert.Single(Directory.GetFiles(outbound, "venda_*.csv"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sankhya_Customers_ComeFromTheNewestFile_PeopleWithAValidCpfOnly()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rf-sankhya-{Guid.NewGuid():N}");
+        var inbound = Directory.CreateDirectory(Path.Combine(root, "in")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "Erp", "Recorded", "sankhya-clientes_20261120.csv"), Path.Combine(inbound, "clientes_20261120.csv"));
+        try
+        {
+            var sankhya = new SankhyaAdapter(new FolderFileDrop(inbound, Path.Combine(root, "out")));
+
+            var page = await sankhya.GetCustomersAsync(null);
+
+            Assert.Equal([("2001", "11144477735", "MARIA SOUZA")], page.Items.Select(c => (c.ErpCode, c.Document, c.Name)));
+            Assert.True(page.IsLast);
+            Assert.Equal(RetailFlow.ErpIntegration.Capabilities.SyncMode.FullSnapshot, sankhya.Capabilities.Customers);
         }
         finally
         {
@@ -273,6 +310,29 @@ public class ErpContractTests
         Assert.Single(catalog.Items);
         Assert.Equal(2, prices.Items.Count);
         Assert.NotNull(results.Single(r => r.Step.Entity == SyncEntity.Stock).Error); // stock failed, the rest went through
+    }
+
+    /// <summary>
+    /// The SAP price snapshot timed out (HttpClient's 30 s) and took the whole connector down:
+    /// a timeout surfaces as a cancellation. It is the step's failure, not a shutdown.
+    /// </summary>
+    [Fact]
+    public async Task AnErpThatTimesOut_FailsThatStep_AndTheOthersStillRun()
+    {
+        var replay = new Replay(r => r.RequestUri!.AbsolutePath.Contains("Pricing", StringComparison.OrdinalIgnoreCase)
+            ? throw new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout of 30 seconds elapsing.", new TimeoutException())
+            : r.RequestUri.AbsolutePath.Contains("A_Product", StringComparison.Ordinal)
+                ? Json(Recorded("sap-products-page2.json"))
+                : Json("{\"d\":{\"results\":[]}}"));
+        var sap = new SapAdapter(Http(replay));
+        var catalog = new Collect<CatalogEntry>();
+
+        var results = await new PipelineRunner(new Watermarks()).RunAsync(Client, sap, CapabilityResolver.Resolve(sap),
+            new ReplicaSinks(catalog, new Collect<PriceEntry>(), new Collect<StockEntry>(), new Collect<CustomerEntry>()));
+
+        Assert.IsType<TaskCanceledException>(results.Single(r => r.Step.Entity == SyncEntity.Price).Error);
+        Assert.Single(catalog.Items);
+        Assert.Contains(results, r => r.Step.Entity == SyncEntity.Customer); // the steps after it still ran
     }
 
     private static CanonicalSale Sale() => new(Guid.CreateVersion7(), "STORE-42", new DateOnly(2026, 11, 14), "003", 1457, 12.90m,

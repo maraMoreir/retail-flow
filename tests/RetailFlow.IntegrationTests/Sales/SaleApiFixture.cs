@@ -53,6 +53,8 @@ public sealed class SaleApiFixture : IAsyncLifetime
             .WithEnvironment("DATABASE_URL", $"postgres://postgres:postgres@{PostgresAlias}:5432/postgres")
             .WithEnvironment("POOL_MODE", "transaction")
             .WithEnvironment("AUTH_TYPE", "scram-sha-256")
+            // The application role (ADR-0014) is created by the Api at startup; PgBouncer finds its secret through auth_query.
+            .WithEnvironment("AUTH_USER", "postgres")
             .WithEnvironment("DEFAULT_POOL_SIZE", "10")
             .WithEnvironment("MAX_CLIENT_CONN", "500")
             .WithEnvironment("MAX_PREPARED_STATEMENTS", "200")
@@ -79,6 +81,19 @@ public sealed class SaleApiFixture : IAsyncLifetime
         MaxPoolSize = 20,
     }.ConnectionString;
 
+    /// <summary>
+    /// Through PgBouncer as the application role (ADR-0014): neither owner nor BYPASSRLS, so every
+    /// test in this suite runs under row-level security, the tenant set per transaction.
+    /// </summary>
+    public string AppConnectionString => new NpgsqlConnectionStringBuilder(PooledConnectionString)
+    {
+        Username = "retailflow_app",
+        Password = "integration-only-app-role",
+    }.ConnectionString;
+
+    /// <summary>Keycloak's operator directory, as the tests set it (ADR-0038).</summary>
+    public TestOperatorSource Operators { get; } = new();
+
     /// <summary>The running host's services - to publish on its bus as another container would.</summary>
     public IServiceProvider Services => _factory.Services;
 
@@ -92,12 +107,18 @@ public sealed class SaleApiFixture : IAsyncLifetime
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("ConnectionStrings:Postgres", PooledConnectionString);
+            builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName, AppConnectionString);
+            // The read path (ADR-0010) on the same database, told apart by its name: never the dev replica of appsettings.Development.
+            builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.Tenancy.TenantDatabase.ReadConnectionName,
+                new Npgsql.NpgsqlConnectionStringBuilder(AppConnectionString) { ApplicationName = "rf-read" }.ConnectionString);
             builder.UseSetting("ConnectionStrings:" + RetailFlow.Platform.DependencyInjection.SessionConnectionName, _postgres.GetConnectionString());
             builder.UseSetting("RabbitMq:Uri", _rabbitMq.GetConnectionString());
             builder.UseSetting("Redis:ConnectionString", _redis.GetConnectionString());
             builder.UseSetting("Database:MigrateOnStartup", "true");
+            builder.UseSetting("ArchiveExport:Enabled", "false"); // appsettings.Development points it at the dev object storage
             builder.ConfigureTestServices(services =>
             {
+                services.AddSingleton<RetailFlow.Api.Operators.IOperatorSource>(Operators);
                 services.AddAuthentication(TestDevice.Name)
                     .AddScheme<AuthenticationSchemeOptions, TestDevice>(TestDevice.Name, _ => { });
                 services.PostConfigure<AuthenticationOptions>(o =>
@@ -120,6 +141,9 @@ public sealed class SaleApiFixture : IAsyncLifetime
         await Probe.QueueDeclareAsync(ProbeQueue, durable: true, exclusive: false, autoDelete: false);
         await Probe.QueueBindAsync(ProbeQueue, RetailFlow.Platform.DependencyInjection.IntegrationEventsExchange, routingKey: string.Empty);
     }
+
+    /// <summary>A channel of its own on the test's broker connection; a refused declaration closes only it.</summary>
+    public Task<IChannel> NewChannelAsync() => _rabbit.CreateChannelAsync();
 
     public HttpClient Client()
     {
@@ -190,4 +214,13 @@ internal static class HttpExtensions
         request.Headers.Add("Idempotency-Key", key.ToString());
         return client.SendAsync(request);
     }
+}
+
+/// <summary>Stands in for Keycloak's admin API: whoever the test puts here is in the realm.</summary>
+public sealed class TestOperatorSource : RetailFlow.Api.Operators.IOperatorSource
+{
+    public List<RetailFlow.Api.Operators.OperatorRecord> People { get; } = [];
+
+    public Task<IReadOnlyList<RetailFlow.Api.Operators.OperatorRecord>> ListAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RetailFlow.Api.Operators.OperatorRecord>>([.. People]);
 }

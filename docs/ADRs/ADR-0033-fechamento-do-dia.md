@@ -21,6 +21,12 @@ dia da loja" não há fronteira do dia nem como afirmar que um dia está complet
    divergência é dado para agir, não motivo para a loja reenviar.
 4. As divergências ficam em `GET /admin/v1/day-audits` (papel admin, [ADR-0036](ADR-0036-identidade-de-pessoas-keycloak.md)).
 
+5. **Caixa esquecido não segura o dia para sempre.** Um caixa de dia anterior aberto há mais
+   de `Edge:AutoCloseAfterHours` (20 h por padrão) é fechado pelo Edge sem contagem, marcado
+   como automático ([ADR-0018](ADR-0018-sessao-de-caixa.md)), e a nuvem registra o fechamento
+   como automático, sem declaração. 20 h cobre um turno que passa da meia-noite e ainda libera
+   o caixa para o turno da manhã seguinte.
+
 ## Por quê
 
 A outbox é ordenada; o que falta no manifesto não está atrasado, foi recusado ou perdido.

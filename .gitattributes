@@ -1,1 +1,6 @@
 *.sh text eol=lf
+Dockerfile text eol=lf
+deploy/staging/dc text eol=lf
+docker/postgres/pg_hba.conf text eol=lf
+deploy/production/dc text eol=lf
+deploy/production/Caddyfile text eol=lf

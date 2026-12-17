@@ -8,6 +8,7 @@ using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.Fleet;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Peripherals;
 using RetailFlow.StoreEdge.Returns;
 using RetailFlow.StoreEdge.Sales;
 using RetailFlow.StoreEdge.Storage;
@@ -21,6 +22,7 @@ using Serilog;
 // NFC-e, decides contingency and holds everything the cloud has not confirmed yet.
 // Worker + Minimal API: the Local API serves the tills, the workers sync with the cloud.
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
 builder.Host.UseSerilog((context, configuration) => configuration
     .ReadFrom.Configuration(context.Configuration)
@@ -30,6 +32,16 @@ builder.Host.UseSerilog((context, configuration) => configuration
 // The enrolled identity (ADR-0026) decides which device and store this is: --enroll wrote it
 // into the encrypted database. Configuration names them only on a machine not enrolled yet;
 // otherwise the Edge would sync, lease numbers and report as a device the cloud never met.
+// The SQLCipher key (ADR-0027): from configuration in development, otherwise from the key file
+// next to the database, sealed with DPAPI and created on the first start (ADR-0039). Resolved
+// once, here, so --enroll, the health check and the database all open the same file.
+var keySource = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
+builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+{
+    [$"{EdgeOptions.SectionName}:{nameof(EdgeOptions.DatabaseKey)}"] =
+        EdgeDatabaseKey.Resolve(keySource.DatabaseKey, keySource.DatabasePath, keySource.DatabaseKeyPath),
+});
+
 var configured = builder.Configuration.GetSection(EdgeOptions.SectionName).Get<EdgeOptions>() ?? new EdgeOptions();
 if (!string.IsNullOrWhiteSpace(configured.DatabaseKey)
     && await EdgeIdentity.ReadEnrolledAsync(configured.DatabasePath, configured.DatabaseKey) is { } enrolled)
@@ -63,6 +75,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 // Infrastructure: one encrypted SQLite file; each component brings its own tables.
 builder.Services.AddSingleton<IEdgeSchema, OutboxSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CashSchema>();
+builder.Services.AddSingleton<OperatorRoster>();
 builder.Services.AddSingleton<IEdgeSchema, SalesSchema>();
 builder.Services.AddSingleton<IEdgeSchema, ReturnsSchema>();
 builder.Services.AddSingleton<IEdgeSchema, CustomersSchema>();
@@ -97,8 +110,20 @@ else
     builder.Services.AddSingleton<ICertificateSource, OsStoreCertificate>();
 }
 builder.Services.AddSingleton<NfceEmitter>();
+
+var printer = builder.Configuration.GetSection(PrinterSettings.SectionName).Get<PrinterSettings>() ?? new PrinterSettings();
+if (!string.IsNullOrWhiteSpace(printer.Address))
+{
+    builder.Services.AddSingleton(printer);
+    builder.Services.AddSingleton<IReceiptPrinter, NetworkReceiptPrinter>();
+}
+
+builder.Services.AddSingleton(sp => new ReceiptDesk(
+    sp.GetRequiredService<EdgeSales>(), sp.GetRequiredService<EdgeFiscalDocuments>(), sp.GetService<IReceiptPrinter>()));
 builder.Services.AddSingleton(sp => new TefOptions(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.TefFloorLimit));
 builder.Services.AddSingleton<TefAdapter>();
+builder.Services.AddSingleton(TefCompensationSettings.Default);
+builder.Services.AddHostedService<TefCompensationWorker>();
 // Tef:Simulated approves cards without a concentrator - development and demonstrations only.
 if (builder.Configuration.GetValue("Tef:Simulated", false))
 {
@@ -110,6 +135,8 @@ else
 }
 builder.Services.AddSingleton<CashDesk>();
 builder.Services.AddSingleton<CashDrawer>();
+builder.Services.AddSingleton(sp => new DiskSpace(
+    new VolumeFreeSpace(sp.GetRequiredService<IOptions<EdgeOptions>>().Value.DatabasePath), new DiskSettings()));
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<ReturnDesk>();
 builder.Services.AddSingleton<ReturnLocks>();
@@ -160,10 +187,14 @@ builder.Services.AddSingleton<FleetAgent>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetAgent>());
 
 builder.Services.AddSingleton<CloudLink>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Telemetry.RecentSales>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Fleet.IEdgeHealthSource, EdgeHealthReader>();
+builder.Services.AddSingleton<RetailFlow.StoreEdge.Fleet.IOwedReversals, TefOwedReversals>();
 builder.Services.AddSingleton<CloudSyncWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudSyncWorker>());
 builder.Services.AddSingleton<FiscalTransmissionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FiscalTransmissionWorker>());
+builder.Services.AddSingleton<ForgottenTills>();
 builder.Services.AddSingleton<EndOfDay>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<EndOfDay>());
 
@@ -175,6 +206,8 @@ builder.Services.AddSingleton<IEdgeRetention>(sp => sp.GetRequiredService<Outbox
 builder.Services.AddSingleton<IEdgeRetention, FiscalRetention>();
 builder.Services.AddSingleton<IEdgeRetention, SalesRetention>();
 builder.Services.AddSingleton<IEdgeRetention, CustomerRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Returns.ReturnsRetention>();
+builder.Services.AddSingleton<IEdgeRetention, RetailFlow.StoreEdge.Cashier.CashSessionRetention>();
 builder.Services.AddSingleton<RetentionWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionWorker>());
 builder.Services.AddHostedService<TelemetryBuffer>();

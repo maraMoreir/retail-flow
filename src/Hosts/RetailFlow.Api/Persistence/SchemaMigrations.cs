@@ -23,7 +23,9 @@ internal static class SchemaMigrations
         ArgumentNullException.ThrowIfNull(app);
         await using var scope = app.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var session = app.Configuration.GetConnectionString(RetailFlow.Platform.DependencyInjection.SessionConnectionName);
+        // DDL is the owner's: the application role the contexts normally use may not run it (ADR-0014).
+        var session = app.Configuration.GetConnectionString(RetailFlow.Platform.DependencyInjection.SessionConnectionName)
+            ?? app.Configuration.GetConnectionString("Postgres");
 
         DbContext[] contexts =
         [

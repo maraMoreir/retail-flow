@@ -1,18 +1,271 @@
 @page "/integracao"
+@inject GatewayClient Gateway
+@inject TimeProvider Time
 
 <PageTitle>Integração ERP · RetailFlow Admin</PageTitle>
 
 <header class="cabecalho">
     <div class="titulo">
         <h1>Integração ERP</h1>
-        <p>O que o ERP de cada cliente oferece, quando cada cadastro foi lido pela última vez e a tabela de De-Para.</p>
+        <p>O que o ERP do cliente oferece, como cada cadastro é lido, até onde já foi lido, como foi o último ciclo e qual código do ERP corresponde a qual item no RetailFlow.</p>
+    </div>
+    <div class="acoes">
+        <button class="secundario" @onclick="LoadAsync"><Icone Nome="atualizar" />Atualizar</button>
+        @if (_view is { Configured: true })
+        {
+            <button @onclick="RunAsync" disabled="@(_running || _view.Running)">@(_running || _view.Running ? "Rodando um ciclo…" : "Rodar um ciclo agora")</button>
+        }
     </div>
 </header>
 
-<section class="painel">
-    <div class="vazio">
-        <strong>Esta tela ainda não existe.</strong>
-        <p>Ela está planejada na Fase 10 do cronograma (docs/CRONOGRAMA.md). O que o ERP recusou já aparece em Divergências, e o que ele enviou, no Catálogo.</p>
-        <a href="divergencias">Ver divergências</a>
-    </div>
-</section>
+@if (_error is not null)
+{
+    <div class="erro" role="alert"><div><strong>Não deu certo.</strong><span>@_error</span></div></div>
+}
+
+@if (_notice is not null)
+{
+    <div class="sucesso" role="status"><div><span>@_notice</span></div></div>
+}
+
+@if (_view is null)
+{
+    @if (_error is null)
+    {
+        <p class="carregando">Lendo a integração…</p>
+    }
+}
+else if (!_view.Configured)
+{
+    <section class="painel">
+        <div class="vazio">
+            <strong>Nenhum ERP configurado para este cliente.</strong>
+            <p>A conexão é configurada no ErpConnector (seção <code>Erp:Clients</code>), com a senha guardada em user-secrets ou no cofre, nunca no repositório.</p>
+        </div>
+    </section>
+}
+else
+{
+    <section class="painel" aria-labelledby="erp-titulo">
+        <div class="painel-topo">
+            <h2 id="erp-titulo">@_view.Adapter</h2>
+            <span class="suave">divergências vão para @_view.DivergenceOwner</span>
+        </div>
+        <div class="tabela">
+            <table>
+                <thead>
+                    <tr><th>Cadastro</th><th>Como o ERP entrega</th><th>Lido até</th><th>Último ciclo</th><th>Códigos ligados</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var (entidade, modo) in Cadastros(_view))
+                    {
+                        var passo = _view.LastRun?.FirstOrDefault(r => r.Entity == entidade);
+                        var marca = _view.Watermarks?.FirstOrDefault(w => w.Entity == entidade);
+                        <tr>
+                            <td><strong>@Entidade(entidade)</strong></td>
+                            <td>@Modo(modo)</td>
+                            <td>
+                                @if (marca is not null)
+                                {
+                                    <span title="@marca.Watermark">@LidoAte(marca.Watermark)</span>
+                                    <span class="secundario">salvo @Rotulos.Desde(marca.UpdatedAt, Time.GetUtcNow())</span>
+                                }
+                                else if (modo is "FullSnapshot")
+                                {
+                                    <span class="suave">lê tudo a cada ciclo</span>
+                                }
+                                else
+                                {
+                                    <span class="suave">—</span>
+                                }
+                            </td>
+                            <td>
+                                @if (passo is null)
+                                {
+                                    <span class="suave">@(modo is "None" or "Bundled" ? "—" : "ainda não rodou desde que o conector subiu")</span>
+                                }
+                                else if (passo.Error is null)
+                                {
+                                    <Etiqueta Rotulo="@(Rotulo.Ok(Rotulos.Plural(passo.Items ?? 0, "item", "itens")))" />
+                                    <span class="secundario">@Rotulos.Desde(passo.At, Time.GetUtcNow())</span>
+                                }
+                                else
+                                {
+                                    <Etiqueta Rotulo="@(Rotulo.Urgente("Falhou"))" />
+                                    <span class="secundario">@passo.Error</span>
+                                    <span class="secundario">@Rotulos.Desde(passo.At, Time.GetUtcNow()); o próximo ciclo retoma do ponto salvo</span>
+                                }
+                            </td>
+                            <td>@(_view.Mappings?.GetValueOrDefault(entidade) is long n and > 0 ? n.ToString("N0", Rotulos.PtBr) : "—")</td>
+                        </tr>
+                    }
+                    <tr>
+                        <td><strong>Vendas</strong></td>
+                        <td>@(_view.Capabilities?.PublishesSales == true ? "O RetailFlow envia cada venda" : "Não recebe vendas")</td>
+                        <td colspan="3">
+                            @if (_view.Capabilities?.PublishesSales == true)
+                            {
+                                @Rotulos.Plural(_view.PublishedToday, "venda enviada hoje", "vendas enviadas hoje")
+                                <span class="secundario">a conferência diária compara com o que o ERP registrou e abre divergência do que faltar</span>
+                            }
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="painel" aria-labelledby="codigos-titulo">
+        <div class="painel-topo">
+            <h2 id="codigos-titulo">Correspondência de códigos</h2>
+            <span class="suave">cada código do ERP ligado a um item do RetailFlow</span>
+        </div>
+        <div class="painel-corpo pilha">
+            <p class="suave">Quando o ERP manda um produto ou cliente novo, o RetailFlow dá a ele um id próprio, que nunca muda, e guarda aqui a ligação com o código do ERP. Se o ERP trocar ou reaproveitar um código, é aqui que se confere a que item ele pertence.</p>
+            <form class="grade-form" @onsubmit="SearchAsync">
+                <label class="campo">Cadastro
+                    <select @bind="_entity">
+                        <option value="">Todos</option>
+                        @foreach (var e in new[] { "Catalog", "Price", "Stock", "Customer" })
+                        {
+                            <option value="@e">@Entidade(e)</option>
+                        }
+                    </select>
+                </label>
+                <label class="campo largo">Código do ERP ou id interno <input @bind="_search" placeholder="ex.: 1000000020" /></label>
+                <div class="acoes"><button type="submit">Buscar</button></div>
+            </form>
+
+            @if (_mappings is not null)
+            {
+                @if (_mappings.Total == 0)
+                {
+                    <p class="suave">Nada encontrado.</p>
+                }
+                else
+                {
+                    <div class="tabela">
+                        <table>
+                            <thead><tr><th>Cadastro</th><th>Código no ERP</th><th>Id no RetailFlow</th><th>Desde</th></tr></thead>
+                            <tbody>
+                                @foreach (var m in _mappings.Items)
+                                {
+                                    <tr>
+                                        <td>@Entidade(m.Entity)</td>
+                                        <td><code>@m.ErpCode</code></td>
+                                        <td><code>@m.InternalId</code></td>
+                                        <td>@m.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <Paginacao Pagina="_mappings.Page" PorPagina="_mappings.PageSize" Total="_mappings.Total" Itens="códigos, os mais recentes primeiro"
+                               Rotulo="Páginas da correspondência de códigos" PaginaChanged="GoToAsync" PorPaginaChanged="ResizeAsync" />
+                }
+            }
+        </div>
+    </section>
+}
+
+@code {
+    private ErpIntegrationView? _view;
+    private ErpMappingPage? _mappings;
+    private int _pageSize = 20;
+    private string _entity = string.Empty;
+    private string _search = string.Empty;
+    private bool _running;
+    private string? _error;
+    private string? _notice;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        if (_view is { Configured: true }) await SearchAsync();
+    }
+
+    private async Task LoadAsync() => await Guard(async () => _view = await Gateway.IntegrationAsync());
+
+    // A new search starts again at the first page.
+    private Task SearchAsync() => GoToAsync(1);
+
+    private async Task GoToAsync(int page) => await Guard(async () => _mappings = await Gateway.MappingsAsync(_entity, _search, page, _pageSize));
+
+    private Task ResizeAsync(int size)
+    {
+        _pageSize = size;
+        return GoToAsync(1);
+    }
+
+    private async Task RunAsync()
+    {
+        _running = true;
+        _notice = null;
+        try
+        {
+            await Guard(async () =>
+            {
+                _notice = await Gateway.RunCycleAsync()
+                    ? "Ciclo concluído. O resultado de cada cadastro está na tabela."
+                    : "Já havia um ciclo rodando; o resultado aparece aqui quando ele terminar.";
+                _view = await Gateway.IntegrationAsync();
+            });
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    // Every entity, in a fixed order: the ones the pipeline runs with their mode, price bundled
+    // into the catalog when the ERP does it that way, and "None" for what the ERP does not offer.
+    private static IEnumerable<(string Entidade, string Modo)> Cadastros(ErpIntegrationView view)
+    {
+        var caps = view.Capabilities!;
+        yield return ("Catalog", caps.Catalog);
+        yield return ("Price", caps.PricingBundledWithCatalog ? "Bundled" : caps.Pricing);
+        yield return ("Stock", caps.Stock);
+        yield return ("Customer", caps.Customers);
+    }
+
+    // The SAP watermark is "last change instant|page"; other adapters may keep anything, so fall back to the raw value.
+    private static string LidoAte(string watermark)
+    {
+        var instante = watermark.Split('|')[0];
+        if (instante.Length == 0) return "do início (o ERP ainda não informou mudanças)";
+        return DateTimeOffset.TryParse(instante, Rotulos.PtBr, System.Globalization.DateTimeStyles.AssumeUniversal, out var at)
+            ? "mudanças até " + at.ToLocalTime().ToString("dd/MM/yyyy HH:mm", Rotulos.PtBr)
+            : watermark;
+    }
+
+    private static string Entidade(string e) => e switch
+    {
+        "Catalog" => "Produtos",
+        "Price" => "Preços",
+        "Stock" => "Estoque",
+        "Customer" => "Clientes",
+        _ => e,
+    };
+
+    private static string Modo(string m) => m switch
+    {
+        "Delta" => "Incremental: só o que mudou desde a última leitura",
+        "FullSnapshot" => "Carga completa a cada ciclo",
+        "Push" => "O ERP envia quando muda",
+        "Bundled" => "Vem junto com os produtos",
+        _ => "O ERP não oferece",
+    };
+
+    private async Task Guard(Func<Task> action)
+    {
+        try
+        {
+            _error = null;
+            await action();
+        }
+        catch (HttpRequestException ex)
+        {
+            _error = $"O Gateway ou o ErpConnector não respondeu ({ex.Message}). Confira se estão no ar nas portas 5100 e 5160.";
+        }
+    }
+}

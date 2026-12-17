@@ -1,0 +1,73 @@
+name: Images
+
+# Publishes the image of every cloud host to GHCR once CI has passed on main
+# (ADR-0040). The tag is the commit's short sha - the argument deploy.sh takes:
+#   deploy/production/deploy.sh <sha>
+# `main` also moves to the newest build, for humans; deploys always use the sha.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: images-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gateway,       project: src/Hosts/RetailFlow.Gateway/RetailFlow.Gateway.csproj,           assembly: RetailFlow.Gateway }
+          - { name: api,           project: src/Hosts/RetailFlow.Api/RetailFlow.Api.csproj,                   assembly: RetailFlow.Api }
+          - { name: fiscal,        project: src/Hosts/RetailFlow.Fiscal/RetailFlow.Fiscal.Host.csproj,        assembly: RetailFlow.Fiscal.Host }
+          - { name: erp-connector, project: src/Hosts/RetailFlow.ErpConnector/RetailFlow.ErpConnector.csproj, assembly: RetailFlow.ErpConnector }
+          - { name: admin,         project: src/Hosts/RetailFlow.Admin/RetailFlow.Admin.csproj,               assembly: RetailFlow.Admin }
+          - { name: workers,       project: src/Hosts/RetailFlow.Workers/RetailFlow.Workers.csproj,           assembly: RetailFlow.Workers }
+          - { name: outbox-relay,  project: src/Hosts/RetailFlow.OutboxRelay/RetailFlow.OutboxRelay.csproj,   assembly: RetailFlow.OutboxRelay }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Tag
+        id: tag
+        run: |
+          sha="$(git rev-parse --short=7 HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "repo=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/hosts/Dockerfile
+          push: true
+          build-args: |
+            PROJECT=${{ matrix.project }}
+            ASSEMBLY=${{ matrix.assembly }}
+          tags: |
+            ${{ steps.tag.outputs.repo }}/${{ matrix.name }}:${{ steps.tag.outputs.sha }}
+            ${{ steps.tag.outputs.repo }}/${{ matrix.name }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

@@ -9,6 +9,7 @@ Log.Logger = new LoggerConfiguration()
 try
 {
     var builder = Host.CreateApplicationBuilder(args);
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
     builder.Services.AddSerilog((services, configuration) => configuration
         .ReadFrom.Configuration(builder.Configuration)
@@ -19,7 +20,7 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Workers")
         .Enrich.WithProperty("Environment", builder.Environment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(builder.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+        .SeqIfConfigured(builder.Configuration), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
     builder.AddRetailFlowTelemetry("RetailFlow.Workers");
 
@@ -33,7 +34,7 @@ try
     // via the assembly scan configured in RetailFlow.Platform.
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,
-        typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
+        typeof(RetailFlow.StockLedger.StockMovement).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly);
 
     var host = builder.Build();

@@ -9,6 +9,7 @@ using RetailFlow.Coordination.Partitioning;
 using RetailFlow.Fiscal.Nfce;
 using RetailFlow.Fiscal.Sefaz;
 using RetailFlow.Fiscal.Taxation;
+using RetailFlow.Payments;
 using RetailFlow.SharedKernel.Identity;
 using RetailFlow.SharedKernel.ValueObjects;
 using RetailFlow.StoreEdge;
@@ -206,18 +207,184 @@ public sealed class TillApiTests : IAsyncLifetime
             concentrator.AuthorizeAsync(new TefRequest(IdempotencyKey.From(Guid.NewGuid()), new Money(10.99m, Currency.BRL), "credit")));
     }
 
+    /// <summary>
+    /// ADR-0030, "processo morto no meio da transação" (ADR-0016 at the store): the card was
+    /// charged and the NFC-e issued - the point of no return - and the process died before
+    /// the sale was written. Death is the write transaction never committing. The till
+    /// resumes by sending the same sale and the same TEF key again: the customer is charged
+    /// once, the NFC-e keeps its number, and the sale and its message exist once.
+    /// </summary>
+    [Fact]
+    public async Task ASaleWhoseProcessDiedAfterTheNfce_IsResumedByTheRetry_ChargedAndNumberedOnce()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX09", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var concentrator = new CountingConcentrator();
+        var key = IdempotencyKey.From(Guid.CreateVersion7());
+        var charged = await new TefAdapter(concentrator, _db, TimeProvider.System).AuthorizeAsync(new TefRequest(key, new Money(18.90m, Currency.BRL), "credit"));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX09", [new CartLineRequest(Coffee, 1)],
+            [new TenderRequest("credit", 18.90m, charged.AcquirerNsu, charged.ConcentratorTransactionId, charged.AuthorizationCode)]);
+
+        await ExecAsync("CREATE TRIGGER die BEFORE INSERT ON outbox_messages BEGIN SELECT RAISE(ABORT, 'process died'); END");
+        await Assert.ThrowsAnyAsync<Microsoft.Data.Sqlite.SqliteException>(() => _checkout.RunAsync(sale));
+        // SEFAZ is down here, so the NFC-e went to contingency: the normal attempt superseded, the contingency one live.
+        var issued = await CountAsync($"SELECT count(*) FROM fiscal_documents WHERE sale_id = '{sale.SaleId}'");
+        var live = await ScalarAsync($"SELECT access_key FROM fiscal_documents WHERE sale_id = '{sale.SaleId}' AND status = 'PendingTransmission'");
+        Assert.Equal(0, await CountAsync($"SELECT count(*) FROM sales_sales WHERE id = '{sale.SaleId}'")); // nothing half-written
+        await ExecAsync("DROP TRIGGER die");
+
+        // The restarted till: same TEF key, same sale.
+        var again = await new TefAdapter(concentrator, _db, TimeProvider.System).AuthorizeAsync(new TefRequest(key, new Money(18.90m, Currency.BRL), "credit"));
+        var resumed = await _checkout.RunAsync(sale);
+
+        Assert.Equal(StatusCodes.Status201Created, resumed.Status);
+        Assert.Equal((charged.AcquirerNsu, 1), (again.AcquirerNsu, concentrator.Calls));
+        Assert.Equal(issued, await CountAsync($"SELECT count(*) FROM fiscal_documents WHERE sale_id = '{sale.SaleId}'")); // no new number
+        using (var receipt = System.Text.Json.JsonDocument.Parse(resumed.Json!))
+        {
+            Assert.Equal(live, receipt.RootElement.GetProperty("accessKey").GetString()); // the customer's NFC-e is the one issued before the crash
+        }
+
+        Assert.Equal(1, await CountAsync($"SELECT count(*) FROM sales_sales WHERE id = '{sale.SaleId}'"));
+        Assert.Equal(1, await CountAsync($"SELECT count(*) FROM outbox_messages WHERE aggregate_id = '{sale.SaleId}'"));
+    }
+
+    [Fact]
+    public async Task ANewSale_IsRefusedUpFront_WhenTheDiskIsFull_ButARecordedOneStillAnswers()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX10", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var recorded = new CheckoutRequest(Guid.CreateVersion7(), "CX10", [new CartLineRequest(Coffee, 1)], [new TenderRequest("cash", 20m)]);
+        Assert.Equal(StatusCodes.Status201Created, (await _checkout.RunAsync(recorded)).Status);
+        var emitter = new NfceEmitter(_fiscal, _numbers, new TestCertificate(), new UnreachableSefaz(), new ContingencyController(), _documents, TimeProvider.System);
+        var full = new Checkout(new EdgeSales(_db), new EdgeCustomers(_db), _sessions, _catalog, emitter, _documents, _fiscal, _outbox, _db, _options, TimeProvider.System,
+            new RetailFlow.StoreEdge.Storage.DiskSpace(new NoRoom(), new RetailFlow.StoreEdge.Storage.DiskSettings()));
+        var documents = await CountAsync("SELECT count(*) FROM fiscal_documents");
+
+        var refused = await full.RunAsync(recorded with { SaleId = Guid.CreateVersion7() });
+
+        Assert.Equal((507, "storage.full"), (refused.Status, refused.Title));
+        Assert.Equal(documents, await CountAsync("SELECT count(*) FROM fiscal_documents")); // no NFC-e number taken
+        Assert.Equal(StatusCodes.Status200OK, (await full.RunAsync(recorded)).Status);        // the till's retry of a recorded sale
+    }
+
+    [Fact]
+    public async Task AnItemTakenOffTheCart_TravelsToTheCloud_WithItsReason_AndChargesNothing()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX11", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX11", [new CartLineRequest(Coffee, 1)], [new TenderRequest("cash", 20m)],
+            Voids: [new VoidedLineRequest(Milk, 2, "Registro errado")]);
+
+        var sold = await _checkout.RunAsync(sale);
+
+        Assert.Equal(StatusCodes.Status201Created, sold.Status);
+        using var receipt = System.Text.Json.JsonDocument.Parse(sold.Json!);
+        Assert.Equal(18.90m, receipt.RootElement.GetProperty("total").GetDecimal());
+        var payload = await ScalarAsync($"SELECT payload FROM outbox_messages WHERE aggregate_id = '{sale.SaleId}'");
+        using var cloud = System.Text.Json.JsonDocument.Parse(payload!);
+        var voided = Assert.Single(cloud.RootElement.GetProperty("voids").EnumerateArray());
+        Assert.Equal((Milk, 2m, 5.00m, "Registro errado"), (voided.GetProperty("product").GetString(), voided.GetProperty("quantity").GetDecimal(),
+            voided.GetProperty("unitPrice").GetDecimal(), voided.GetProperty("reason").GetString()));
+        Assert.Single(cloud.RootElement.GetProperty("lines").EnumerateArray());
+    }
+
+    /// <summary>Fase 9: the receipt reprinted on the store's printer says what the signed NFC-e says.</summary>
+    [Fact]
+    public async Task TheReceipt_IsPrintedFromTheSignedNfce_WithTheQrCode_AndTheDrawerOnlyWhenAsked()
+    {
+        await _desk.OpenAsync(new OpenSessionRequest(Guid.CreateVersion7(), "CX12", Guid.CreateVersion7(), DateOnly.FromDateTime(DateTime.Today), 50m));
+        var sale = new CheckoutRequest(Guid.CreateVersion7(), "CX12", [new CartLineRequest(Coffee, 2)], [new TenderRequest("cash", 50m)], ConsumerCpf: "52998224725");
+        Assert.Equal(StatusCodes.Status201Created, (await _checkout.RunAsync(sale)).Status);
+        var printer = new CapturingPrinter();
+        var desk = new ReceiptDesk(new EdgeSales(_db), _documents, printer);
+
+        var receipt = (await desk.ReceiptAsync(sale.SaleId))!;
+        Assert.IsType<NoContent>(await desk.PrintAsync(sale.SaleId, openDrawer: true, CancellationToken.None));
+        Assert.IsType<NoContent>(await desk.PrintAsync(sale.SaleId, openDrawer: false, CancellationToken.None));
+
+        Assert.Equal(("CAFE TORRADO 500G", 2m, 37.80m, "52998224725", true), (receipt.Lines.Single().Description, receipt.Lines.Single().Quantity, receipt.Total, receipt.ConsumerCpf, receipt.Contingency));
+        Assert.Equal([("Dinheiro", 50m)], receipt.Payments);
+        Assert.Equal(12.20m, receipt.Change);
+        Assert.Equal(RetailFlow.StoreEdge.Peripherals.EscPosDanfe.OpenDrawer, printer.Jobs[0][..5]);
+        Assert.NotEqual(RetailFlow.StoreEdge.Peripherals.EscPosDanfe.OpenDrawer, printer.Jobs[1][..5]);
+        Assert.Contains(receipt.QrCode, Encoding.Latin1.GetString(printer.Jobs[1]), StringComparison.Ordinal);
+
+        var qr = Assert.IsType<ContentHttpResult>(await desk.QrCodeAsync(sale.SaleId, CancellationToken.None));
+        Assert.Equal("image/svg+xml", qr.ContentType);
+        Assert.StartsWith("<svg", qr.ResponseContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithoutAPrinter_TheTillIsToldToPrintFromTheBrowser()
+    {
+        var desk = new ReceiptDesk(new EdgeSales(_db), _documents);
+
+        var result = Assert.IsType<ProblemHttpResult>(await desk.PrintAsync(Guid.CreateVersion7(), openDrawer: false, CancellationToken.None));
+
+        Assert.Equal(("printer.not_configured", StatusCodes.Status409Conflict), (result.ProblemDetails.Title, result.StatusCode));
+    }
+
+    private sealed class CapturingPrinter : RetailFlow.StoreEdge.Peripherals.IReceiptPrinter
+    {
+        public List<byte[]> Jobs { get; } = [];
+
+        public Task PrintAsync(ReadOnlyMemory<byte> escPos, CancellationToken cancellationToken = default)
+        {
+            Jobs.Add(escPos.ToArray());
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class NoRoom : RetailFlow.StoreEdge.Storage.IFreeSpace
+    {
+        public long? FreeBytes() => 10_000_000;
+    }
+
+    private sealed class CountingConcentrator : ITefConcentrator
+    {
+        public int Calls { get; private set; }
+
+        public Task<TefReference> AuthorizeAsync(TefRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new TefReference("NSU" + Calls, "TX" + Calls, "AUTH" + Calls));
+        }
+    }
+
+    private async Task ExecAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<string?> ScalarAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return await command.ExecuteScalarAsync() as string;
+    }
+
+    private async Task<long> CountAsync(string sql)
+    {
+        await using var connection = await _db.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     /// <summary>SEFAZ out of reach: the NFC-e goes to contingency, which these tests do not look at.</summary>
     private sealed class UnreachableSefaz : ISefazClient
     {
-        public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> AuthorizeAsync(string signedNfeXml, long batchId, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> ConsultAsync(AccessKey key, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> ConsultAsync(AccessKey key, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> StatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> SendEventAsync(string signedEventXml, long batchId, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
 
-        public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => throw new HttpRequestException("down");
+        public Task<SefazAnswer> InutilizeAsync(string signedInutilizationXml, CancellationToken cancellationToken = default) => Task.FromResult(SefazAnswer.Unreachable("down"));
     }
 
     /// <summary>A cloud that answers only the catalog feed; every other call finds the link down.</summary>

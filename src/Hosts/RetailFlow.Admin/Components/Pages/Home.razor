@@ -97,12 +97,15 @@ else if (_erro is null)
             var devices = Gateway.DevicesAsync();
             var divergences = Gateway.DivergencesAsync();
             var catalog = Gateway.CatalogAsync(pageSize: 1);
-            await Task.WhenAll(devices, divergences, catalog);
+            var refunds = Gateway.OwedRefundsAsync();
+            var reversals = Gateway.OwedReversalsAsync();
+            var cancelled = Gateway.CancelledReceiptsAsync();
+            await Task.WhenAll(devices, divergences, catalog, refunds, reversals, cancelled);
 
             _catalogo = catalog.Result;
             _ativos = devices.Result.Count(d => d.Status == "Active");
             _divergencias = divergences.Result.Count;
-            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, Time.GetUtcNow());
+            _pendencias = Montar(devices.Result, divergences.Result, catalog.Result, refunds.Result, reversals.Result, cancelled.Result, Time.GetUtcNow());
             _carregado = true;
             _atualizadoEm = Time.GetUtcNow();
         }
@@ -112,7 +115,9 @@ else if (_erro is null)
         }
     }
 
-    private static List<Pendencia> Montar(IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, DateTimeOffset now)
+    private static List<Pendencia> Montar(
+        IReadOnlyList<DeviceRow> devices, IReadOnlyList<DivergenceRow> divergences, CatalogPage catalog, IReadOnlyList<OwedRefundRow> refunds,
+        IReadOnlyList<OwedReversalRow> reversals, IReadOnlyList<CancelledReceiptRow> cancelled, DateTimeOffset now)
     {
         var fila = new List<Pendencia>();
         var ativos = devices.Where(d => d.Status == "Active").ToList();
@@ -149,6 +154,26 @@ else if (_erro is null)
             {
                 fila.Add(new(Rotulo.Atencao("Alerta"), $"{nome} reportou um alerta", alerta, "dispositivos", "Ver dispositivo"));
             }
+        }
+
+        // Money a customer is still owed comes before any ERP paperwork.
+        if (refunds.Count > 0)
+        {
+            fila.Add(new(Rotulo.Urgente("Estorno devido"), $"{Rotulos.Plural(refunds.Count, "cliente espera", "clientes esperam")} um estorno que a operadora não confirmou",
+                $"{refunds.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)} a devolver; o mais antigo é de {refunds.Min(r => r.RecordedAt).ToLocalTime():dd/MM}.", "estornos", "Concluir"));
+        }
+
+        if (reversals.Count > 0)
+        {
+            var atrasadas = reversals.Count(r => r.DueAt < now);
+            fila.Add(new(Rotulo.Urgente("Cobrança sem venda"), $"{Rotulos.Plural(reversals.Count, "cobrança de cartão ficou", "cobranças de cartão ficaram")} sem venda e a loja não conseguiu estornar",
+                $"{reversals.Sum(r => r.Amount).ToString("C", Rotulos.PtBr)} a devolver" + (atrasadas > 0 ? $"; {Rotulos.Plural(atrasadas, "passou", "passaram")} do prazo." : "."), "estornos", "Concluir"));
+        }
+
+        if (cancelled.Count > 0)
+        {
+            fila.Add(new(Rotulo.Atencao("NFC-e cancelada"), $"{Rotulos.Plural(cancelled.Count, "venda com NFC-e cancelada continua", "vendas com NFC-e cancelada continuam")} no estoque e no caixa",
+                "Registre a devolução da venda, ou conclua dizendo por que ela continua valendo.", "estornos", "Resolver"));
         }
 
         var vencidas = divergences.Where(d => d.DueAt < now).ToList();

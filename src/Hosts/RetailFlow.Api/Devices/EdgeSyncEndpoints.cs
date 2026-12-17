@@ -47,6 +47,9 @@ internal static class EdgeSyncEndpoints
             foreach (var message in batch.OrderBy(m => m.Id))
             {
                 await using var scope = scopes.CreateAsyncScope();
+                // A scope per message, the request's tenant carried into it: a fresh scope has none, and RLS would refuse it (ADR-0014).
+                scope.ServiceProvider.GetRequiredService<RetailFlow.Platform.Tenancy.TenantScope>().Current =
+                    http.RequestServices.GetRequiredService<RetailFlow.Platform.Tenancy.TenantScope>().Current;
                 var key = IdempotencyKey.From(message.AggregateId);
                 var body = Encoding.UTF8.GetBytes(message.Payload);
 

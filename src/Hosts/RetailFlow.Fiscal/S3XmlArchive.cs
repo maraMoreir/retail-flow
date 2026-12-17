@@ -32,9 +32,11 @@ public sealed class S3XmlArchive(IAmazonS3 s3, ObjectStorageOptions options) : I
 {
     private const string HashMetadata = "x-amz-meta-sha256";
 
-    public async Task<string> StoreAsync(TenantId tenant, AccessKey key, DateTimeOffset issuedAt, string xml, CancellationToken cancellationToken = default)
+    public Task<string> StoreAsync(TenantId tenant, AccessKey key, DateTimeOffset issuedAt, string xml, CancellationToken cancellationToken = default) =>
+        StoreAtAsync(ArchivePath.For(tenant, key, issuedAt), xml, cancellationToken);
+
+    public async Task<string> StoreAtAsync(string path, string xml, CancellationToken cancellationToken = default)
     {
-        var path = ArchivePath.For(tenant, key, issuedAt);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(xml)));
 
         var existing = await HashOfAsync(path, cancellationToken);

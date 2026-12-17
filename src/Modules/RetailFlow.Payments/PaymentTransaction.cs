@@ -57,6 +57,12 @@ public sealed class PaymentTransaction : AggregateRoot<PaymentTransactionId>
 
     public DateTimeOffset? RefundedAt { get; private set; }
 
+    /// <summary>Who in the back office concluded a refund the counter left owed.</summary>
+    public string? ResolvedBy { get; private set; }
+
+    /// <summary>How it was concluded, in the back office's words (acquirer portal, Pix, cash...).</summary>
+    public string? Resolution { get; private set; }
+
     private PaymentTransaction(PaymentTransactionId id) : base(id)
     {
     }
@@ -132,6 +138,24 @@ public sealed class PaymentTransaction : AggregateRoot<PaymentTransactionId>
         return Result.Success();
     }
 
+    /// <summary>
+    /// The back office concludes a refund the acquirer did not confirm at the counter
+    /// (Fase 9): done in the acquirer's portal, or by another means the customer agreed
+    /// to. Who and how stay on the transaction; the refund's own TEF reference when there is one.
+    /// </summary>
+    public Result ConcludeOwedRefund(TefReference? refundTef, string resolvedBy, string resolution, DateTimeOffset at)
+    {
+        if (Status != PaymentStatus.RefundFailed || ReturnId is null) return Result.Failure(PaymentErrors.NotOwed(Status));
+        if (string.IsNullOrWhiteSpace(resolvedBy) || string.IsNullOrWhiteSpace(resolution)) return Result.Failure(PaymentErrors.ResolutionRequired);
+
+        Status = PaymentStatus.Refunded;
+        Tef = refundTef;
+        RefundedAt = at;
+        ResolvedBy = resolvedBy.Trim();
+        Resolution = resolution.Trim();
+        return Result.Success();
+    }
+
     public Result MarkRefundFailed()
     {
         if (Status != PaymentStatus.Approved) return Result.Failure(PaymentErrors.NotRefundable(Status));
@@ -149,6 +173,12 @@ public static class PaymentErrors
         "payments.tef_required", "Card and voucher payments need the TEF reference - refunds are issued against it.");
 
     public static readonly Error InvalidInstallments = Error.Validation("payments.invalid_installments", "Installments start at 1.");
+
+    public static readonly Error ResolutionRequired = Error.Validation(
+        "payments.resolution_required", "Say who concluded the refund and how.");
+
+    public static Error NotOwed(PaymentStatus status) => Error.Conflict(
+        "payments.not_owed", $"Only a return's refund left unconfirmed can be concluded; this one is {status}.");
 
     public static Error NotRefundable(PaymentStatus status) => Error.Conflict(
         "payments.not_refundable", $"A {status} payment cannot be refunded.");

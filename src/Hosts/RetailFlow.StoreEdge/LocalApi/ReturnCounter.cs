@@ -72,6 +72,14 @@ internal sealed class ReturnCounter(
     public async Task<IResult> LookupAsync(string? q, CancellationToken ct)
     {
         var saleId = await FindSaleIdAsync(q ?? string.Empty, ct);
+        if (saleId is null && IssuerOf(q) is { } issuer && issuer != fiscal.Cnpj)
+        {
+            // The access key names the issuer: a receipt of another establishment is said so,
+            // not "not found" - the counter cannot take it back (stock and fiscal belong there).
+            return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "returns.other_store",
+                detail: $"The receipt was issued by CNPJ {issuer}, not this store ({fiscal.Cnpj}). Return it at that store, or through the back office.");
+        }
+
         if (saleId is null || await sales.GetAsync(saleId.Value, ct) is not { } sale)
         {
             return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "returns.sale_not_found",
@@ -161,6 +169,15 @@ internal sealed class ReturnCounter(
         {
             return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "tef.unavailable", detail: ex.Message);
         }
+    }
+
+    /// <summary>The issuer's CNPJ inside a 44-digit access key (digits 7 to 20), or null when <paramref name="q"/> is not a key.</summary>
+    internal static string? IssuerOf(string? q)
+    {
+        var text = (q ?? string.Empty).Trim();
+        if (!text.All(c => char.IsAsciiDigit(c) || c == ' ')) return null;
+        var digits = new string(text.Where(char.IsAsciiDigit).ToArray());
+        return digits.Length == 44 ? digits.Substring(6, 14) : null;
     }
 
     private async Task<Guid?> FindSaleIdAsync(string q, CancellationToken ct)

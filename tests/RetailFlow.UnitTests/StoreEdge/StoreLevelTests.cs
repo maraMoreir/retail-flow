@@ -8,6 +8,7 @@ using RetailFlow.StoreEdge.Catalog;
 using RetailFlow.StoreEdge.Fiscal;
 using RetailFlow.StoreEdge.LocalApi;
 using RetailFlow.StoreEdge.Outbox;
+using RetailFlow.StoreEdge.Storage;
 using RetailFlow.StoreEdge.Sync;
 
 namespace RetailFlow.UnitTests.StoreEdge;
@@ -22,6 +23,7 @@ public sealed class StoreLevelTests : IAsyncLifetime
     private readonly IOptions<EdgeOptions> _options = Options.Create(new EdgeOptions { StoreId = Guid.CreateVersion7(), DeviceId = Guid.CreateVersion7() });
     private readonly ManualClock _time = new(new DateTimeOffset(2026, 12, 8, 15, 0, 0, TimeSpan.Zero));
     private readonly ContingencyController _contingency = new();
+    private readonly SettableFreeSpace _free = new();
 
     private RetailFlow.StoreEdge.Storage.LocalDatabase _db = null!;
     private LocalOutbox _outbox = null!;
@@ -49,9 +51,91 @@ public sealed class StoreLevelTests : IAsyncLifetime
     }
 
     private async Task<StoreStatusResponse> StatusAsync() =>
-        Assert.IsType<Ok<StoreStatusResponse>>(await StoreStatus.GetAsync(_link, _contingency, _outbox, CancellationToken.None)).Value!;
+        Assert.IsType<Ok<StoreStatusResponse>>(await StoreStatus.GetAsync(_link, _contingency, _outbox, Disk, CancellationToken.None)).Value!;
+
+    private DiskSpace Disk => new(_free, new DiskSettings(WarnBelowBytes: 2_000_000_000, RefuseBelowBytes: 250_000_000));
 
     private static HttpResponseMessage NothingNew(HttpRequestMessage _) => new(HttpStatusCode.NoContent);
+
+    /// <summary>
+    /// ADR-0030, "disco quase cheio": the till is told while there is still room, and at the
+    /// refusal line no card is charged - the sale is stopped before it starts, never by a
+    /// write failing halfway. An unreadable volume does not stop a store.
+    /// </summary>
+    [Fact]
+    public async Task ADiskRunningOut_IsAnnouncedFirst_ThenNewChargesAreRefusedUpFront()
+    {
+        _free.Bytes = 5_000_000_000;
+        Assert.Empty((await StatusAsync()).Conditions);
+
+        _free.Bytes = 1_500_000_000;
+        var low = await StatusAsync();
+        Assert.Equal([StoreStatus.DiskLow], low.Conditions);
+        Assert.Equal(("low", 1_500_000_000L), (low.Disk!.State, low.Disk.FreeBytes!.Value));
+        Assert.Equal(0, low.Level); // still selling
+
+        var concentrator = new CountingConcentrator();
+        var tef = new RetailFlow.StoreEdge.Tef.TefAdapter(concentrator, _db, _time);
+        var body = new TefAuthorizeRequest(Guid.CreateVersion7(), "credit", 10m);
+        Assert.IsType<Ok<RetailFlow.Payments.TefReference>>(await LocalApiEndpoints.AuthorizeTefAsync(body, tef, Disk, CancellationToken.None));
+
+        _free.Bytes = 100_000_000;
+        Assert.Equal([StoreStatus.DiskFull], (await StatusAsync()).Conditions);
+        var refused = Assert.IsType<ProblemHttpResult>(await LocalApiEndpoints.AuthorizeTefAsync(body with { Key = Guid.CreateVersion7() }, tef, Disk, CancellationToken.None));
+        Assert.Equal((507, DiskSpace.Full), (refused.StatusCode, refused.ProblemDetails.Title));
+        Assert.Equal(1, concentrator.Calls); // the card was never asked
+
+        _free.Bytes = null;
+        Assert.Empty((await StatusAsync()).Conditions);
+    }
+
+    /// <summary>
+    /// ADR-0030, "relógio desajustado": the store's clock decides which price is valid and
+    /// stamps the NFC-e. The cloud's Date header shows how far off it is; past the tolerance
+    /// the till names it, instead of prices and fiscal deadlines going wrong in silence.
+    /// </summary>
+    [Fact]
+    public async Task AStoreClockMinutesOff_IsNamed_WithinToleranceItIsNot()
+    {
+        await SyncAgainstAsync(_ => Dated(_time.GetUtcNow().AddSeconds(40)));
+        var close = await StatusAsync();
+        Assert.Empty(close.Conditions);
+        Assert.Equal(40, close.Cloud.ClockOffsetSeconds!.Value, 1);
+
+        await SyncAgainstAsync(_ => Dated(_time.GetUtcNow().AddMinutes(-7))); // the store is seven minutes fast
+        var skewed = await StatusAsync();
+        Assert.Equal([StoreStatus.ClockSkew], skewed.Conditions);
+        Assert.Equal(-420, skewed.Cloud.ClockOffsetSeconds!.Value, 1);
+        Assert.Equal(0, skewed.Level); // still selling: named, not stopped
+
+        await SyncAgainstAsync(NothingNew); // an answer without a Date keeps the last measure
+        Assert.Equal([StoreStatus.ClockSkew], (await StatusAsync()).Conditions);
+    }
+
+    private static HttpResponseMessage Dated(DateTimeOffset at)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.NoContent);
+        response.Headers.Date = at;
+        return response;
+    }
+
+    private sealed class SettableFreeSpace : IFreeSpace
+    {
+        public long? Bytes { get; set; }
+
+        public long? FreeBytes() => Bytes;
+    }
+
+    private sealed class CountingConcentrator : RetailFlow.StoreEdge.Tef.ITefConcentrator
+    {
+        public int Calls { get; private set; }
+
+        public Task<RetailFlow.Payments.TefReference> AuthorizeAsync(RetailFlow.StoreEdge.Tef.TefRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new RetailFlow.Payments.TefReference("NSU" + Calls, "TX" + Calls, "AUTH"));
+        }
+    }
 
     [Fact]
     public async Task BeforeTheFirstCycle_TheCloudIsUnknown_NotOffline()

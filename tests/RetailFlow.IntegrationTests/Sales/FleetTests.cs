@@ -100,6 +100,35 @@ public sealed class FleetTests(SaleApiFixture api)
     }
 
     [Fact]
+    public async Task TheHealthAnEdgeReports_ShowsUpInTheNetworkHealth()
+    {
+        using var anonymous = api.Client();
+        anonymous.DefaultRequestHeaders.Authorization = null;
+        using var key = DeviceProof.NewKey();
+        var device = await EnrollAsync(anonymous, await EnrollmentTokenAsync(), key);
+        var accessToken = (await (await AccessTokenAsync(anonymous, device, key, "h-1")).Content.ReadFromJsonAsync<JsonElement>(Web))
+            .GetProperty("accessToken").GetString()!;
+
+        var oldest = DateTimeOffset.UtcNow.AddMinutes(-25);
+        var checkIn = AsDevice(new HttpRequestMessage(HttpMethod.Post, new Uri("/edge/v1/check-in", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new
+            {
+                version = "5.3.0", contract = 1, updateStatus = "Idle",
+                health = new { level = 2, outboxPending = 12, oldestPendingAt = oldest, salesLastHour = 80, saleCloseP95Seconds = 2.4, contingencyLastHour = 9, priceAppliedAt = DateTimeOffset.UtcNow },
+            }),
+        }, accessToken);
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.SendAsync(checkIn)).StatusCode);
+
+        using var admin = Admin();
+        var stores = await admin.GetFromJsonAsync<JsonElement>("/admin/v1/network-health", Web);
+        var reported = stores.EnumerateArray().SelectMany(st => st.GetProperty("devices").EnumerateArray())
+            .Single(d => d.GetProperty("deviceId").GetGuid() == device).GetProperty("health");
+        Assert.Equal((2, 12L, 2.4, 9), (reported.GetProperty("level").GetInt32(), reported.GetProperty("outboxPending").GetInt64(),
+            reported.GetProperty("saleCloseP95Seconds").GetDouble(), reported.GetProperty("contingencyLastHour").GetInt32()));
+    }
+
+    [Fact]
     public async Task ARollout_IsNotPromotedBeforeItsRingsDwell()
     {
         using var admin = Admin();

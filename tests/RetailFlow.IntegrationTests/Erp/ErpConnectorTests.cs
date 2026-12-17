@@ -27,7 +27,7 @@ public sealed class ErpConnectorTests : IAsyncLifetime
     {
         await _postgres.StartAsync();
         _db = NpgsqlDataSource.Create(_postgres.GetConnectionString());
-        _store = new ErpStore(_db, new FakeTimeProvider(DateTimeOffset.UtcNow));
+        _store = new ErpStore(new RetailFlow.Platform.Tenancy.TenantDatabase(_postgres.GetConnectionString(), null), new FakeTimeProvider(DateTimeOffset.UtcNow));
         await _store.EnsureSchemaAsync();
     }
 
@@ -82,6 +82,34 @@ public sealed class ErpConnectorTests : IAsyncLifetime
 
         Assert.Equal("2026-11-15T00:00:00Z|0", await _store.GetAsync(Tenant, SyncEntity.Catalog));
         Assert.Null(await _store.GetAsync(Tenant, SyncEntity.Price));
+    }
+
+    [Fact]
+    public async Task TheIntegrationScreen_SeesWatermarksAndSearchesTheDePara()
+    {
+        var client = TenantId.From(Guid.CreateVersion7());
+        var other = TenantId.From(Guid.CreateVersion7());
+        await _store.SaveAsync(client, SyncEntity.Stock, "2026-11-15T00:00:00Z|2");
+        var milk = await _store.GetOrCreateAsync(client, SyncEntity.Catalog, "MAT-LEITE-01");
+        await _store.GetOrCreateAsync(client, SyncEntity.Catalog, "MAT-CAFE-01");
+        await _store.GetOrCreateAsync(client, SyncEntity.Customer, "C-0001");
+        await _store.GetOrCreateAsync(other, SyncEntity.Catalog, "MAT-LEITE-01");
+
+        Assert.Equal(("Stock", "2026-11-15T00:00:00Z|2"), (await _store.WatermarksAsync(client)) is [var w] ? (w.Entity, w.Watermark) : default);
+        var counts = await _store.MappingCountsAsync(client);
+        Assert.Equal((2L, 1L), (counts["Catalog"], counts["Customer"]));
+
+        // By ERP code (any case, any part), by our id (pasted in any case), and narrowed to one entity; never another client's.
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, "leite", 0, 50)).Items.Select(m => m.InternalId));
+        Assert.Equal([milk], (await _store.MappingsAsync(client, null, milk.ToString().ToUpperInvariant(), 0, 50)).Items.Select(m => m.InternalId));
+        Assert.Equal(["C-0001"], (await _store.MappingsAsync(client, "Customer", null, 0, 50)).Items.Select(m => m.ErpCode));
+
+        // Paged: two per page gives 2 + 1, every page knows the total, and a page past the end is empty but still counts.
+        var first = await _store.MappingsAsync(client, null, null, 0, 2);
+        var second = await _store.MappingsAsync(client, null, null, 2, 2);
+        var beyond = await _store.MappingsAsync(client, null, null, 10, 2);
+        Assert.Equal((2, 3L, 1, 3L, 0, 3L), (first.Items.Count, first.Total, second.Items.Count, second.Total, beyond.Items.Count, beyond.Total));
+        Assert.Empty(first.Items.Select(m => m.ErpCode).Intersect(second.Items.Select(m => m.ErpCode)));
     }
 
     [Fact]

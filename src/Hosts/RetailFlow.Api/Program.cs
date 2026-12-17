@@ -22,6 +22,8 @@ using RetailFlow.Cashier.Persistence;
 using RetailFlow.Contracts;
 using RetailFlow.DeviceManagement.Contracts;
 using RetailFlow.Platform;
+using RetailFlow.Platform.Persistence;
+using RetailFlow.Platform.Tenancy;
 using Serilog;
 
 // Two-stage Serilog init: a minimal bootstrap logger captures anything that goes
@@ -34,6 +36,7 @@ Log.Logger = new LoggerConfiguration()
 try
 {
     var builder = WebApplication.CreateBuilder(args);
+    builder.Configuration.AddKeyPerFile("/run/secrets", optional: true); // deployed secrets, one file per key (ADR-0039)
 
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -44,19 +47,23 @@ try
         .Enrich.WithProperty("Application", "RetailFlow.Api")
         .Enrich.WithProperty("Environment", context.HostingEnvironment.EnvironmentName)
         .WriteTo.Console()
-        .WriteTo.Seq(context.Configuration["Seq:ServerUrl"] ?? "http://localhost:5341"), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
+        .SeqIfConfigured(context.Configuration), writeToProviders: true); // the same events also leave by OTLP (ADR-0013)
 
     builder.AddRetailFlowTelemetry("RetailFlow.Api");
 
     builder.AddRetailFlowInfrastructure(
         typeof(RetailFlow.Sales.Sale).Assembly,
-        typeof(RetailFlow.StockLedger.InventoryReservationLine).Assembly,
+        typeof(RetailFlow.StockLedger.StockMovement).Assembly,
         typeof(RetailFlow.Contracts.Notification.NotificationChannel).Assembly,
         typeof(RetailFlow.Api.Catalog.CatalogChangedHandler).Assembly);
 
     // The Api hosts sales, returns, cash, payments, the catalog and customer replicas and devices (C4).
     // One DbContext and schema per module (ADR-0001); a sale joins them in one transaction.
-    var postgres = builder.Configuration.GetConnectionString("Postgres")!;
+    // The contexts connect as the application role when one is configured, so row-level
+    // security binds them, and scope every transaction to the request's tenant (ADR-0014).
+    var postgres = builder.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName) is { Length: > 0 } appConnection
+        ? appConnection
+        : builder.Configuration.GetConnectionString("Postgres")!;
     builder.Services
         .AddCashierPersistence(postgres)
         .AddSalesPersistence(postgres)
@@ -66,10 +73,26 @@ try
         .AddReturnsPersistence(postgres)
         .AddCustomersPersistence(postgres, builder.Configuration["Customers:FingerprintKey"]
             ?? throw new InvalidOperationException("Missing required configuration: Customers:FingerprintKey."));
-    builder.Services.AddSingleton<RequestContext>();
-    builder.Services.AddSingleton(new DeviceDataSource(Npgsql.NpgsqlDataSource.Create(postgres)));
+    builder.Services
+        .ScopeToTenant<RetailFlow.Cashier.Persistence.CashierDbContext>()
+        .ScopeToTenant<RetailFlow.Sales.Persistence.SalesDbContext>()
+        .ScopeToTenant<RetailFlow.Payments.Persistence.PaymentsDbContext>()
+        .ScopeToTenant<RetailFlow.StockLedger.Persistence.StockLedgerDbContext>()
+        .ScopeToTenant<RetailFlow.StoreCatalog.Persistence.StoreCatalogDbContext>()
+        .ScopeToTenant<RetailFlow.Returns.Persistence.ReturnsDbContext>()
+        .ScopeToTenant<RetailFlow.Customers.Persistence.CustomersDbContext>();
+    builder.Services.AddScoped<RequestContext>();
+    builder.Services.AddSingleton<DeviceDataSource>();
     builder.Services.AddSingleton<DeviceRegistry>();
     builder.Services.AddSingleton<RetailFlow.Api.Stores.StoreDirectory>();
+    builder.Services.AddSingleton<RetailFlow.Api.Stores.NetworkHealth>();
+    builder.Services.AddSingleton<RetailFlow.Api.Devices.OwedReversals>();
+    builder.Services.AddSingleton<RetailFlow.Api.Sales.CancelledReceipts>();
+    var directory = builder.Configuration.GetSection("Keycloak").Get<RetailFlow.Api.Operators.OperatorDirectorySettings>() ?? new RetailFlow.Api.Operators.OperatorDirectorySettings();
+    builder.Services.AddSingleton(directory);
+    builder.Services.AddHttpClient(RetailFlow.Api.Operators.KeycloakOperatorSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(10));
+    builder.Services.AddSingleton<RetailFlow.Api.Operators.IOperatorSource, RetailFlow.Api.Operators.KeycloakOperatorSource>();
+    builder.Services.AddSingleton<RetailFlow.Api.Operators.OperatorPins>();
     builder.Services.AddScoped<SaleRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ReturnRecorder>();
     builder.Services.AddScoped<RetailFlow.Api.Returns.ExchangeRecorder>();
@@ -131,7 +154,9 @@ try
             options.Audience = keycloakAudience;
             // Keycloak in dev mode serves its realm over plain HTTP - fine locally,
             // never in a real environment (see docs/SECURITY.md once written).
-            options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+            // HTTPS to the issuer, except in development and where it sits on a private network
+            // with the hosts (staging, ADR-0039: Keycloak:RequireHttpsMetadata=false).
+            options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
             options.TokenValidationParameters = new TokenValidationParameters
             {
                 ValidateIssuer = true,
@@ -148,20 +173,47 @@ try
         .AddPolicy("Customer", policy => policy.RequireRole("customer"))
         .AddPolicy("AdminOnly", policy => policy.RequireRole("admin"));
 
+    // ADR-0010: the next months' partitions made ahead, the old ones archived. Here because
+    // this host owns the migrations; --migrate runs it once too, so a deploy never leaves
+    // the coming month without its partition.
+    builder.Services.AddPartitionMaintenance(builder.Configuration);
+    RetailFlow.Api.Archive.PartitionExportRegistration.AddPartitionExport(builder.Services, builder.Configuration);
+
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
 
     var app = builder.Build();
 
-    // Dev and tests only. In a real environment migrations are a deploy step, run once,
-    // never raced by every replica on startup.
-    if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+    // In a real environment migrations are a deploy step, run once before the new version
+    // starts and never raced by every replica: `--migrate` applies them and exits (ADR-0039).
+    // Development and the tests migrate on startup instead.
+    var migrateOnly = args.Contains("--migrate");
+    if (migrateOnly || app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     {
         await app.MigrateModuleSchemasAsync();
     }
 
     await app.Services.GetRequiredService<RetailFlow.Api.Stores.StoreDirectory>().EnsureSchemaAsync();
     await app.Services.GetRequiredService<DeviceRegistry>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Stores.NetworkHealth>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Devices.OwedReversals>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Sales.CancelledReceipts>().EnsureSchemaAsync();
+    await app.Services.GetRequiredService<RetailFlow.Api.Operators.OperatorPins>().EnsureSchemaAsync();
+
+    // Row-level security on every tenant table this host owns (ADR-0014). Partitions are
+    // reached through their parent, whose policy applies; they get one too, so a direct
+    // read of a partition is no way around it.
+    await RetailFlow.Platform.Tenancy.TenantIsolation.EnsureAsync(
+        app.Services.GetRequiredService<RetailFlow.Platform.Tenancy.TenantDatabase>().System,
+        app.Configuration.GetConnectionString(RetailFlow.Platform.Tenancy.TenantDatabase.AppConnectionName),
+        RetailFlow.Api.Tenancy.TenantTables.All);
+
+    if (migrateOnly)
+    {
+        await app.Services.GetRequiredService<RetailFlow.Platform.Persistence.PartitionMaintenance>().RunAsync();
+        Log.Information("Database migrated; exiting (--migrate)");
+        return;
+    }
 
     if (app.Environment.IsDevelopment())
     {
@@ -176,6 +228,7 @@ try
     app.UseHttpsRedirection();
     app.UseAuthentication();
     app.UseAuthorization();
+    app.Use(TenantGate.Run); // the tenant from the token, or 403 - before any endpoint touches the database
 
     app.MapDeviceEndpoints(builder.Configuration);
     app.MapFleetEndpoints();
@@ -184,6 +237,10 @@ try
     app.MapSaleEndpoints();
     app.MapDayAuditEndpoints();
     RetailFlow.Api.Returns.ReturnEndpoints.MapReturnEndpoints(app);
+    RetailFlow.Api.Returns.OwedRefundEndpoints.MapOwedRefundEndpoints(app);
+    app.MapOwedReversalEndpoints();
+    RetailFlow.Api.Sales.CancelledReceiptEndpoints.MapCancelledReceiptEndpoints(app);
+    RetailFlow.Api.Operators.OperatorEndpoints.MapOperatorEndpoints(app);
     RetailFlow.Api.Returns.ExchangeEndpoints.MapExchangeEndpoints(app);
     app.MapEdgeSyncEndpoints();
     RetailFlow.Api.Catalog.CatalogAdminEndpoints.MapCatalogAdminEndpoints(app);
