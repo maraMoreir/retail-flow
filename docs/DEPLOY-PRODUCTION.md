@@ -15,6 +15,25 @@ segredo é um arquivo em `SECRETS_DIR`, escrito assim:
 (umask 077; printf '%s' '<valor>' > "$SECRETS_DIR/<nome>")
 ```
 
+## 0. Ensaio local (antes de ter a VM)
+
+`deploy/production/rehearsal/rehearse.sh` sobe a produção nesta máquina com o mesmo
+`compose.yaml`, o mesmo `secrets.sh` e o mesmo `deploy.sh`. Só troca o que fica fora da VM:
+
+- Neon por um Postgres local, com um dono sem superusuário nem BYPASSRLS, igual ao Neon,
+  e um PgBouncer em modo transação no lugar do endpoint `-pooler`;
+- R2 pelo gateway S3 do SeaweedFS, com os dois buckets criados antes;
+- Let's Encrypt por uma CA própria para `api.`, `admin.` e `auth.retailflow.test`.
+
+```bash
+deploy/production/rehearsal/rehearse.sh up        # constrói, faz o deploy e confere as portas públicas
+deploy/production/rehearsal/rehearse.sh dc ps     # docker compose do ensaio
+deploy/production/rehearsal/rehearse.sh down
+```
+
+Usa as portas 80 e 443. Tudo o que ele gera fica em `rehearsal/.state`, que o git ignora.
+Não reproduz o TLS até o banco, a réplica de leitura nem a latência até o Neon e o R2.
+
 ## 1. Fora do repositório (uma vez)
 
 ### VM
