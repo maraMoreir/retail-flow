@@ -1,0 +1,131 @@
+# Local rehearsal of production (deploy/production/rehearsal/rehearse.sh): the production
+# compose file as it is, plus stand-ins for what lives outside the VM. Paths are relative to
+# deploy/production, the directory of the first compose file.
+#
+#   Neon          -> neon (Postgres 17; the owner is not superuser but has BYPASSRLS, as on Neon)
+#                    and neon-pooler (PgBouncer in transaction mode, as Neon's -pooler endpoint)
+#   R2            -> s3 (SeaweedFS' S3 gateway) with the two buckets made beforehand
+#   Let's Encrypt -> a CA made by rehearse.sh; the hosts trust it, the browser does not
+#
+# What it does not reproduce: TLS to the database (plain here), the read replica (the same
+# database), the network distance to Neon and R2.
+
+x-trust-ca: &trust-ca
+  environment:
+    SSL_CERT_DIR: /etc/ssl/certs:/rehearsal-ca
+  volumes:
+    - ${REHEARSAL_STATE:?REHEARSAL_STATE}/ca:/rehearsal-ca:ro
+
+services:
+  neon:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_superuser_password
+      NEON_OWNER: ${NEON_OWNER}
+      NEON_KEYCLOAK_USER: ${NEON_KEYCLOAK_USER}
+      NEON_DATABASE: ${NEON_DATABASE}
+    secrets: [postgres_superuser_password, neon_owner_password, keycloak_db_password]
+    volumes:
+      - ./rehearsal/neon-init.sh:/docker-entrypoint-initdb.d/neon-init.sh:ro
+      - neon_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${NEON_DATABASE}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  neon-pooler:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "export DB_PASSWORD=\"$$(cat /run/secrets/postgres_superuser_password)\"; exec /entrypoint.sh /usr/bin/pgbouncer /etc/pgbouncer/pgbouncer.ini"]
+    environment:
+      DB_HOST: neon
+      DB_USER: postgres
+      AUTH_USER: postgres
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 500
+      DEFAULT_POOL_SIZE: 20
+      LISTEN_PORT: 5432
+    secrets: [postgres_superuser_password]
+    depends_on:
+      neon: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs:3.85
+    restart: unless-stopped
+    command: server -s3 -dir=/data
+    volumes:
+      - s3_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  s3-buckets:
+    image: chrislusf/seaweedfs:3.85
+    restart: unless-stopped
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for b in ${R2_FISCAL_BUCKET} ${R2_ARCHIVE_BUCKET}; do
+          until echo "s3.bucket.list" | weed shell -master=s3:9333 2>/dev/null | grep -q "$$b"; do
+            echo "s3.bucket.create -name $$b" | weed shell -master=s3:9333 > /dev/null 2>&1 || true
+            sleep 2
+          done
+          echo "bucket $b"
+        done
+        touch /tmp/done && exec sleep infinity   # stays up: `up --wait` fails on exited containers
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/done"]
+      interval: 3s
+      retries: 60
+    depends_on:
+      s3: { condition: service_healthy }
+
+  caddy:
+    volumes:
+      - ${REHEARSAL_STATE}/certs:/certs:ro
+      - ./rehearsal/caddy-site.d:/etc/caddy/site.d:ro
+
+  keycloak:
+    environment:
+      KC_DB_URL: jdbc:postgresql://neon/keycloak
+    depends_on:
+      neon: { condition: service_healthy }
+
+  migrate:
+    <<: *trust-ca
+    depends_on:
+      neon-pooler: { condition: service_healthy }
+  gateway: *trust-ca
+  api:
+    <<: *trust-ca
+    depends_on:
+      neon-pooler: { condition: service_healthy }
+      s3-buckets: { condition: service_healthy }
+  fiscal:
+    <<: *trust-ca
+    depends_on:
+      neon-pooler: { condition: service_healthy }
+      s3-buckets: { condition: service_healthy }
+  erp-connector: *trust-ca
+  admin: *trust-ca
+  workers: *trust-ca
+  outbox-relay: *trust-ca
+
+secrets:
+  postgres_superuser_password: { file: "${SECRETS_DIR}/postgres_superuser_password" }
+  neon_owner_password: { file: "${SECRETS_DIR}/neon_owner_password" }
+
+volumes:
+  neon_data:
+  s3_data:

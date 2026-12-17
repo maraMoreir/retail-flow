@@ -64,3 +64,6 @@ telemetry-buffer/
 # Development database dumps (docker-compose postgres-backup)
 .backups/
 deploy/staging/compose.erp.yaml
+
+# Local rehearsal of production: generated CA, certificates and secrets
+deploy/production/rehearsal/.state/

@@ -1,0 +1,2 @@
+# Rehearsal only: the certificate rehearse.sh made, instead of Let's Encrypt.
+tls /certs/site.pem /certs/site.key

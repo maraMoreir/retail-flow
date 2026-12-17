@@ -24,7 +24,7 @@ export DEPLOYED_ENV="$state/deployed.env"
 export COMPOSE_EXTRA="$here/compose.rehearsal.yaml"
 export EXTRA_INFRA="neon neon-pooler s3 s3-buckets"
 export DUMP_NETWORK="${COMPOSE_PROJECT_NAME}_default"
-export NEON_PGSSLMODE=disable
+export NEON_PGSSLMODE=disable NEON_PGSSLROOTCERT=""
 
 gateway_host=api.retailflow.test
 admin_host=admin.retailflow.test
@@ -78,7 +78,7 @@ check() {
   local ca="$state/ca/rehearsal-ca.crt" fail=0
   probe() { # probe <what> <url> <expected status>
     local code
-    code="$(curl -s -o /dev/null -w '%{http_code}' --cacert "$ca" \
+    code="$(curl -s --ssl-no-revoke --max-time 30 -o /dev/null -w '%{http_code}' --cacert "$ca" \
       --resolve "$gateway_host:443:127.0.0.1" --resolve "$admin_host:443:127.0.0.1" \
       --resolve "$auth_host:443:127.0.0.1" "$2" || true)"
     if [[ "$code" == "$3" ]]; then echo "  ok    $1 ($code)"; else echo "  FAIL  $1: $code, expected $3"; fail=1; fi
