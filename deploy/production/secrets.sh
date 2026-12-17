@@ -19,7 +19,8 @@
 # Values are never printed.
 set -euo pipefail
 cd "$(dirname "$0")"
-[[ -f .env ]] && set -a && . ./.env && set +a
+env_file="${ENV_FILE:-.env}"   # another file only in the local rehearsal
+[[ -f $env_file ]] && set -a && . "$env_file" && set +a
 dir="${SECRETS_DIR:?set SECRETS_DIR in deploy/production/.env}"
 
 random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -38,8 +39,8 @@ read_secret() { cat "$dir/$1"; }
 neon() { # neon <host> <user> <password> [pooled]
   local extra=""
   [[ "${4:-}" == pooled ]] && extra=";No Reset On Close=true;Max Auto Prepare=0"
-  printf 'Host=%s;Port=5432;Database=%s;Username=%s;Password=%s;SSL Mode=VerifyFull;GSS Encryption Mode=Disable%s' \
-    "$1" "${NEON_DATABASE:-retailflow}" "$2" "$3" "$extra"
+  printf 'Host=%s;Port=5432;Database=%s;Username=%s;Password=%s;SSL Mode=%s;GSS Encryption Mode=Disable%s' \
+    "$1" "${NEON_DATABASE:-retailflow}" "$2" "$3" "${NEON_SSL_MODE:-VerifyFull}" "$extra"
 }
 
 init() {

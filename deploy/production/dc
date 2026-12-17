@@ -3,7 +3,9 @@
 #   deploy/production/dc ps        deploy/production/dc logs -f api        deploy/production/dc restart workers
 set -euo pipefail
 cd "$(dirname "$0")"
-files=(-f compose.yaml --env-file .env)
+env_file="${ENV_FILE:-.env}" deployed="${DEPLOYED_ENV:-.deployed.env}"   # others only in the rehearsal
+files=(-f compose.yaml --env-file "$env_file")
 [[ -f compose.erp.yaml ]] && files+=(-f compose.erp.yaml)
-[[ -f .deployed.env ]] && files+=(--env-file .deployed.env)
+for extra in ${COMPOSE_EXTRA:-}; do files+=(-f "$extra"); done
+[[ -f $deployed ]] && files+=(--env-file "$deployed")
 exec docker compose "${files[@]}" "$@"
