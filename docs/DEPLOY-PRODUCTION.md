@@ -97,8 +97,13 @@ docker login ghcr.io
 
 ## 3. Deploy
 
+As imagens são publicadas pelo workflow `Images` (`.github/workflows/images.yml`)
+depois que o CI passa na `main`: `ghcr.io/maramoreir/retail-flow/<host>:<sha>`.
+A tag é o sha curto do commit (o mesmo que aparece no GitHub). Os pacotes nascem
+privados no GHCR; por isso o `docker login` acima.
+
 ```bash
-deploy/production/deploy.sh <tag>      # a tag (commit) que está no staging
+deploy/production/deploy.sh <tag>      # sha curto do commit da main (7 caracteres)
 deploy/production/dc ps
 deploy/production/dc logs -f api
 ```
